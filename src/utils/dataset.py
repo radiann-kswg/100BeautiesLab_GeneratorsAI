@@ -187,7 +187,11 @@ def build_appearance_detail_block(record: dict, form: str) -> str:
     return (
         "[DB部位別仕様]\n"
         + canon +
-        "部位図はその部位だけの拡大資料であり、全身や構図の見本ではない。\n"
+        "部位図はその部位だけの拡大資料であり、全身や構図の見本ではない。"
+        "部位図が付いた部位は、部位図の形と配色を写す。説明文の「〜 motif」は意匠の由来を述べたもので、"
+        "その物の絵（アイコン・小物・記号）を描き足す指示ではない。\n"
+        "Parts with a part diagram copy the diagram's shape and colours; a \"... motif\" in the text names"
+        " what the design was inspired by, not an icon or object to draw on it.\n"
         + "\n".join(_format_appearance_detail_entry(e, drawn) for e in entries) + "\n\n"
         + _state_block(record, form)
     )
@@ -921,11 +925,10 @@ def _is_path_compatible_with_form(path_text: str, form: str) -> bool:
             return False
         if "-humanoid" in lower or "_humanoid" in lower:
             return False
-        # TailsUnit 参考画像 (2026-07-10 addon-ai-tag 追加) は humanoid 専用。
-        # corefolder に注入すると球体型への枝分かれシッポ誘発の懸念があるため、
-        # 尾の構造テキスト (_extract_tails_unit_texts 経由) と同じ方針で除外する。
-        if "/attr/tailsunit/" in lower:
-            return False
+        # TailsUnit 参考画像 (attr/tailsUnit) は 2026-11-22 から corefolder にも部位図として渡す。
+        # 2026-07-10 から「球体に枝分かれした尾を誘発する」懸念で外していたが、外すと尾を文だけで描き、
+        # 333(トリニティア) の房状の尾が「scorpion」の語どおりの節と毒針の尾になった。
+        # 部位図は全体図・構図の見本ではないと添付ラベルで断るので、尾の形と配色だけを写させる。
     elif form == "humanoid":
         # corefolder 単独画像や corefolder アートは humanoid への誘導が強いため除外。
         if "/corefolder/" in lower:
@@ -1203,6 +1206,12 @@ def collect_reference_images(
     # 部位図は AppearanceDetail の形態宣言で選ぶ。総当たり由来の他形態の部位図は除外。
     local_candidates = [p for p in local_candidates
                         if not is_detail_reference(p) or _image_category(p) == "tails_unit"]
+    if form == "corefolder":
+        # コアフォルダは全体図を corefolder 系に絞る (_apply_form_reference_focus) ので、尾の部位図は
+        # 部位図の枠で渡す。全体図の枠は減らない (2026-11-22)。
+        for p in local_candidates:
+            if _image_category(p) == "tails_unit":
+                _append_unique(detail_paths, p)
 
     ranked_candidates = _sort_paths_for_form(local_candidates, form, preferred)
     for path in ranked_candidates:
@@ -2662,6 +2671,23 @@ def _extract_tails_unit_en_from_appearance_detail(record: dict[str, Any]) -> str
     return ""
 
 
+def number_only_on_other_form(record: dict[str, Any], form: str) -> bool:
+    """番号の表示箇所が、原典で別の形態にだけ指定されているか（この形態では番号を描かない）。
+
+    どの形態にも指定が無いレコードは False（従来どおり汎用の表示箇所を使う）。
+    """
+    if not _is_numbertales(record) or form not in _PIPELINE_FORMS:
+        return False
+
+    def has_marks(target: str) -> bool:
+        for entry in (record.get("db_record") or {}).get("NumberMarkLocation") or []:
+            if isinstance(entry, dict) and entry.get("Formation") == target and entry.get("Marks"):
+                return True
+        return bool(_extract_number_mark_from_appearance_detail(record, target))
+
+    return not has_marks(form) and any(has_marks(other) for other in _PIPELINE_FORMS if other != form)
+
+
 def _build_number_print_block(record: dict[str, Any], form: str) -> str:
     """`[番号印字仕様]` プロンプトブロックを生成する。
 
@@ -2682,6 +2708,16 @@ def _build_number_print_block(record: dict[str, Any], form: str) -> str:
     spec_lines = _extract_number_print_spec(record, form)
     if not num_token and not spec_lines:
         return ""
+    if num_token and number_only_on_other_form(record, form):
+        # 例: 333(トリニティア) の番号は人型のドレスの裾にだけあり、コアフォルダの原画には無い。
+        # 汎用の「球体本体に 1 か所」を渡すと、原画に無い番号が胴に大きく描かれた (2026-11-22)。
+        return (
+            "[番号印字仕様 (必須・最優先)]\n"
+            "- この形態の原典には番号の表示箇所が無い（番号は別の形態の衣装にだけ付いている）。"
+            "この形態では番号・数字を描かないこと。\n"
+            "- This form has no number marking in the official design (the number appears only on the"
+            " other form's outfit). Do not draw the number or any digits in this form."
+        )
 
     lines: list[str] = ["[番号印字仕様 (必須・最優先)]"]
     if num_token and not num_token.isdigit():
@@ -3671,9 +3707,11 @@ def build_gemini_prompt(
     )
 
     if form == "corefolder":
+        identity_items = ("固有アクセサリ" if number_only_on_other_form(record, form)
+                          else "番号マーキング・固有アクセサリ")
         form_lock = (
             "- 必ず corefolder 形態として描くこと\n"
-            "- 球体シルエットと識別要素（番号マーキング・固有アクセサリ）を明確に保持すること\n"
+            f"- 球体シルエットと識別要素（{identity_items}）を明確に保持すること\n"
             "- humanoid 形態由来の要素に一切寄せないこと\n"
             "- 人型の腕・手・脚・足を描かないこと（非人型シルエットを維持）"
         )

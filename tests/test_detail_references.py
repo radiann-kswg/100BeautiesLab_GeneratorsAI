@@ -46,7 +46,9 @@ def test_detail_binding_respects_form_real_name_and_work():
     entry["Formation"] = "humanoid"
     record["db_record"]["AppearanceDetail"] = [entry]
     record["data"]["AppearanceDetail"] = [entry]
-    assert not any(is_detail_reference(p) for p in collect_reference_images(record, "corefolder")["local_paths"])
+    # 尾の部位図 (attr/tailsUnit) は AppearanceDetail の宣言とは別に、両形態へ渡す (2026-11-22)。
+    assert not any(is_detail_reference(p) and "/attr/tailsunit/" not in p.replace("\\", "/").lower()
+                   for p in collect_reference_images(record, "corefolder")["local_paths"])
     assert any("attr_numberMarkNTS-93.png" in p
                for p in collect_reference_images(record, "humanoid")["local_paths"])
     entry["img_PNGName"] = "attr_numberMarkNTS-999999"
@@ -204,7 +206,8 @@ def test_combined_stage_cli_passes_each_character_detail(tmp_path, monkeypatch):
     monkeypatch.setattr(stage_cli, "_compose_multi_char", compose)
     stage_cli.cmd_stage5(Namespace(run_dir=str(tmp_path), count=1))
     assert {Path(p).name for p in captured["detail_refs"]} == {
-        "attr_numberMarkNTS-57.png", "attr_numberMarkNTS-93.png"}
+        "attr_numberMarkNTS-57.png", "attr_numberMarkNTS-93.png",
+        "attr_tailsUnitNTS-57.png", "attr_tailsUnitNTS-93.png"}
     assert "attr_numberMarkNTS-93" in captured["composition_prompt"]
 
 
