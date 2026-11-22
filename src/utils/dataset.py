@@ -925,11 +925,10 @@ def _is_path_compatible_with_form(path_text: str, form: str) -> bool:
             return False
         if "-humanoid" in lower or "_humanoid" in lower:
             return False
-        # TailsUnit 参考画像 (2026-07-10 addon-ai-tag 追加) は humanoid 専用。
-        # corefolder に注入すると球体型への枝分かれシッポ誘発の懸念があるため、
-        # 尾の構造テキスト (_extract_tails_unit_texts 経由) と同じ方針で除外する。
-        if "/attr/tailsunit/" in lower:
-            return False
+        # TailsUnit 参考画像 (attr/tailsUnit) は 2026-11-22 から corefolder にも部位図として渡す。
+        # 2026-07-10 から「球体に枝分かれした尾を誘発する」懸念で外していたが、外すと尾を文だけで描き、
+        # 333(トリニティア) の房状の尾が「scorpion」の語どおりの節と毒針の尾になった。
+        # 部位図は全体図・構図の見本ではないと添付ラベルで断るので、尾の形と配色だけを写させる。
     elif form == "humanoid":
         # corefolder 単独画像や corefolder アートは humanoid への誘導が強いため除外。
         if "/corefolder/" in lower:
@@ -1207,6 +1206,12 @@ def collect_reference_images(
     # 部位図は AppearanceDetail の形態宣言で選ぶ。総当たり由来の他形態の部位図は除外。
     local_candidates = [p for p in local_candidates
                         if not is_detail_reference(p) or _image_category(p) == "tails_unit"]
+    if form == "corefolder":
+        # コアフォルダは全体図を corefolder 系に絞る (_apply_form_reference_focus) ので、尾の部位図は
+        # 部位図の枠で渡す。全体図の枠は減らない (2026-11-22)。
+        for p in local_candidates:
+            if _image_category(p) == "tails_unit":
+                _append_unique(detail_paths, p)
 
     ranked_candidates = _sort_paths_for_form(local_candidates, form, preferred)
     for path in ranked_candidates:
