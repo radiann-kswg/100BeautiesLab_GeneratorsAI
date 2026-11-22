@@ -103,3 +103,23 @@ b4f63dc8 Merge branch 'develop' into addon-ai-tag
 - 本体の変更: なし。`images.arts[]` の既存の項目にキーが足されただけで、パスと既存キーは変わらない。
 - テスト: `PYTHONUTF8=1` で `pytest` 186 passed（API キーは空）。
 - 今後の候補（未着手）: コアフォルダの参照選びで `images.arts[].characters[].form` を使えば、その子が corefolder で描かれている完成絵だけを全体図に選べる。いまはパス（`/arts/corefolders/`）で判定している。
+
+## 追加同期（19:50・手動。CreationsAI Issue #5 の対応を受けて）
+
+| サブモジュール | 追跡先 | 旧 | 新 | 結果 |
+|---|---|---|---|---|
+| `_creations-ai` | origin/master | 0100f30 | d6c7070 | FF で取り込み（`scripts/daily-submodule-sync.ps1`） |
+| `_creations-ai/creations-db` | origin/addon-ai-tag | a2d3a3f | 6491824 | `_creations-ai` の取り込みで追従（CreationsAI d6c7070 が固定する版と一致） |
+
+### 取り込んだ更新の内容
+
+- CreationsAI #5: 制作途中（`AI_Unready`）のレコードからの `_DBCrossLinkPath` 参照が、持ち主レコードの許可画像を索引から外していた件の修正（`scripts/build-dataset.js`・`scripts/lib/image-policy.test.js`）と `ai-dataset/` の再生成。
+- CreationsDB `a2d3a3f..6491824`: NumberTales の DB 構想更新（`db_SemiPrimary.json` / `db_SelfSecondary.json` / `dict_Class.json` / `lot.md`）。データの追記だけ。
+
+### 最適化メモ
+
+- 確認: manifest の錦野歌嫁の `Images.concept_PNGName` が `cnsp_imgSCG-SSW`、錦野舞が `cnsp_imgSCG-NNE` に戻り、`image-index.json` にも 2 件載った。NumberTales `SemiPrimary` の `∞`・`%` の `conceptAlt_PNGName` は空のまま。
+- `python -m src.pipeline.image_pipeline --nums SCG-SSW,SCG-S --form humanoid --dry-run --skip-canva` で、歌嫁の `official_references` が `cnsp_imgSCG-SSW.png` になることを確認。
+- 本体の変更: なし（型・フィールド名・参照パス・API の変更なし）。
+- テスト: `PYTHONUTF8=1` で `pytest` 186 passed。
+- 気づいた点: `scripts/daily-submodule-sync.ps1` の本実行は、当日のログが既にあると上書きする。今回は朝の分を戻してから、この節を追記した。
