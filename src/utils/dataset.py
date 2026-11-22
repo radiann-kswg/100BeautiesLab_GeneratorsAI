@@ -2095,8 +2095,10 @@ def _fetch_record_via_api(
         except (_urllib_error.HTTPError, _urllib_error.URLError, json.JSONDecodeError, OSError):
             return None
 
-    # 通常レコード取得
-    record_url = f"{base_url}/{work_id}/{db_name}/records/{num}?idxKey=Num"
+    # 通常レコード取得。番号以外 (特殊 ID や名前) も URL に載るので、パスの 1 区切りとしてエスケープする。
+    from urllib.parse import quote as _quote
+    num_segment = _quote(str(num), safe="")
+    record_url = f"{base_url}/{work_id}/{db_name}/records/{num_segment}?idxKey=Num"
     record = _get_json(record_url)
 
     if record is None:
@@ -2105,7 +2107,7 @@ def _fetch_record_via_api(
     # AIHints 取得（トークンがある場合のみ）
     if token:
         ai_base = base_url.replace("/api/v1", "/api/ai")
-        hints_url = f"{ai_base}/{work_id}/{db_name}/aihints/{num}"
+        hints_url = f"{ai_base}/{work_id}/{db_name}/aihints/{num_segment}"
         if form in {"corefolder", "humanoid"}:
             hints_url += f"?form={form}"
         hints = _get_json(hints_url, headers={"Authorization": f"Bearer {token}"})
