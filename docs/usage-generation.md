@@ -523,7 +523,7 @@ python -m src.batch_generate --nums 15,22,49,57 --forms both --provider both --s
 | 2.5  | `[参照N｜役割]` (API 送信時・各画像の直前)             | 添付画像ごとに「起点画像（前回生成）」「下絵・ラフ」「公式原典」の役割ラベルをテキストパートとして挟む。原典以外の配色・崩れ・蛇足を引き継がせないための明示。合同合成は「キャラクター単体レンダー」 | `gemini/generate.py` の `REF_LABEL_*` / `extra_ref_label` (プロンプト本文ではなく `contents` に差し込む) |
 | 3    | `[素体特徴]`                                          | 不変特徴 (耳・尻尾・髪色・瞳色)                                                                               | `ai_hints.common.immutable_traits` / `identity_tags`                           |
 | 4    | `[今回の姿]`                                          | 現在形態のタグ（未収録時のみ旧自然文記述） | `ai_hints.forms.{form}.ai_tags` → `natural_language_description` |
-| 5    | **`[番号印字仕様 (必須・最優先)]`**                   | 番号の位置・個数・色・原典の字形（線幅・間隔・切れ目・装飾）を保持。NumberTales のみ（他作品は出さない）。`Num` が数字だけでないレコード（`2-alt` など）では、識別子を番号として渡さず、「表記は原典指定のとおり。識別子は描かない」と指定する | AppearanceDetail の NumberMark / identity_tags / immutable_traits / ai_tags（未収録時は outfit_features / silhouette_notes）から抽出 |
+| 5    | **`[番号印字仕様 (必須・最優先)]`**                   | 番号の位置・個数・色・原典の字形（線幅・間隔・切れ目・装飾）を保持。NumberTales のみ（他作品は出さない）。`Num` が数字だけでないレコード（`2-alt` など）では、識別子を番号として渡さず、「表記は原典指定のとおり。識別子は描かない」と指定する。番号の表示箇所が原典で別の形態にだけある子（58・85・333。番号が人型の衣装にだけ付く）は、その形態では「番号を描かない」と指定し、`[形態固定ルール]` と Stage 4 の維持項目からも番号を外す | AppearanceDetail の NumberMark / identity_tags / immutable_traits / ai_tags（未収録時は outfit_features / silhouette_notes）から抽出 |
 | 6    | `[形態固定ルール]`                                    | 形態固有の immutable_constraints / 形態共通データセット (`required_shape_keywords[]`)                         | `Works_NumberTales.json` + `ai_hints.forms.{form}.immutable_constraints`       |
 | 6.8  | **`[配色仕様 (DB実測値・遵守すること)]`**             | 作者が設定画に描いたカラーチップ由来の HEX を Role (主色/補助色/差し色/副色) 別に列挙し、`AppliesTo` の適用部位を併記 (例: `- 主色 #E8F152 : arm, foot`)。参照画像と矛盾して見える場合は参照画像を優先させる | `db_record.ColorPalette` / `data.ColorPalette`（不在時は `ai_hints.common.palette_priority` へフォールバック） |
 | 7    | `[現在形態の重点要素]`                                | `ai_tags` 未収録時のみ旧 `outfit_features` / `silhouette_notes` を提示 | `ai_hints.forms.{form}.outfit_features` / `silhouette_notes` |
@@ -553,6 +553,7 @@ AIHints を補助する。番号の装飾を一律禁止する指示は使用し
 本数（`value_Num` は `count: 1`）を読む（2026-11-19: 補足と本数を追加）。
 番号仕様の1行が複数部位を表す場合（666の光輪・ブローチ・翼など）は、行数を表示箇所数に変換せず、原典の位置・個数・回転配置を保持する。
 Stage 1 の要約や i2i の `prompt_override` でも、Gemini/OpenAI の送信時に番号仕様と部位仕様を保持する。
+部位図が付いた部位は部位図の形と配色を写し、説明文の「〜 motif」をその物の絵（アイコン・小物・記号）として描き足さない、とブロックの冒頭に書く（2026-11-22: 333 の光輪の「dial telephone ... motif」が受話器のアイコンとして描かれたため）。
 
 - Stage 2: 原点全体図と公式部位図を役割付きで観察する。部位図では字形、全体図では位置を確認。
 - Stage 3/5: 部位図は `attr/...` の拡大資料として添付。部位図の分だけ通常の添付枠を増やす。
