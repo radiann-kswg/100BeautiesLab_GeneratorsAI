@@ -151,15 +151,15 @@ class GenerateCharacterInput(_Base):
 
     num: Union[int, str] = Field(
         ...,
-        description="キャラクターのバッジ (DB の Num_Badge, 例: '2B' / '67B')、番号 (1-100 の整数)、特殊ID ('2-alt' 等)、またはキャラ名 (例: 57 / '2B' / 'バイナ')。NumberTales 以外の作品は作品コード付きのバッジ (例: 'SAR-EZ1' / 'SCG-ENE'。work_key は不要)",
+        description="キャラクターのバッジ (DB の Num_Badge, 例: '2B' / '67B')、番号 (正の整数。例: 57 / 333)、特殊ID ('2-alt' 等)、またはキャラ名 (例: 57 / '2B' / 'バイナ')。NumberTales 以外の作品は作品コード付きのバッジ (例: 'SAR-EZ1' / 'SCG-ENE'。work_key は不要)",
     )
 
     @field_validator("num")
     @classmethod
     def _validate_num(cls, v: Union[int, str]) -> Union[int, str]:
         v = resolve_badge(v)
-        if isinstance(v, int) and not (1 <= v <= 100):
-            raise ValueError(f"整数 num は 1-100 の範囲で指定してください: {v}")
+        if isinstance(v, int) and v < 1:
+            raise ValueError(f"整数 num は 1 以上で指定してください: {v}")
         return v
     form: Form = Field(default=Form.COREFOLDER, description="形態 (corefolder / humanoid)")
     scene: str = Field(default="", description="シーン・ポーズ説明。空ならランダム自動生成 (例: '図書館で本を読んでいるシーン')", max_length=600)
@@ -229,8 +229,8 @@ class GenerateJointInput(_Base):
     def _validate_nums(cls, v: list[Union[int, str]]) -> list[Union[int, str]]:
         v = [resolve_badge(n) for n in v]
         for n in v:
-            if isinstance(n, int) and not (1 <= n <= 100):
-                raise ValueError(f"整数キャラクター番号は 1-100 の範囲です: {n}")
+            if isinstance(n, int) and n < 1:
+                raise ValueError(f"整数キャラクター番号は 1 以上です: {n}")
         return v
 
 
@@ -248,7 +248,7 @@ class IterateInput(_Base):
 
     num: Union[int, str] = Field(
         ...,
-        description="キャラクター番号 (1-100 の整数)、特殊ID ('2-alt' 等)、またはキャラ名",
+        description="キャラクター番号 (正の整数。例: 57 / 333)、特殊ID ('2-alt' 等)、またはキャラ名",
     )
     iterate_from: str = Field(default="", description="起点。前回の結果の run_id (実行フォルダー名。例: '20261120_150049_pipeline_corefolder_num57'。サーバーが止まったあとも GCS から戻せる)、画像のパス・run-dir、GCS URL のいずれか。images に役割 base の画像を渡すときは省ける", max_length=600)
     revisions: str = Field(default="", description="修正指示（';' または改行区切り。例: '尻尾は元のまま; 表情だけ笑顔にして'）。images に役割 markup の赤入れを渡すときは省ける", max_length=1000)
@@ -275,8 +275,8 @@ class IterateInput(_Base):
     @field_validator("num")
     @classmethod
     def _validate_num(cls, v: Union[int, str]) -> Union[int, str]:
-        if isinstance(v, int) and not (1 <= v <= 100):
-            raise ValueError(f"整数 num は 1-100 の範囲で指定してください: {v}")
+        if isinstance(v, int) and v < 1:
+            raise ValueError(f"整数 num は 1 以上で指定してください: {v}")
         return v
 
     @model_validator(mode="after")
@@ -539,7 +539,7 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
 
     Args:
         params (GenerateCharacterInput):
-            - num (int): キャラクター番号 1-100
+            - num (int): キャラクター番号（正の整数。例: 57 / 333）
             - form (Form): 'corefolder' | 'humanoid'
             - scene (str): シーン説明（空ならランダム生成）
             - style/composition/background (str): 各種ヒント
