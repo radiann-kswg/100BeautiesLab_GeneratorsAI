@@ -85,3 +85,41 @@ b4f63dc8 Merge branch 'develop' into addon-ai-tag
 - 影響判定: `manifest.jsonl` の `character` レコードが 732 → 1511 件、`work_type_definitions` が 28 → 29 件に増加。レコードのフィールド名集合、`manifest-training.jsonl`・`image-index.json`・`index.json`・works JSON のキー構造は旧版と同一（キーパスの差分なし）。参照パスと API の変更なし。
 - 実施した変更: なし（最適化不要。スキーマ・フィールド名・参照パスに変化がなく、データ件数の増加のみのため）。
 - テスト結果: `GEMINI_API_KEY= OPENAI_API_KEY= NOVELAI_API_KEY= python -m pytest tests -q` → 176 passed
+
+## 追加同期（11:50・手動。CreationsDB Issue #28 のクローズを受けて）
+
+| サブモジュール | 追跡先 | 旧 | 新 | 結果 |
+|---|---|---|---|---|
+| `_creations-ai` | origin/master | 7dbd599 | 0100f30 | FF で取り込み |
+| `_creations-ai/creations-db` | origin/addon-ai-tag | d6ca65e | a2d3a3f | FF で取り込み（CreationsAI 0100f30 が固定する版と一致） |
+
+### 取り込んだ更新の内容
+
+- CreationsDB #28（corefolder 完成イラストの収録拡充と characters タグ整備）の対応。NumberTales の完成絵ごとに、確認済みの登場人物と形態を記録した（`tools/sync-numbertales-art.mjs` ほか）。
+- CreationsAI は、それを `images.arts[].characters` に投影する（本人が単一形態なら `form`、複数形態なら `form: null` と `forms`、未確認なら `form: null`）。`image-index.json`・`manifest.jsonl`・works JSON を再生成。
+
+### 最適化メモ
+
+- 本体の変更: なし。`images.arts[]` の既存の項目にキーが足されただけで、パスと既存キーは変わらない。
+- テスト: `PYTHONUTF8=1` で `pytest` 186 passed（API キーは空）。
+- 今後の候補（未着手）: コアフォルダの参照選びで `images.arts[].characters[].form` を使えば、その子が corefolder で描かれている完成絵だけを全体図に選べる。いまはパス（`/arts/corefolders/`）で判定している。
+
+## 追加同期（19:50・手動。CreationsAI Issue #5 の対応を受けて）
+
+| サブモジュール | 追跡先 | 旧 | 新 | 結果 |
+|---|---|---|---|---|
+| `_creations-ai` | origin/master | 0100f30 | d6c7070 | FF で取り込み（`scripts/daily-submodule-sync.ps1`） |
+| `_creations-ai/creations-db` | origin/addon-ai-tag | a2d3a3f | 6491824 | `_creations-ai` の取り込みで追従（CreationsAI d6c7070 が固定する版と一致） |
+
+### 取り込んだ更新の内容
+
+- CreationsAI #5: 制作途中（`AI_Unready`）のレコードからの `_DBCrossLinkPath` 参照が、持ち主レコードの許可画像を索引から外していた件の修正（`scripts/build-dataset.js`・`scripts/lib/image-policy.test.js`）と `ai-dataset/` の再生成。
+- CreationsDB `a2d3a3f..6491824`: NumberTales の DB 構想更新（`db_SemiPrimary.json` / `db_SelfSecondary.json` / `dict_Class.json` / `lot.md`）。データの追記だけ。
+
+### 最適化メモ
+
+- 確認: manifest の錦野歌嫁の `Images.concept_PNGName` が `cnsp_imgSCG-SSW`、錦野舞が `cnsp_imgSCG-NNE` に戻り、`image-index.json` にも 2 件載った。NumberTales `SemiPrimary` の `∞`・`%` の `conceptAlt_PNGName` は空のまま。
+- `python -m src.pipeline.image_pipeline --nums SCG-SSW,SCG-S --form humanoid --dry-run --skip-canva` で、歌嫁の `official_references` が `cnsp_imgSCG-SSW.png` になることを確認。
+- 本体の変更: なし（型・フィールド名・参照パス・API の変更なし）。
+- テスト: `PYTHONUTF8=1` で `pytest` 186 passed。
+- 気づいた点: `scripts/daily-submodule-sync.ps1` の本実行は、当日のログが既にあると上書きする。今回は朝の分を戻してから、この節を追記した。
