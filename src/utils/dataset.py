@@ -2708,7 +2708,7 @@ def _build_number_print_block(record: dict[str, Any], form: str) -> str:
     spec_lines = _extract_number_print_spec(record, form)
     if not num_token and not spec_lines:
         return ""
-    if num_token and not spec_lines and number_only_on_other_form(record, form):
+    if num_token and number_only_on_other_form(record, form):
         # 例: 333(トリニティア) の番号は人型のドレスの裾にだけあり、コアフォルダの原画には無い。
         # 汎用の「球体本体に 1 か所」を渡すと、原画に無い番号が胴に大きく描かれた (2026-11-22)。
         return (
