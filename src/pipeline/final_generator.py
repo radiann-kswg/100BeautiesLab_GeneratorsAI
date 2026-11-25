@@ -202,6 +202,16 @@ def generate_final_images(
         print("[WARN] Stage5: 入力画像が見つかりません。Stage 5 をスキップします。")
         return {"synth": [], "canva": [], "all": []}
 
+    # 赤入れがあるときは、合成に赤入れを渡さないので、直した点はラフ案だけが引き継ぐ。赤入れ付きの検査に
+    # 通ったラフ案があれば、それだけを合成に使う（未検査・未通過の修正や再生成で、赤入れの要件が抜けないように）
+    from src.pipeline import input_images
+    if any(image["kind"] == "markup" for image in input_images.for_stage(inputs, 4)):
+        checked = [p for p in (corrected_results.get("inspected_passed") or []) if p.exists()]
+        if checked:
+            all_stage4 = checked
+        else:
+            print("[WARN] Stage5: 赤入れ付きの検査に通ったラフ案がありません。赤入れの指示が反映されていない可能性があります。")
+
     print(
         f"[Stage5] 仕上げ対象: Stage4 全 {len(all_stage4)} 枚を俯瞰して"
         f" {n_final} 枚合成"

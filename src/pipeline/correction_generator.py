@@ -396,6 +396,8 @@ def _apply_correction_gemini(
             avoid_note = f"\n\n[特に避けること (前回生成で検出された違反)]\n- {avoid_items}"
         if missing:
             avoid_note += "\n\n[必ず描くこと (前回生成で欠落)]\n- " + "; ".join(missing[:4])
+        if comp_issues:              # 赤入れの未反映もここに入る。再生成でも赤入れの要件を引き継ぐ
+            avoid_note += "\n\n[直すこと (構図と赤入れ)]\n- " + "; ".join(comp_issues[:4])
         correction_prompt = base_prompt + avoid_note
         iterate_path = None
         print(f"[Stage4] rough_{index:02d}: 違反 {len(violations)} 件 → T2I (フル再生成)")

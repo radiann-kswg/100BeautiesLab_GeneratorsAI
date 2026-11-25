@@ -178,6 +178,19 @@ def test_each_stage_gets_only_the_images_for_its_role(tmp_path, monkeypatch, pai
     stage5 = painter.calls[-1]
     # 合成には、加筆の起点も赤入れも添えない（どちらにも消したい物が写っていて、描き戻すため）
     assert final["all"] and _names(stage5["extra_ref_locals"]) == ["num057_corefolder_01.png"]
+
+    # 赤入れ付きの検査に通ったラフ案があれば、未検査の修正や再生成は合成に使わない（赤入れの要件が抜けないように）
+    unchecked = tmp_path / "unchecked_regen.png"
+    unchecked.write_bytes(_image())
+    final_generator.generate_final_images(
+        record, "corefolder", corrected_results={**corrected, "corrected": [unchecked]}, pipeline_dir=tmp_path,
+        skip_canva=True, prompts=prompts, count=1, inputs=inputs)
+    assert _names(painter.calls[-1]["extra_ref_locals"]) == ["num057_corefolder_01.png"]
+    no_markup = [image for image in inputs if image["kind"] != "markup"]
+    final_generator.generate_final_images(
+        record, "corefolder", corrected_results={**corrected, "corrected": [unchecked]}, pipeline_dir=tmp_path,
+        skip_canva=True, prompts=prompts, count=1, inputs=no_markup)
+    assert "unchecked_regen.png" in _names(painter.calls[-1]["extra_ref_locals"])     # 赤入れが無ければ、これまでどおり
     assert _names(stage5["trailing_ref_locals"]) == ["reference_01.png"]
     assert sorted(_names(stage5["ref_label_overrides"])) == ["reference_01.png"]
     assert stage5["prompt_override"].startswith("[入力画像の扱い]")
