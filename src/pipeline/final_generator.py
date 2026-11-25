@@ -60,7 +60,7 @@ def _synthesize_with_gemini(
 
     rough_paths の全ファイルを extra_ref_locals として渡し、
     「全案俯瞰」の合成プロンプトで count 枚を順次生成する。
-    inputs は依頼者が渡した入力画像。合成に渡す役割（加筆の起点か赤入れ・参考画像）だけを、ラベルを付けて添付する。
+    inputs は依頼者が渡した入力画像。合成に渡す役割（赤入れの無いときの加筆の起点・参考画像）だけを、ラベルを付けて添付する。
     """
     from src.gemini.generate import generate_image
     from src.pipeline import input_images
@@ -72,7 +72,7 @@ def _synthesize_with_gemini(
     extra_locals = [str(p) for p in rough_paths if p.exists()][:2]
     synth_prompt = _build_synthesis_prompt(base_prompt, len(extra_locals))
     base, leading, trailing = input_images.split(inputs, 5)
-    front = [*([base] if base else []), *leading]    # 赤入れがあれば、起点の代わりに赤入れ（input_images の冒頭）
+    front = [*([base] if base else []), *leading]    # 赤入れがあれば、起点も赤入れも渡さない（input_images の冒頭）
     input_block = input_images.prompt_block(inputs, 5, synthesis=True)
     if input_block:
         synth_prompt = input_block + "\n\n" + synth_prompt
@@ -201,6 +201,16 @@ def generate_final_images(
     if not all_stage4:
         print("[WARN] Stage5: 入力画像が見つかりません。Stage 5 をスキップします。")
         return {"synth": [], "canva": [], "all": []}
+
+    # 赤入れがあるときは、合成に赤入れを渡さないので、直した点はラフ案だけが引き継ぐ。赤入れ付きの検査に
+    # 通ったラフ案があれば、それだけを合成に使う（未検査・未通過の修正や再生成で、赤入れの要件が抜けないように）
+    from src.pipeline import input_images
+    if any(image["kind"] == "markup" for image in input_images.for_stage(inputs, 4)):
+        checked = [p for p in (corrected_results.get("inspected_passed") or []) if p.exists()]
+        if checked:
+            all_stage4 = checked
+        else:
+            print("[WARN] Stage5: 赤入れ付きの検査に通ったラフ案がありません。赤入れの指示が反映されていない可能性があります。")
 
     print(
         f"[Stage5] 仕上げ対象: Stage4 全 {len(all_stage4)} 枚を俯瞰して"

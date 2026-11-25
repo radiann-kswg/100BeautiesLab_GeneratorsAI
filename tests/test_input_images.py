@@ -75,8 +75,8 @@ def test_roles_provenance_and_counts_are_checked_before_generation():
     ok = _resolve([{"object_key": "jpeg", "role": "reference", "note": "床の  タイルの\n質感", **OWN},
                    {"object_key": "mark", "role": "markup", **OWN},
                    {"object_key": "base", "role": "base", "provenance": "own_generated"}], files)
-    # 赤入れがあれば、Stage 5 には加筆の起点の代わりに赤入れを渡す（ShapeChangerAI の Issue #14）
-    assert {image["kind"]: image["stages"] for image in ok} == {"reference": (3, 5), "markup": (3, 4, 5), "base": (3,)}
+    # 赤入れがあれば、Stage 5 には加筆の起点も赤入れも渡さない（ShapeChangerAI の Issue #14）
+    assert {image["kind"]: image["stages"] for image in ok} == {"reference": (3, 5), "markup": (3, 4), "base": (3,)}
     assert ok[0]["note"] == "床の タイルの 質感" and ok[0]["mime"] == "image/jpeg" and ok[0]["path"] is None
     assert "用途: 床の タイルの 質感" in input_images.label(ok[0])
 
@@ -176,13 +176,25 @@ def test_each_stage_gets_only_the_images_for_its_role(tmp_path, monkeypatch, pai
         record, "corefolder", corrected_results=corrected, pipeline_dir=tmp_path, skip_canva=True,
         prompts=prompts, count=1, inputs=inputs)
     stage5 = painter.calls[-1]
-    # 合成には、加筆の起点の代わりに赤入れを添える（起点は消した物を描き戻すので渡さない）
-    assert final["all"] and _names(stage5["extra_ref_locals"]) == ["markup_01.png", "num057_corefolder_01.png"]
+    # 合成には、加筆の起点も赤入れも添えない（どちらにも消したい物が写っていて、描き戻すため）
+    assert final["all"] and _names(stage5["extra_ref_locals"]) == ["num057_corefolder_01.png"]
+
+    # 赤入れ付きの検査に通ったラフ案があれば、未検査の修正や再生成は合成に使わない（赤入れの要件が抜けないように）
+    unchecked = tmp_path / "unchecked_regen.png"
+    unchecked.write_bytes(_image())
+    final_generator.generate_final_images(
+        record, "corefolder", corrected_results={**corrected, "corrected": [unchecked]}, pipeline_dir=tmp_path,
+        skip_canva=True, prompts=prompts, count=1, inputs=inputs)
+    assert _names(painter.calls[-1]["extra_ref_locals"]) == ["num057_corefolder_01.png"]
+    no_markup = [image for image in inputs if image["kind"] != "markup"]
+    final_generator.generate_final_images(
+        record, "corefolder", corrected_results={**corrected, "corrected": [unchecked]}, pipeline_dir=tmp_path,
+        skip_canva=True, prompts=prompts, count=1, inputs=no_markup)
+    assert "unchecked_regen.png" in _names(painter.calls[-1]["extra_ref_locals"])     # 赤入れが無ければ、これまでどおり
     assert _names(stage5["trailing_ref_locals"]) == ["reference_01.png"]
-    assert sorted(_names(stage5["ref_label_overrides"])) == ["markup_01.png", "reference_01.png"]
+    assert sorted(_names(stage5["ref_label_overrides"])) == ["reference_01.png"]
     assert stage5["prompt_override"].startswith("[入力画像の扱い]")
-    assert "- 赤入れ: 加筆の起点に赤で指示を描き込んだもの" in stage5["prompt_override"]
-    assert "- 加筆の起点:" not in stage5["prompt_override"]
+    assert "- 赤入れ:" not in stage5["prompt_override"] and "- 加筆の起点:" not in stage5["prompt_override"]
 
     # 入力画像が無ければ、これまでと同じ呼び出しになる
     rough_generator.generate_rough_images(record, "corefolder", prompts=prompts, pipeline_dir=tmp_path / "plain", count=1)
