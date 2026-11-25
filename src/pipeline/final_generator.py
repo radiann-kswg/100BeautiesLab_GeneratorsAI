@@ -60,7 +60,7 @@ def _synthesize_with_gemini(
 
     rough_paths の全ファイルを extra_ref_locals として渡し、
     「全案俯瞰」の合成プロンプトで count 枚を順次生成する。
-    inputs は依頼者が渡した入力画像。合成に渡す役割（加筆の起点・参考画像）だけを、ラベルを付けて添付する。
+    inputs は依頼者が渡した入力画像。合成に渡す役割（加筆の起点か赤入れ・参考画像）だけを、ラベルを付けて添付する。
     """
     from src.gemini.generate import generate_image
     from src.pipeline import input_images
@@ -71,12 +71,13 @@ def _synthesize_with_gemini(
     # 見ないまま完成する (作風が原典から乖離する直接原因だった)。
     extra_locals = [str(p) for p in rough_paths if p.exists()][:2]
     synth_prompt = _build_synthesis_prompt(base_prompt, len(extra_locals))
-    base, _, trailing = input_images.split(inputs, 5)
+    base, leading, trailing = input_images.split(inputs, 5)
+    front = [*([base] if base else []), *leading]    # 赤入れがあれば、起点の代わりに赤入れ（input_images の冒頭）
     input_block = input_images.prompt_block(inputs, 5, synthesis=True)
     if input_block:
         synth_prompt = input_block + "\n\n" + synth_prompt
-    if base:                              # 加筆の起点はラフ案の前に添付する
-        extra_locals = [str(base["path"])] + extra_locals
+    if front:                             # 加筆の起点・赤入れはラフ案の前に添付する
+        extra_locals = [str(image["path"]) for image in front] + extra_locals
     inter_sleep = float(os.environ.get("GEMINI_IMAGE_SLEEP", "6"))
 
     results: list[Path] = []
@@ -95,7 +96,7 @@ def _synthesize_with_gemini(
                 prompt_override=synth_prompt,
                 extra_ref_locals=extra_locals,
                 trailing_ref_locals=[str(image["path"]) for image in trailing] or None,
-                ref_label_overrides=input_images.labels([*([base] if base else []), *trailing]) or None,
+                ref_label_overrides=input_images.labels([*front, *trailing]) or None,
             )
             results.extend(paths)
         except SystemExit as err:

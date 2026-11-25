@@ -120,3 +120,8 @@ creations-db 8484bb1..688a349:
   - `tests/test_other_works.py`: AIHints の有無で正典の書き方を判定し、`SCG-W`/`SCG-AW` の解決を追加。
   - `docs/usage-generation.md`: `[番号印字仕様]` が NumberTales のみであることを追記。
 - テスト結果: 課金キーを空にして `python -m pytest tests -q` → 113 件成功・1 件 skip。PIL の `_imaging` 読み込み失敗（環境の Pillow 不整合）は pip で Pillow を入れ直して解消した（リポジトリの変更なし）。
+
+## 同期レビュー（Cowork スケジュール）— 2026-11-19
+
+- GitHub コネクタで確認したリモート HEAD はローカルと一致: CreationsAI `master` = `b7ccb20`、CreationsDB `addon-ai-tag` = `688a349`。次回同期待ちの更新はない。
+- 当日の取り込みと追従（`69b9d86`）は親リポの `develop` にコミット済み。新たな差分がないため、追加の最適化は不要と判断し編集していない。
