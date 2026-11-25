@@ -60,7 +60,7 @@ def _synthesize_with_gemini(
 
     rough_paths の全ファイルを extra_ref_locals として渡し、
     「全案俯瞰」の合成プロンプトで count 枚を順次生成する。
-    inputs は依頼者が渡した入力画像。合成に渡す役割（加筆の起点か赤入れ・参考画像）だけを、ラベルを付けて添付する。
+    inputs は依頼者が渡した入力画像。合成に渡す役割（赤入れの無いときの加筆の起点・参考画像）だけを、ラベルを付けて添付する。
     """
     from src.gemini.generate import generate_image
     from src.pipeline import input_images
@@ -72,7 +72,7 @@ def _synthesize_with_gemini(
     extra_locals = [str(p) for p in rough_paths if p.exists()][:2]
     synth_prompt = _build_synthesis_prompt(base_prompt, len(extra_locals))
     base, leading, trailing = input_images.split(inputs, 5)
-    front = [*([base] if base else []), *leading]    # 赤入れがあれば、起点の代わりに赤入れ（input_images の冒頭）
+    front = [*([base] if base else []), *leading]    # 赤入れがあれば、起点も赤入れも渡さない（input_images の冒頭）
     input_block = input_images.prompt_block(inputs, 5, synthesis=True)
     if input_block:
         synth_prompt = input_block + "\n\n" + synth_prompt
