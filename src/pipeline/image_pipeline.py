@@ -177,7 +177,7 @@ def _resolve_inputs(
 
     戻り値は (各ステージへ渡す入力画像, 起点の指定)。赤入れの縦横比を確かめるために改稿の起点を
     取りに行った場合は、起点の指定を手元のパスに置き換えて返す（二度取りに行かない）。
-    合同生成で、赤入れだけがあり役割 base の画像が無いときは、改稿の起点を加筆の起点として合成に添える。
+    赤入れがあるときは、加筆の起点を合成（Stage 5）に渡さず、赤入れを渡す（``input_images`` の冒頭の説明）。
     検証に通らなければ ValueError。
     """
     from src.pipeline import input_images
@@ -194,8 +194,6 @@ def _resolve_inputs(
         except (FileNotFoundError, RuntimeError) as err:
             raise ValueError(f"改稿の起点を読めません: {err}") from err
         iterate_from = str(iterate_base)
-        if joint:
-            items = [{"role": "base", "path": str(iterate_base), "provenance": "own_generated"}, *items]
 
     def locate(raw: str) -> Path:
         if iterate_base is not None and raw == str(iterate_base):
