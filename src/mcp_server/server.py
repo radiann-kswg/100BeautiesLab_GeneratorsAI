@@ -137,7 +137,7 @@ class InputImage(_Base):
 
 
 _IMAGES_DESCRIPTION = (
-    "入力画像（任意）。役割ごとに渡すステージが決まっている: base はラフと合成、markup はラフと検査、"
+    "入力画像（任意）。役割ごとに渡すステージが決まっている: base はラフと合成（赤入れがあれば合成には渡さない）、markup はラフと検査と合成、"
     "composition はラフだけ、reference はラフと合成。合同生成では、全員を 1 枚にまとめる合成でだけ使う"
 )
 _DRY_RUN_DESCRIPTION = (
