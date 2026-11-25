@@ -187,6 +187,21 @@ def test_no_cross_character_contamination():
     assert not offenders, "他キャラの画像が混入: " + "; ".join(offenders[:10])
 
 
+def test_reference_only_group_art_is_not_collected():
+    """参考用 (reference_only) の集合絵は、characters に名前があっても参照画像に入れない。
+
+    2026-11-24 の上流 (CreationsDB#63) で design_alt の行に characters と reference_only が付き、
+    44・66・85 の humanoid 参照へハロウィンの集合絵 (ファイル名にバッジが無い) が混ざるようになった。
+    """
+    if not _submodule_ready():
+        return
+    for num in (44, 66, 85):
+        rec = find_character(num)
+        assert rec is not None, f"num={num!r} が見つからない"
+        paths = collect_reference_images(rec, form="humanoid", creations_db_base=_DB_BASE)["local_paths"]
+        assert not [p for p in paths if "halloween2023" in Path(p).name], f"num={num}: {paths}"
+
+
 def _run() -> int:
     tests = [v for k, v in sorted(globals().items())
              if k.startswith("test_") and callable(v)]

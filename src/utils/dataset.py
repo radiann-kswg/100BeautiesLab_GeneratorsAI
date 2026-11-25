@@ -1154,6 +1154,14 @@ def collect_reference_images(
                     if not _is_path_compatible_with_form(path, form):
                         continue
                     chars = entry.get("characters")
+                    # 2026-11-26 (CreationsDB#63): 上流が reference_only (参考用・外見設定外) の行にも
+                    # characters を明示するようになった。参考用の集合絵 (ハロウィン等) が写る全員の参照へ
+                    # 混ざらないよう、参考用の行は characters に含まれることに加えてファイル名の判定も通す。
+                    if (chars is not None and num_value is not None and entry.get("reference_only")
+                            and not _looks_like_target_character(
+                                path, num_value, badge=badge, work_key=work_key,
+                                creations_db_base=creations_db_base)):
+                        continue
                     if chars is not None:
                         if num_value is None:
                             continue
