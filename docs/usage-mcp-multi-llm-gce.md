@@ -30,6 +30,8 @@
 
 ### 1.1 リポジトリのクローン・配置
 
+2026-11-26 以降、GeneratorsAI は非公開です。下記の例では `mcp` ユーザーで対象リポジトリを読み取れる GitHub HTTPS 認証を事前に用意してください。`git ls-remote` をクローンや更新と同じユーザーで実行し、認証を確認してから進めます。トークンを URL やログに書かないでください。既存の取得済みコードや MCP の URL は公開範囲の変更だけでは変わりません。
+
 ```bash
 sudo mkdir -p /opt/100beautieslab
 sudo useradd -r -s /sbin/nologin mcp
@@ -361,7 +363,7 @@ gcloud compute disks snapshot generators-ai --zone=<ZONE> \
 
 ### 7.2 セットアップ（`scripts/setup_gce_vm.sh`）
 
-clone（サブモジュール含む・公開リポジトリ）→ venv → `requirements-mcp.txt` → 自己チェック（API 未呼び出し）。何度実行しても壊れない。
+認証済みの HTTPS で clone（サブモジュール含む）→ venv → `requirements-mcp.txt` → 自己チェック（API 未呼び出し）。何度実行しても壊れない。
 
 ```bash
 gcloud compute scp scripts/setup_gce_vm.sh generators-ai:~/setup_gce_vm.sh --zone=<ZONE>
