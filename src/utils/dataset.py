@@ -1093,9 +1093,12 @@ def _state_reference_images(
     for url in ((hint or {}).get("reference_images") or {}).values() if isinstance(hint, dict) else []:
         if not isinstance(url, str) or "/data/" not in url:
             continue
+        # URL は URL のまま判定して残す。DB 画像を手元に置かず公開 URL で読む環境では、ローカルのファイルが
+        # 無くても観察（_observe）の URL フォールバックで状態別の画像を使える（PR #45 のレビュー）。
+        if allow(url):
+            urls.append(url)
         path = str(Path(creations_db_base) / ("data/" + url.split("/data/", 1)[1]))
         if Path(path).is_file() and allow(path):
-            urls.append(url)
             paths.append(path)
     return urls, paths
 

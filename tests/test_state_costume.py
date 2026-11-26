@@ -54,6 +54,10 @@ def test_named_state_leads_with_its_own_reference_and_observes_only_that_state(t
     with character_selection({(work, num): {"state": "beasted"}}):
         refs = collect_reference_images(find_character(num, work), form)
     assert refs["local_paths"][0].endswith("art_imgSAR-EZ6-B.png") and refs["urls"][0].endswith("art_imgSAR-EZ6-B.png")
+    # DB 画像を手元に置かない環境でも、状態別の URL は残す（観察は URL へフォールバックする）
+    with character_selection({(work, num): {"state": "beasted"}}):
+        remote = collect_reference_images(find_character(num, work), form, creations_db_base=str(tmp_path))
+    assert remote["urls"][0].endswith("art_imgSAR-EZ6-B.png") and not remote["local_paths"]
     beast = _block(num, work, form, state="beasted")
     assert "描くのは状態 beasted の姿" in beast and "この状態に無い手足" in beast
     assert "通常の状態・通常衣装の姿を写している" not in beast     # 状態を選んだのに参照画像を「通常の姿」と書かない
