@@ -74,13 +74,13 @@ def _identity_tags(record: dict, form: str, limit: int = 8) -> str:
     return ", ".join(list(dict.fromkeys(tag for tag in tags if isinstance(tag, str) and tag.strip()))[:limit])
 
 
-def _ask_openai_json(system: str, content: list[dict]) -> dict:
+def _ask_openai_json(system: str, content: list[dict], *, max_tokens: int = 400) -> dict:
     from openai import OpenAI
 
     response = OpenAI(api_key=os.environ["OPENAI_API_KEY"]).chat.completions.create(
         model=os.environ.get("GPT_MODEL", "gpt-4o"),
         messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
-        max_completion_tokens=400,
+        max_completion_tokens=max_tokens,
         response_format={"type": "json_object"},
     )
     choice = response.choices[0]

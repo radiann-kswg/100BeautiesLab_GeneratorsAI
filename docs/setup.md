@@ -70,7 +70,7 @@ pip install -r requirements.txt
 
 [`requirements.txt`](../requirements.txt) には以下が含まれている。
 
-- `google-genai>=1.0.0` — Gemini / Imagen
+- `google-genai>=2.10.0,<4` — Gemini / Imagen。システム指示付きのテキスト呼び出しは Gemini Developer API の `v1beta` を使う。
 - `openai>=1.30.0` — DALL-E 3 / gpt-image-1 / GPT-4o
 - `python-dotenv>=1.0.0` — `.env` ロード
 - `requests>=2.31.0` — リファレンス画像 DL

@@ -30,15 +30,18 @@
 
 ### 1.1 リポジトリのクローン・配置
 
-2026-11-26 以降、GeneratorsAI は非公開です。下記の例では `mcp` ユーザーで対象リポジトリを読み取れる GitHub HTTPS 認証を事前に用意してください。`git ls-remote` をクローンや更新と同じユーザーで実行し、認証を確認してから進めます。トークンを URL やログに書かないでください。既存の取得済みコードや MCP の URL は公開範囲の変更だけでは変わりません。
+2026-11-26 以降、GeneratorsAI は非公開です。手動セットアップでは、取得と更新を行う `mcp` ユーザーのホームに SSH キーを用意し、その公開鍵を GeneratorsAI の読み取り専用デプロイキーとして登録します。非公開化後も、取得済みのコードと MCP の URL はそのまま使えます。
 
 ```bash
 sudo mkdir -p /opt/100beautieslab
-sudo useradd -r -s /sbin/nologin mcp
+sudo useradd -r -m -s /sbin/nologin mcp
 sudo chown mcp:mcp /opt/100beautieslab
 
-# mcp ユーザーとして実行
-sudo -u mcp git clone https://github.com/radiann-kswg/100BeautiesLab_GeneratorsAI /opt/100beautieslab
+# mcp の ~/.ssh/generatorsai_deploy を用意し、公開鍵を登録した後に実行（登録例は §7.2）
+repo=git@github.com:radiann-kswg/100BeautiesLab_GeneratorsAI.git
+ssh_command='ssh -i ~/.ssh/generatorsai_deploy -o IdentitiesOnly=yes'
+sudo -Hu mcp git -c core.sshCommand="$ssh_command" ls-remote "$repo" HEAD &&
+  sudo -Hu mcp git clone -c core.sshCommand="$ssh_command" "$repo" /opt/100beautieslab
 cd /opt/100beautieslab
 ```
 
@@ -363,12 +366,22 @@ gcloud compute disks snapshot generators-ai --zone=<ZONE> \
 
 ### 7.2 セットアップ（`scripts/setup_gce_vm.sh`）
 
-認証済みの HTTPS で clone（サブモジュール含む）→ venv → `requirements-mcp.txt` → 自己チェック（API 未呼び出し）。何度実行しても壊れない。
+スクリプトは VM の実行ユーザーで `git ls-remote` を実行し、読み取り権限を確認してからリポジトリとサブモジュールを取得する。続いて venv に `requirements-mcp.txt` の依存をインストールし、API を呼ばずに自己チェックする。再実行時は既存のクローンを更新する。
 
 ```bash
 gcloud compute scp scripts/setup_gce_vm.sh generators-ai:~/setup_gce_vm.sh --zone=<ZONE>
 gcloud compute ssh generators-ai --zone=<ZONE> --command 'bash ~/setup_gce_vm.sh'
 ```
+
+スクリプトは本体を VM 上の読み取り専用デプロイキー `~/.ssh/generatorsai_deploy` で SSH 取得する。サブモジュールは `.gitmodules` の HTTPS URL を使うため、非公開の場合は実行ユーザーに各リポジトリの HTTPS 読み取り認証も必要になる。トークンは URL やログに含めない。スクリプトは SSH キーがなければ作成し、本体を読み取れなければ公開鍵を表示して停止する。その公開鍵を PC から読み取り専用で登録して再実行する。HTTPS で clone 済みの VM も、再実行で本体の取得先が SSH に切り替わる。
+
+```bash
+gcloud compute ssh generators-ai --zone=<ZONE> --command 'cat ~/.ssh/generatorsai_deploy.pub' > generatorsai_deploy.pub
+gh repo deploy-key add generatorsai_deploy.pub --repo radiann-kswg/100BeautiesLab_GeneratorsAI --title "generators-ai VM (read-only)"
+rm generatorsai_deploy.pub
+```
+
+デプロイキーは 1 本につき 1 リポジトリにしか登録できない。同じ VM の ShapeChangerAI 用の鍵（`~/.ssh/shapechanger_deploy`）とは別にする。
 
 期待: `imports OK` / `image_pipeline --help OK` / `stage_cli --help OK`（この時点では `.env なし`）。
 

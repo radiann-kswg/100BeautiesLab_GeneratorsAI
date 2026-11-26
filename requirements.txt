@@ -1,7 +1,8 @@
 # 100BeautiesLab_GeneratorsAI — Python dependencies
 
 # Google Gemini / Imagen
-google-genai>=1.0.0
+google-genai>=2.10.0,<4
+tripo3d[async]==1.0.0
 
 # OpenAI (DALL-E 3 / GPT-4o)
 openai>=1.30.0

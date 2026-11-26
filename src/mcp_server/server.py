@@ -146,7 +146,11 @@ _DRY_RUN_DESCRIPTION = (
 )
 
 
-class GenerateCharacterInput(_Base):
+class _GenerateInput(_Base):
+    tripo_check: bool = Field(default=False, description="先頭の完成画像1枚をTripoの4視点とOpenAIで構造検査（追加課金）")
+
+
+class GenerateCharacterInput(_GenerateInput):
     """単体キャラ生成の入力。"""
 
     num: Union[int, str] = Field(
@@ -191,7 +195,7 @@ class GenerateCharacterInput(_Base):
     dry_run: bool = Field(default=False, description=_DRY_RUN_DESCRIPTION)
 
 
-class GenerateJointInput(_Base):
+class GenerateJointInput(_GenerateInput):
     """合同生成（複数キャラを 1 枚に）の入力。"""
 
     nums: list[Union[int, str]] = Field(..., description="キャラクターのバッジ/番号のリスト (DB の Num_Badge, 例: [25, 57] / ['25', '2B'])", min_length=2, max_length=6)
@@ -234,7 +238,7 @@ class GenerateJointInput(_Base):
         return v
 
 
-class GenerateFromNaturalInput(_Base):
+class GenerateFromNaturalInput(_GenerateInput):
     """自然文リクエストからの生成入力。"""
 
     text: str = Field(..., description="自然文（例: 'コアフォルダ姿の25(フィズ)がチョコレートを咥えている絵'）", min_length=2, max_length=4000)
@@ -243,7 +247,7 @@ class GenerateFromNaturalInput(_Base):
     correction_mode: CorrectionMode = Field(default=CorrectionMode.T2I, description="重度違反時の対処モード")
 
 
-class IterateInput(_Base):
+class IterateInput(_GenerateInput):
     """i2i 改稿の入力（前回 run を起点に Stage 3〜5 を改稿モードで再実行）。"""
 
     num: Union[int, str] = Field(
@@ -416,6 +420,7 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
         "scene_used": rd.get("scene_used", ""),
         "errors": rd.get("errors", []),
         # 合同の完成画像で、識別要素が持ち主以外のキャラクターに描かれていた指摘 (実行フォルダー相対パスごと。無ければ空)
+        "tripo_review": rd.get("tripo_review"),
         "stage5_checks": rd.get("stage5_checks") or {},
         "stage5_unverified": rd.get("stage5_unverified") or {},
         "image_count": image_count,
@@ -566,7 +571,7 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
         return await _dry_run(
             nums=[p.num], forms=[p.form.value], work_key=p.work_key, scene=p.scene, style=p.style,
             composition=p.composition, background=p.background, costume=p.costume, states=[p.state],
-            field_overrides=p.field_overrides, images=_images(p))
+            field_overrides=p.field_overrides, images=_images(p), tripo_check=p.tripo_check)
     _job_id = uuid.uuid4().hex[:12]
 
     def _job() -> dict[str, Any]:
@@ -583,7 +588,7 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
             costume=p.costume,
             state=p.state,
             field_overrides=p.field_overrides,
-            skip_canva=p.skip_canva,
+            skip_canva=p.skip_canva, tripo_check=p.tripo_check,
             correction_mode=p.correction_mode.value,
             rough_provider=p.rough_provider.value,
             stage_callback=_make_stage_callback(_job_id),
@@ -632,7 +637,7 @@ async def numbertales_generate_joint(params: GenerateJointInput) -> str:
             nums=list(p.nums), forms=[f.lower() for f in p.forms] if p.forms else [p.form.value] * len(p.nums),
             work_key=p.work_key, scene=p.scene, style=p.style, composition=p.composition,
             background=p.background, costume=p.costume, states=list(p.states),
-            field_overrides=p.field_overrides, images=_images(p))
+            field_overrides=p.field_overrides, images=_images(p), tripo_check=p.tripo_check)
     _job_id = uuid.uuid4().hex[:12]
 
     def _job() -> dict[str, Any]:
@@ -651,7 +656,7 @@ async def numbertales_generate_joint(params: GenerateJointInput) -> str:
             costume=p.costume,
             states=p.states,
             field_overrides=p.field_overrides,
-            skip_canva=p.skip_canva,
+            skip_canva=p.skip_canva, tripo_check=p.tripo_check,
             correction_mode=p.correction_mode.value,
             stage_callback=_make_stage_callback(_job_id),
             reference_confirmation=lambda warning: MANAGER.confirm_reference(_job_id, warning),
@@ -721,7 +726,7 @@ async def numbertales_generate_from_natural(params: GenerateFromNaturalInput) ->
                 style=cp.get("style", ""),
                 composition=cp.get("composition", ""),
                 background=cp.get("background", ""),
-                skip_canva=p.skip_canva,
+                skip_canva=p.skip_canva, tripo_check=p.tripo_check,
                 correction_mode=p.correction_mode.value,
                 stage_callback=cb,
                 reference_confirmation=lambda warning: MANAGER.confirm_reference(_job_id, warning),
@@ -737,7 +742,7 @@ async def numbertales_generate_from_natural(params: GenerateFromNaturalInput) ->
                 style=char_params[0].get("style", ""),
                 composition=char_params[0].get("composition", ""),
                 background=char_params[0].get("background", ""),
-                skip_canva=p.skip_canva,
+                skip_canva=p.skip_canva, tripo_check=p.tripo_check,
                 correction_mode=p.correction_mode.value,
                 stage_callback=cb,
                 reference_confirmation=lambda warning: MANAGER.confirm_reference(_job_id, warning),
@@ -784,7 +789,7 @@ async def numbertales_iterate(params: IterateInput) -> str:
         plan = json.loads(await _dry_run(
             nums=[p.num], forms=[p.form.value], work_key=p.work_key, costume=p.costume, states=[p.state],
             iterate_from=p.iterate_from or None, revisions=p.revisions, images=_images(p),
-            quick=p.quick, field_overrides=p.field_overrides))
+            quick=p.quick, field_overrides=p.field_overrides, tripo_check=p.tripo_check))
         return json.dumps(plan, ensure_ascii=False, indent=2)
     _job_id = uuid.uuid4().hex[:12]
 
@@ -795,12 +800,12 @@ async def numbertales_iterate(params: IterateInput) -> str:
             return _run_and_publish(run_quick_edit(
                 num=p.num, form=p.form.value, work_key=p.work_key, iterate_from=p.iterate_from or None,
                 revisions=p.revisions, images=_images(p), costume=p.costume, state=p.state,
-                field_overrides=p.field_overrides))
+                field_overrides=p.field_overrides, tripo_check=p.tripo_check))
         result = run_image_pipeline(
             num=p.num,
             form=p.form.value,
             work_key=p.work_key,
-            skip_canva=p.skip_canva,
+            skip_canva=p.skip_canva, tripo_check=p.tripo_check,
             correction_mode=p.correction_mode.value,
             iterate_from=p.iterate_from or None,
             revisions=p.revisions or None,
@@ -1015,6 +1020,8 @@ async def numbertales_get_run_logs(params: GetRunLogsInput) -> str:
     if _want("stage5"):
         s5 = ss.get("stage5") or {}
         entry = {"count": s5.get("count", 0), "unverified": result.get("stage5_unverified") or {}}
+        if result.get("tripo_review"):
+            entry["tripo_review"] = result["tripo_review"]
         if params.include_image_urls:
             entry["outputs"] = result.get("outputs") or []
         stages["stage5"] = entry

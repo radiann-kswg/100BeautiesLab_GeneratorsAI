@@ -381,8 +381,8 @@ def _parse_with_openai(text: str, system_prompt: str) -> list[dict] | None:
 
 def _parse_with_gemini(text: str, system_prompt: str) -> list[dict] | None:
     try:
-        from google import genai
         from google.genai import types as genai_types
+        from src.utils.gemini_text import text_client
     except ImportError:
         return None
 
@@ -391,7 +391,7 @@ def _parse_with_gemini(text: str, system_prompt: str) -> list[dict] | None:
         return None
 
     model = os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash")
-    client = genai.Client(api_key=api_key)
+    client = text_client(api_key)
     try:
         response = client.models.generate_content(
             model=model,

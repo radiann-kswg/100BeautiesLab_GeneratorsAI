@@ -220,6 +220,8 @@ PowerShell で `npm test` が解決できない環境では `npm.cmd test` を�
 - 過去生成結果を上書きしたい場合も、手動でフォルダ名を修正せず新規実行を推奨。不要なフォルダはレビュー後に手動削除する。
 - 参照ユーティリティ: [`src/utils/paths.py`](src/utils/paths.py) の `build_run_output_dir()`。
 - パイプライン固有のサブディレクトリ構造 (stage1〜5・合同キャラ構成など): [`docs/output-and-logs.md`](docs/output-and-logs.md) のセクション6参照。
+- Stage 1 の Gemini テキスト加工結果は `stage1_meta.json` と `pipeline_summary.json` の `stage1_prompts` に `gemini_refinement` として保存する（合同のサマリーはキャラ別）。
+- 任意の `--tripo-check` は先頭の完成画像を構造検査し、`pipeline_summary.json` の `tripo_review` に人物・項目ごとの所見と未確認を保存する。
 
 ## 実行ログ規約
 

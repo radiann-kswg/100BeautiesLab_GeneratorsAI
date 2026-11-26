@@ -1,0 +1,71 @@
+"""Stage 1 must preserve developer instructions and record each fallback (#48)."""
+
+import json
+from unittest.mock import Mock
+
+import pytest
+from google.genai import types
+
+from src.pipeline import prompt_refiner
+from src.pipeline.natural_parser import _parse_with_gemini
+from src.pipeline.text_pipeline import _review_gemini
+from src.utils.dataset import _llm_pick_candidate_value
+from src.pipeline.image_pipeline import _save_stage1
+from src.utils import gemini_text
+
+
+@pytest.mark.parametrize(
+    ("response", "finish", "expected_status"),
+    [
+        ("refined text", "STOP", "refined"),
+        ("base", "STOP", "refined"),
+        ("partial text", "MAX_TOKENS", "fallback_incomplete"),
+        ("", "STOP", "fallback_empty"),
+        (RuntimeError("400"), None, "fallback_error"),
+    ],
+)
+def test_stage1_gemini_response_and_saved_status(monkeypatch, tmp_path, response, finish, expected_status):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only")
+    monkeypatch.setenv("GEMINI_TEXT_MODEL", "gemini-2.5-flash")
+    constructor = Mock()
+    monkeypatch.setattr(gemini_text.genai, "Client", constructor)
+    generate = constructor.return_value.models.generate_content
+    if isinstance(response, Exception):
+        generate.side_effect = response
+    else:
+        generate.return_value = types.GenerateContentResponse(candidates=[
+            types.Candidate(finish_reason=finish, content=types.Content(parts=[types.Part(text=response)]))
+        ])
+    monkeypatch.setattr(prompt_refiner, "refine_with_openai", lambda *a, **kw: "")
+    monkeypatch.setattr(prompt_refiner, "build_dalle_prompt", lambda *a, **kw: "base")
+    monkeypatch.setattr(prompt_refiner, "build_gemini_prompt", lambda *a, **kw: {"prompt": "base"})
+    monkeypatch.setattr(prompt_refiner, "describe_ambiguous_field_resolutions", lambda *a, **kw: {})
+    prompts = prompt_refiner.refine_prompt_dual({}, "humanoid")
+    assert constructor.call_args.kwargs["http_options"].api_version == "v1beta"
+    config = generate.call_args.kwargs["config"]
+    assert config.system_instruction and config.max_output_tokens == 2048
+    assert config.thinking_config.thinking_budget == 0
+    assert prompts["gemini_refinement"] == expected_status
+    assert prompts["gemini"] == (response if expected_status == "refined" else "base")
+    _save_stage1(tmp_path, prompts)
+    assert json.loads((tmp_path / "stage1_meta.json").read_text("utf-8"))["gemini_refinement"] == expected_status
+
+
+def test_other_developer_instructions_reach_the_beta_client(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    constructor = Mock()
+    monkeypatch.setattr(gemini_text.genai, "Client", constructor)
+    generate = constructor.return_value.models.generate_content
+    record = {"data": {"Name_JP": "テスト"}}
+    generate.return_value.text = "本を読むシーン"
+    assert prompt_refiner.generate_random_scene(record, "humanoid") == "本を読むシーン"
+    generate.return_value.text = '[{"num":57}]'
+    assert _parse_with_gemini("57", "parse") == [{"num": 57}]
+    generate.return_value.text = "レビュー済み。"
+    assert _review_gemini(record, "原稿。", "scene", "humanoid") == "レビュー済み。"
+    generate.return_value.text = '{"value":"A"}'
+    assert _llm_pick_candidate_value((("A", "", ""),), "test #48")[:2] == ("A", "llm_gemini")
+    assert constructor.call_count == generate.call_count == 4
+    assert all(call.kwargs["http_options"].api_version == "v1beta" for call in constructor.call_args_list)
+    assert all(call.kwargs["config"].system_instruction for call in generate.call_args_list)

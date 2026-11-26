@@ -60,6 +60,7 @@ job_status(job_id) → {"status": "succeeded", "result": {"outputs": [ {url …}
 | `GCS_SIGNED_URL_TTL_SEC` | `604800` | 署名 URL の有効秒数（7 日） |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | SA キーファイルのパス（GCS 署名 URL 生成に必要） |
 | `GEMINI_API_KEY` / `OPENAI_API_KEY` / `CANVA_ACCESS_TOKEN` | — | パイプラインが使う API キー（`.env` 互換） |
+| `TRIPO_API_KEY` | — | 任意。生成・改稿の `tripo_check: true` 用。GitHubの同名のリポジトリシークレットを登録すると、`master` のデプロイでSecret Managerにバージョンを追加し、その番号をCloud Runの新リビジョンに割り当てる。検査の既定は無効。 |
 | `OUTPUT_BASE_DIR` | — | 生成画像のベースディレクトリ |
 
 > **重要**: リモート実行では `OUTPUT_SINK=local` だと生成画像がコンテナ内に残り手元に届きません。
@@ -192,6 +193,12 @@ gcloud services enable run.googleapis.com artifactregistry.googleapis.com \
 
 ### 5.2 Secret Manager にシークレットを登録
 
+Tripoを使う場合は、Google Cloudに空の `TRIPO_API_KEY` シークレットを用意する。
+そのシークレットのIAMで、GeneratorsAIリポジトリのWIF主体（`principalSet://…/attribute.repository/radiann-kswg/100BeautiesLab_GeneratorsAI`）に
+`roles/secretmanager.secretVersionAdder`、Cloud Runの実行サービスアカウントに `roles/secretmanager.secretAccessor` を付ける。
+キー本体の登録・更新先はGitHubのリポジトリシークレット。各 `master` デプロイは標準入力で値を渡し、バージョン番号だけをCloud Runに渡す。
+GitHub側が未登録なら同期はスキップされる。過去のリビジョンは作成時の番号を参照するため、キーをローテーションするときはロールバック先の扱いも確認する。
+
 Cloud Run の Revision 作成時にすべての `--set-secrets` 参照先が存在しないとデプロイが失敗します。
 **初回デプロイ前に 11 件すべてを登録してください。**
 
@@ -271,8 +278,8 @@ Cloud Run 以外に、GCE の常駐プロセスとしてデプロイする構成
 ### 6.1 インスタンス・配置
 
 ```bash
-# GCE インスタンス上で実行
-git clone https://github.com/radiann-kswg/100BeautiesLab_GeneratorsAI /opt/100beautieslab
+# GCE インスタンス上で実行（非公開リポジトリなので、読み取り専用のデプロイキーが要る。scripts/setup_gce_vm.sh が設定する）
+git clone git@github.com:radiann-kswg/100BeautiesLab_GeneratorsAI.git /opt/100beautieslab
 cd /opt/100beautieslab
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-mcp.txt

@@ -88,6 +88,7 @@ from src.pipeline.rough_generator import generate_rough_images  # noqa: E402
 from src.pipeline.correction_generator import correct_rough_images  # noqa: E402
 from src.pipeline.final_generator import generate_final_images  # noqa: E402
 from src.pipeline.image_pipeline import (  # noqa: E402
+    _append_revision_instructions,
     _save_stage1,
     _build_multi_char_composition_prompt,
     _compose_multi_char,
@@ -584,6 +585,14 @@ def cmd_stage5(args: argparse.Namespace) -> None:
     run_dir = Path(args.run_dir)
     state = _load_state(run_dir)
 
+    def save_review(paths, cast):
+        from src.pipeline.tripo_review import check_first_final
+        if getattr(args, "tripo_check", False):
+            prompt = _append_revision_instructions(
+                f"{state.get('scene', '')}\n{state.get('composition', '')}", state.get("revisions"))
+            review = check_first_final(paths, run_dir, cast, prompt)
+            state["stage5"].setdefault("tripo_reviews", []).append(review)
+
     if _is_combined(state):
         records: list[dict] = []
         bests: list[Path] = []
@@ -630,6 +639,7 @@ def cmd_stage5(args: argparse.Namespace) -> None:
             if p not in bucket:
                 bucket.append(p)
         s5["all"] = s5.get("synth", [])
+        save_review(synth, [(rec, state["form"]) for rec in records])
         _mark_done(state, "stage5")
         _save_state(run_dir, state)
         print(f"[Stage5] +{len(synth)}枚 合成 / 累計 完成 {len(s5['all'])}枚 "
@@ -670,6 +680,7 @@ def cmd_stage5(args: argparse.Namespace) -> None:
                 bucket.append(p)
     # all は canva があれば canva、なければ synth を採用
     s5["all"] = s5["canva"] if s5.get("canva") else s5.get("synth", [])
+    save_review(final["all"], [(state["record"], state["form"])])
     _mark_done(state, "stage5")
     _save_state(run_dir, state)
 
@@ -769,6 +780,7 @@ def build_parser() -> argparse.ArgumentParser:
     p4.set_defaults(func=cmd_stage4)
 
     p5 = sub.add_parser("stage5", help="合成完成画像 (既定 Canva スキップ・3 枚, 追記式)")
+    p5.add_argument("--tripo-check", action="store_true", help="今回の完成画像の先頭1枚をTripoとOpenAIで構造検査（追加課金）")
     _add_run_dir(p5)
     p5.add_argument("--count", type=int, default=None,
                     help="合成枚数 (既定 3)。繰り返し呼ぶと追記")

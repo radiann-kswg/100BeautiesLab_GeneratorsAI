@@ -30,10 +30,12 @@ jobs:
     steps:
       # 未設定のまま進むと、MCP_ISSUER_URL が空 = OAuth 無効のサービスを配置してしまう
       - name: Check deploy settings
+        id: settings
         env:
           GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
           MCP_ISSUER_URL: ${{ secrets.MCP_ISSUER_URL }}
           GCS_BUCKET: ${{ secrets.GCS_BUCKET }}
+          HAS_TRIPO_KEY: ${{ secrets.TRIPO_API_KEY != '' }}
         run: |
           for name in GCP_PROJECT_ID MCP_ISSUER_URL GCS_BUCKET; do
             if [ -z "${!name}" ]; then
@@ -41,6 +43,7 @@ jobs:
               exit 1
             fi
           done
+          echo "has_tripo_key=$HAS_TRIPO_KEY" >> "$GITHUB_OUTPUT"
 
       - name: Checkout
         uses: actions/checkout@v4
@@ -82,6 +85,30 @@ jobs:
         with:
           project_id: ${{ env.PROJECT_ID }}
 
+      # 共有デプロイSAを使わず、このリポジトリのWIF主体として1件のシークレットに追加する。
+      - name: Authenticate Tripo secret writer
+        if: github.ref == 'refs/heads/master' && steps.settings.outputs.has_tripo_key == 'true'
+        id: tripo_auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          project_id: ${{ env.PROJECT_ID }}
+          export_environment_variables: false
+
+      - name: Store Tripo key for this revision
+        if: steps.tripo_auth.outcome == 'success'
+        id: tripo
+        shell: bash
+        env:
+          CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: ${{ steps.tripo_auth.outputs.credentials_file_path }}
+          TRIPO_API_KEY: ${{ secrets.TRIPO_API_KEY }}
+        run: |
+          set -euo pipefail
+          version=$(printf '%s' "$TRIPO_API_KEY" | gcloud secrets versions add TRIPO_API_KEY \
+            --project="$PROJECT_ID" --data-file=- --format='value(name.basename())')
+          [[ "$version" =~ ^[1-9][0-9]*$ ]]
+          echo "binding=TRIPO_API_KEY=TRIPO_API_KEY:$version" >> "$GITHUB_OUTPUT"
+
       # ── Cloud Run デプロイ ───────────────────────────────────────
       - name: Deploy to Cloud Run
         uses: google-github-actions/deploy-cloudrun@v2
@@ -107,6 +134,7 @@ jobs:
             MCP_AUTH_PASSPHRASE=MCP_AUTH_PASSPHRASE:latest
             GEMINI_API_KEY=GEMINI_API_KEY:latest
             OPENAI_API_KEY=OPENAI_API_KEY:latest
+            ${{ steps.tripo.outputs.binding }}
             CANVA_ACCESS_TOKEN=CANVA_ACCESS_TOKEN:latest
             CANVA_REFRESH_TOKEN=CANVA_REFRESH_TOKEN:latest
             CANVA_CLIENT_ID=CANVA_CLIENT_ID:latest
