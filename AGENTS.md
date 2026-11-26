@@ -224,6 +224,7 @@ PowerShell で `npm test` が解決できない環境では `npm.cmd test` を�
 ## 実行ログ規約
 
 - Stage 4 の初回検査・修正後再検査が未完了のラフは `stage4_paths.unverified` に記録する。清書候補と分割 CLI の再開方法は [出力とログ](docs/output-and-logs.md) を参照。
+- 合同清書の検査・人物別の配色比較が完了しなかった場合は、完成画像ごとに `stage5_unverified` へ理由を記録する。
 
 ### Stage 2 のデザイン参照と確認待ち
 

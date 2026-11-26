@@ -274,7 +274,7 @@ def refine_prompt_dual(
     )
     base_gemini = base_gemini_data["prompt"]
 
-    print("[Stage1] OpenAI (GPT-4o) でプロンプトを加工中...")
+    print(f"[Stage1] OpenAI ({os.environ.get('GPT_MODEL', 'gpt-4o')}) でプロンプトを加工中...")
     openai_prompt = refine_with_openai(
         record, form, scene=scene, style=style,
         composition=composition, background=background,

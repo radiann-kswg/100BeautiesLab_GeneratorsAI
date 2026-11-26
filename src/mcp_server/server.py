@@ -417,6 +417,7 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
         "errors": rd.get("errors", []),
         # 合同の完成画像で、識別要素が持ち主以外のキャラクターに描かれていた指摘 (実行フォルダー相対パスごと。無ければ空)
         "stage5_checks": rd.get("stage5_checks") or {},
+        "stage5_unverified": rd.get("stage5_unverified") or {},
         "image_count": image_count,
         "outputs": outputs,
         "sink": output_sink.current_sink(),
@@ -1013,7 +1014,7 @@ async def numbertales_get_run_logs(params: GetRunLogsInput) -> str:
 
     if _want("stage5"):
         s5 = ss.get("stage5") or {}
-        entry = {"count": s5.get("count", 0)}
+        entry = {"count": s5.get("count", 0), "unverified": result.get("stage5_unverified") or {}}
         if params.include_image_urls:
             entry["outputs"] = result.get("outputs") or []
         stages["stage5"] = entry

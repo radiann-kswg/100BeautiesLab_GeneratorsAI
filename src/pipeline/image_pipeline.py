@@ -120,6 +120,7 @@ class MultiCharPipelineResult:
     stage4_paths: dict[str, list[str]] = field(default_factory=dict)
     stage5_paths: dict[str, list[str]] = field(default_factory=dict)
     stage5_checks: dict[str, list[str]] = field(default_factory=dict)   # 完成画像ごとの、体数・識別要素の取り違え・配色の指摘
+    stage5_unverified: dict[str, str] = field(default_factory=dict)  # 合同の完成画像ごとの検査未完理由
     input_images: list[dict] = field(default_factory=list)   # 依頼者が渡した入力画像の記録 (役割・出所・渡したステージ)
     status: str = "pending"
     errors: list[str] = field(default_factory=list)
@@ -747,6 +748,7 @@ def _run_image_pipeline(
     print("\n[=] Stage 4: 違反特徴の除去 + 構図修正 (OpenAI Vision + Gemini i2i/T2I)")
     corrected_results = correct_rough_images(
         record, form,
+        scene=scene,
         rough_results=rough_results,
         char_spec=char_spec,
         prompts=prompts,
@@ -1469,6 +1471,7 @@ def _run_combined_pipeline(
         rough_results = {"gemini": rough_paths, "adobe_guide": [], "all": rough_paths}
         corrected = correct_rough_images(
             rec, forms_map[n],
+            scene=scene,
             rough_results=rough_results,
             char_spec=char_data_map[n]["spec"],
             prompts=per_char_prompts[n],
@@ -1573,11 +1576,17 @@ def _run_combined_pipeline(
     # 直しはせず、pipeline_summary.json に残して依頼者に見せる。
     for image in synth_images:
         mixing = check_joint_identity_mixing(image, joint_cast, renders=per_char_inspected)
+        try:
+            image_key = str(image.resolve().relative_to(pipeline_dir.resolve()))
+        except ValueError:
+            image_key = str(image)
+        if mixing["skipped"]:
+            result.stage5_unverified[image_key] = "合同清書の検査が未完了"
+        elif mixing.get("unchecked_colours"):
+            result.stage5_unverified[image_key] = "単体レンダーとの配色比較が未確認: " + "、".join(mixing["unchecked_colours"])
+        if image_key in result.stage5_unverified:
+            result.errors.append(f"Stage 5: {image_key} — {result.stage5_unverified[image_key]}")
         if mixing["mixed"]:
-            try:
-                image_key = str(image.resolve().relative_to(pipeline_dir.resolve()))
-            except ValueError:
-                image_key = str(image)
             result.stage5_checks[image_key] = mixing["mixed"]
             print(f"[WARN] Stage5: {image_key} の検査で指摘がありました: {' / '.join(mixing['mixed'])}")
 
@@ -1587,7 +1596,7 @@ def _run_combined_pipeline(
         "all": [str(p) for p in synth_images],
     }
     result.status = (
-        "ok" if synth_images and not all_stage4_paths.get("unverified")
+        "ok" if synth_images and not all_stage4_paths.get("unverified") and not result.stage5_unverified
         else "partial" if all_stage3
         else "failed"
     )

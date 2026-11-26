@@ -83,11 +83,14 @@ def _ask_openai_json(system: str, content: list[dict]) -> dict:
         max_completion_tokens=400,
         response_format={"type": "json_object"},
     )
-    return json.loads((response.choices[0].message.content or "{}").strip())
+    choice = response.choices[0]
+    if choice.finish_reason != "stop" or choice.message.refusal:
+        raise ValueError(f"合同検査の応答が未完了です ({choice.finish_reason})")
+    return json.loads(choice.message.content or "null")
 
 
 def check_joint_identity_mixing(image_path: "Path | str", characters: "list[tuple[dict, str]]", ask=None,
-                                renders: "list[Path | str] | None" = None) -> dict:
+                                renders: "list[Path | str | None] | None" = None) -> dict:
     """合同の絵 (構図ラフ・完成画像) で、体数が合っているか、識別要素が持ち主以外のキャラクターに
     描かれていないかを OpenAI Vision で見る。
 
@@ -110,11 +113,17 @@ def check_joint_identity_mixing(image_path: "Path | str", characters: "list[tupl
         + _identity_tags(record, form)
         for record, form in characters
     )
-    basis = [(extract_char_name(record), loaded_render)
-             for (record, _), path in zip(characters, renders or [])
-             if path is not None
-             and Path(path).is_file()
-             and (loaded_render := load_reference_bytes(Path(path)))]
+    basis = []
+    unchecked_colours = []
+    if renders is not None:
+        for i, (record, _) in enumerate(characters):
+            name = extract_char_name(record)
+            path = renders[i] if i < len(renders) else None
+            render = load_reference_bytes(Path(path)) if path and Path(path).is_file() else None
+            if render is None:
+                unchecked_colours.append(name)
+            else:
+                basis.append((name, render))
     system = (
         "あなたは複数のキャラクターが描かれたイラストの検査AIです。**JSONのみ**を返してください: "
         '{"mixed": ["指摘1", ...]}'
@@ -151,7 +160,10 @@ def check_joint_identity_mixing(image_path: "Path | str", characters: "list[tupl
         return {"mixed": [], "skipped": True}
     if not isinstance(found, list) or not all(isinstance(item, str) for item in found):
         return {"mixed": [], "skipped": True}
-    return {"mixed": [item for item in found if item], "skipped": False}
+    result = {"mixed": [item for item in found if item], "skipped": False}
+    if unchecked_colours:
+        result["unchecked_colours"] = unchecked_colours
+    return result
 
 
 def _palette_lines(spec: dict, limit: int = 6) -> str:
@@ -187,7 +199,7 @@ def _unverified(reason: str) -> dict:
 
 def _analyze_rough_with_openai(
     image_path: Path, spec: dict, ref_image_path: Path | None = None,
-    markup_path: Path | None = None,
+    markup_path: Path | None = None, scene: str = "",
 ) -> dict:
     """OpenAI Vision でラフ画像の違反特徴・構図問題を分析する。
 
@@ -284,6 +296,13 @@ def _analyze_rough_with_openai(
         "（設定で複数あるものは除きます）。\n"
         "問題がなければ overall_ok: true として violations / missing / composition_issues は空リストにしてください。"
     )
+    if scene:
+        user += f"\n[この絵で指定された場面]\n{scene}\n場面に沿った背景・家具・小物はキャラクターへの描き足しに数えません。"
+    user += (
+        "\n閉眼で見えない虹彩や、重なりで数えられない尾は欠落に数えません。"
+        "見えている部位の色違い、確かに多い・少ないと判別できる本数の違いは指摘してください。"
+        "同じ問題は一度だけ、日本語の短い一文で報告してください。"
+    )
 
     has_markup = bool(markup_path and Path(markup_path).is_file())
     if has_markup:
@@ -346,18 +365,20 @@ def _analyze_rough_with_openai(
 
     try:
         client = OpenAI(api_key=api_key)
-        response = client.chat.completions.create(
-            model=gpt_model,
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": content},
-            ],
-            max_completion_tokens=500,
-            response_format={"type": "json_object"},
-        )
-        choice = response.choices[0]
-        if getattr(choice.message, "refusal", None):
-            return _unverified("Vision が検査を拒否しました")
+        for token_limit in (500, 1500):
+            response = client.chat.completions.create(
+                model=gpt_model,
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
+                max_completion_tokens=token_limit,
+                response_format={"type": "json_object"},
+            )
+            choice = response.choices[0]
+            if getattr(choice.message, "refusal", None):
+                return _unverified("Vision が検査を拒否しました")
+            if choice.finish_reason != "length":
+                break
+            if token_limit == 500:
+                print(f"[Stage4] {image_path.name}: 応答上限に達したため 1500 トークンで再検査します。")
         if choice.finish_reason != "stop":
             return _unverified(f"検査応答が完了しませんでした ({choice.finish_reason})")
         result = json.loads(choice.message.content or "null")
@@ -559,6 +580,7 @@ def correct_rough_images(
     work_key: str = "#Works_NumberTales",
     correction_mode: str = "t2i",
     inputs: list[dict] | None = None,
+    scene: str = "",
 ) -> dict[str, list[Path]]:
     """Stage 4: ラフ画像の違反特徴を修正し、形態として違和感のない状態にする。
 
@@ -627,7 +649,7 @@ def correct_rough_images(
     for i, rough_path in enumerate(rough_paths, 1):
         print(f"[Stage4] ({i}/{len(rough_paths)}) {rough_path.name} を分析中...")
         analysis = _analyze_rough_with_openai(
-            rough_path, char_spec, ref_image_path=ref_image_path, markup_path=markup_path)
+            rough_path, char_spec, ref_image_path=ref_image_path, markup_path=markup_path, scene=scene)
 
         violations = analysis.get("violations") or []
         missing = analysis.get("missing") or []
@@ -696,12 +718,15 @@ def correct_rough_images(
                 if corrected_paths:
                     for corrected_path in corrected_paths:
                         recheck = _analyze_rough_with_openai(
-                            corrected_path, char_spec, ref_image_path=ref_image_path, markup_path=markup_path)
+                            corrected_path, char_spec, ref_image_path=ref_image_path, markup_path=markup_path, scene=scene)
+                        logged_path = corrected_path.relative_to(stage_dir) if corrected_path.is_relative_to(stage_dir) else corrected_path
+                        analysis_log.append({
+                            "file": str(logged_path), "source": rough_path.name, "rough_index": i,
+                            "recheck": True, **recheck,
+                        })
                         if recheck.get("skipped"):
                             if rough_path not in unverified:
                                 unverified.append(rough_path)
-                            analysis_log.append({"file": corrected_path.name, "source": rough_path.name, "rough_index": i, "recheck": True,
-                                                 "skipped": True, "overall_ok": False, "reason": recheck.get("reason")})
                             print(f"[WARN] Stage4 {corrected_path.name}: 再検査できず清書候補から除外")
                             continue
                         corrected.append(corrected_path)

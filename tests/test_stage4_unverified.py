@@ -20,8 +20,9 @@ CLEAN = {"overall_ok": True, "violations": [], "missing": [], "composition_issue
     ("stop", json.dumps(dict(CLEAN, overall_ok="true")), None),
 ])
 def test_incomplete_inspection_never_advances(tmp_path, monkeypatch, finish, content, refusal):
+    limits = []
     def create(**kwargs):
-        assert kwargs["max_completion_tokens"] == 500 and "max_tokens" not in kwargs
+        limits.append(kwargs["max_completion_tokens"])
         message = SimpleNamespace(content=content, refusal=refusal)
         return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=finish)])
 
@@ -31,6 +32,7 @@ def test_incomplete_inspection_never_advances(tmp_path, monkeypatch, finish, con
     rough = tmp_path / "rough.jpg"
     rough.touch()
     result = cg.correct_rough_images({}, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path)
+    assert limits == ([500, 1500] if finish == "length" else [500])
     assert result["unverified"] == [rough]
     assert result["all"] == result["inspected_passed"] == result["passed"] == []
     row, = json.loads((tmp_path / "stage4_correct/analysis_log.json").read_text("utf-8"))
@@ -58,6 +60,10 @@ def test_stage_cli_retries_after_failed_recheck(tmp_path, monkeypatch, combined)
     char = state["chars"]["20"] if combined else state
     assert char["stage4"]["all"] == char["stage4"]["_processed_rough"] == []
     assert char["stage4"]["unverified"] == [str(rough)]
+    stage_dir = tmp_path / "char_020" if combined else tmp_path
+    log = json.loads((stage_dir / "stage4_correct/analysis_log.json").read_text("utf-8"))
+    recheck, = [entry for entry in log if entry.get("recheck")]
+    assert recheck["source"] == rough.name and recheck["reason"] == "length"
     with pytest.raises(SystemExit, match="Stage5"):
         stage_cli.cmd_stage5(args)
     stage_cli.cmd_stage4(args)
@@ -67,6 +73,25 @@ def test_stage_cli_retries_after_failed_recheck(tmp_path, monkeypatch, combined)
     assert char["stage4"]["all"] == char["stage4"]["_processed_rough"] == [str(rough)]
     if combined:
         assert char["best"] == [str(rough)]
+
+
+def test_truncated_inspection_can_recover_with_same_images(tmp_path, monkeypatch):
+    calls = []
+    def create(**kw):
+        calls.append(kw)
+        first = len(calls) == 1
+        return SimpleNamespace(choices=[SimpleNamespace(finish_reason="length" if first else "stop",
+            message=SimpleNamespace(content="" if first else json.dumps(CLEAN), refusal=None))])
+
+    monkeypatch.setattr(openai, "OpenAI", lambda **kw: SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=create))))
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    rough = tmp_path / "rough.jpg"
+    rough.touch()
+    result = cg.correct_rough_images({}, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path)
+    assert calls[0]["messages"] == calls[1]["messages"]
+    assert [c["max_completion_tokens"] for c in calls] == [500, 1500]
+    assert result["passed"] == [rough] and not result["unverified"]
 
 
 def test_mcp_logs_expose_unverified_roughs_during_and_after_run(monkeypatch):
@@ -86,3 +111,8 @@ def test_mcp_logs_expose_unverified_roughs_during_and_after_run(monkeypatch):
         job.result = result
         log = json.loads(asyncio.run(server.numbertales_get_run_logs(params)))
         assert log["stages"]["stage4"] == {"count": 1, "unverified": ["retry.png"]}
+    unverified = {"final.png": "単体レンダーとの配色比較が未確認: バイナ"}
+    job.result = server._run_and_publish({"stage5_unverified": unverified, "status": "partial"})
+    params = server.GetRunLogsInput(job_id=job.job_id, stage="stage5", include_image_urls=False)
+    log = json.loads(asyncio.run(server.numbertales_get_run_logs(params)))
+    assert log["stages"]["stage5"]["unverified"] == unverified

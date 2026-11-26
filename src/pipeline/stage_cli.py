@@ -515,6 +515,7 @@ def cmd_stage4(args: argparse.Namespace) -> None:
         if sel:
             corrected = correct_rough_images(
                 ch["record"], state["form"],
+                scene=state.get("scene", ""),
                 rough_results={"gemini": _as_paths(sel)},
                 char_spec=ch["spec"],
                 prompts=ch["prompts"],
@@ -555,6 +556,7 @@ def cmd_stage4(args: argparse.Namespace) -> None:
     rough_results = {"gemini": _as_paths(sel)}
     corrected = correct_rough_images(
         state["record"], state["form"],
+        scene=state.get("scene", ""),
         rough_results=rough_results,
         char_spec=state["spec"],
         prompts=state["prompts"],
