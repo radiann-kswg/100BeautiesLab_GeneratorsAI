@@ -23,7 +23,8 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from src.utils.dataset import record_num, work_title  # noqa: E402
+from src.utils.dataset import extract_char_name, record_badge, record_num, work_title  # noqa: E402
+from src.utils.paths import format_num  # noqa: E402
 
 _FINAL_IMAGE_COUNT = 3  # 完成画像枚数 (固定)
 
@@ -112,20 +113,24 @@ def _synthesize_with_gemini(
 # ──────────────────────────────────────────
 
 def _export_canva(
-    record: dict,
-    form: str,
+    cast: list[tuple[dict, str]],
     source_image: Path,
     stage_dir: Path,
     work_key: str,
     index: int,
 ) -> list[Path]:
     """Canva Connect API で画像をデザイン化して書き出す。"""
-    from src.canva.generate import export_via_canva
+    from src.canva.generate import CanvaLimitError, export_via_canva
 
+    record, form = cast[0]
     num = record_num(record)
-    from src.utils.paths import format_num as _fmt
-    num_s = _fmt(num)
-    char_name = record["data"].get("Name_JP") or record["data"].get("Name") or f"#{num_s}"
+    labels = []
+    for member, member_form in cast:
+        badge = format_num(record_num(member))
+        if len(cast) > 1:
+            badge = record_badge(member) or badge
+        name = extract_char_name(member, fallback=f"#{badge}")
+        labels.append(f"#{badge} {name} {member_form}")
     print(f"[Stage5-Canva] ({index}) デザイン化・書き出し中 (入力: {source_image.name})...")
     try:
         return export_via_canva(
@@ -134,8 +139,11 @@ def _export_canva(
             work_key=work_key,
             out_dir=str(stage_dir),
             from_image=str(source_image),
-            title=f"{work_title(record, 'en')} #{num_s} {char_name} {form} [pipeline-v{index}]",
+            raise_on_limit=True,
+            title=f"{work_title(record, 'en')} {' + '.join(labels)} [pipeline-v{index}]",
         )
+    except CanvaLimitError:
+        raise
     except SystemExit as err:
         print(f"[WARN] Stage5 Canva ({index}): {err}")
         return []
@@ -239,23 +247,25 @@ def generate_final_images(
 
     print(f"[Stage5-Synth] done - {len(synth_images)} 枚合成完了")
 
-    if skip_canva:
-        print("[INFO] Stage5: --skip-canva のため Canva をスキップします。合成画像を最終出力とします。")
+    return finish_canva(synth_images, [(record, form)], stage_dir, work_key, skip_canva)
+
+
+def finish_canva(synth_images: list[Path], cast: list[tuple[dict, str]], stage_dir: Path,
+                 work_key: str, skip_canva: bool) -> dict[str, list[Path]]:
+    """Keep each original when Canva cannot export it, including after a quota error."""
+    from src.canva.generate import CanvaLimitError
+
+    exported: list[Path] = []
+    selected: list[Path] = []
+    if skip_canva or not os.environ.get("CANVA_ACCESS_TOKEN"):
         return {"synth": synth_images, "canva": [], "all": synth_images}
-
-    # Stage 5b: Canva 作風調整
-    canva_final: list[Path] = []
     for i, src in enumerate(synth_images, 1):
-        paths = _export_canva(record, form, src, stage_dir, work_key, i)
-        canva_final.extend(paths)
-
-    all_paths = canva_final if canva_final else synth_images
-    print(
-        f"[Stage5] done - synth {len(synth_images)} / canva {len(canva_final)}"
-        f" / final {len(all_paths)}"
-    )
-    return {
-        "synth": synth_images,
-        "canva": canva_final,
-        "all": all_paths,
-    }
+        try:
+            paths = _export_canva(cast, src, stage_dir, work_key, i)
+        except CanvaLimitError as err:
+            print(f"[INFO] {err}。残りの清書は元画像を使います。")
+            selected.extend(synth_images[i - 1:])
+            break
+        exported.extend(paths)
+        selected.extend(paths or [src])
+    return {"synth": synth_images, "canva": exported, "all": selected}

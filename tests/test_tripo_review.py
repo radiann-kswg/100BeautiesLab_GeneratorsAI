@@ -60,3 +60,42 @@ def test_incomplete_inspection_keeps_one_task_and_partial_run(tmp_path, monkeypa
     assert saved["status"] == "partial"
     assert saved["tripo_review"]["status"] == "unverified"
     assert saved["tripo_review"]["task_id"] == "existing-task" and image.exists()
+
+
+def test_low_tripo_balance_does_not_start_a_task(monkeypatch, tmp_path):
+    import asyncio
+
+    client = AsyncMock()
+    client.get_balance.return_value.balance = 9
+    client.__aenter__.return_value = client
+    monkeypatch.setattr("tripo3d.TripoClient", lambda: client)
+    report = {}
+    assert asyncio.run(tripo._multiview(tmp_path / "final.png", report)) == {}
+    assert "10" in report["reason"]
+    client.generate_multiview_image.assert_not_awaited()
+
+
+def test_canva_limit_preserves_every_remaining_original(monkeypatch, tmp_path):
+    from src.canva.generate import CanvaLimitError
+    from src.pipeline import final_generator
+
+    monkeypatch.setenv("CANVA_ACCESS_TOKEN", "test-only")
+    export = Mock(side_effect=[["first-export"], CanvaLimitError("429")])
+    monkeypatch.setattr(final_generator, "_export_canva", export)
+    result = final_generator.finish_canva(["one", "two", "three"], [({}, "corefolder")], tmp_path, "test", False)
+    assert result["all"] == ["first-export", "two", "three"]
+    assert export.call_count == 2
+
+
+def test_joint_canva_title_names_both_characters(monkeypatch, tmp_path):
+    from src.pipeline import final_generator
+    from src.utils.dataset import find_character, extract_char_name
+
+    monkeypatch.setenv("CANVA_ACCESS_TOKEN", "test-only")
+    export = Mock(return_value=[])
+    monkeypatch.setattr("src.canva.generate.export_via_canva", export)
+    cast = [(find_character(num), "corefolder") for num in (20, "2-alt")]
+    final_generator.finish_canva([tmp_path / "joint.jpg"], cast, tmp_path, "#Works_NumberTales", False)
+    title = export.call_args.kwargs["title"]
+    assert f"#20 {extract_char_name(cast[0][0])}" in title
+    assert f"#2B {extract_char_name(cast[1][0])}" in title

@@ -28,7 +28,7 @@ Copyright © RadianN_kswg — CC BY-NC 4.0
     # Stage4: ラフを違反修正 (--limit/--offset で 1 枚ずつ処理も可)
     python -m src.pipeline.stage_cli stage4 --run-dir <dir> --limit 1 --offset 0
 
-    # Stage5: 合成完成画像 (既定で Canva はスキップ。MCP 側で仕上げる想定)
+    # Stage5: 合成完成画像（Canva 連携時は仕上げ。--skip-canva で省略）
     python -m src.pipeline.stage_cli stage5 --run-dir <dir>
 
     # 進捗確認
@@ -86,7 +86,7 @@ from src.pipeline.design_reference import (  # noqa: E402
 )
 from src.pipeline.rough_generator import generate_rough_images  # noqa: E402
 from src.pipeline.correction_generator import correct_rough_images  # noqa: E402
-from src.pipeline.final_generator import generate_final_images  # noqa: E402
+from src.pipeline.final_generator import finish_canva, generate_final_images  # noqa: E402
 from src.pipeline.image_pipeline import (  # noqa: E402
     _append_revision_instructions,
     _save_stage1,
@@ -240,7 +240,7 @@ def _stage1_combined(args: argparse.Namespace) -> None:
         "style": args.style,
         "composition": args.composition,
         "background": args.background,
-        "skip_canva": True,
+        "skip_canva": False,
         "correction_mode": args.correction_mode,
         "iterate_from": args.iterate_from,
         "revisions": revisions,
@@ -306,7 +306,7 @@ def cmd_stage1(args: argparse.Namespace) -> None:
         "style": args.style,
         "composition": args.composition,
         "background": args.background,
-        "skip_canva": True,        # 分割運用の既定: Canva は MCP 側で仕上げる
+        "skip_canva": False,
         "correction_mode": args.correction_mode,
         "iterate_from": args.iterate_from,
         "revisions": revisions,
@@ -578,7 +578,7 @@ def cmd_stage4(args: argparse.Namespace) -> None:
 
 
 # ──────────────────────────────────────────
-# Stage 5: 合成完成画像 (既定 Canva スキップ)
+# Stage 5: 合成完成画像と Canva 仕上げ
 # ──────────────────────────────────────────
 
 def cmd_stage5(args: argparse.Namespace) -> None:
@@ -593,6 +593,7 @@ def cmd_stage5(args: argparse.Namespace) -> None:
             review = check_first_final(paths, run_dir, cast, prompt)
             state["stage5"].setdefault("tripo_reviews", []).append(review)
 
+    skip_canva = state.get("skip_canva", False) if getattr(args, "with_canva", None) is None else not args.with_canva
     if _is_combined(state):
         records: list[dict] = []
         bests: list[Path] = []
@@ -634,12 +635,14 @@ def cmd_stage5(args: argparse.Namespace) -> None:
                  for n in state["nums"]]),
         )
         s5 = state.setdefault("stage5", {"synth": [], "canva": [], "all": []})
-        bucket = s5.setdefault("synth", [])
-        for p in _as_strs(synth):
-            if p not in bucket:
-                bucket.append(p)
-        s5["all"] = s5.get("synth", [])
-        save_review(synth, [(rec, state["form"]) for rec in records])
+        cast = [(rec, state["form"]) for rec in records]
+        finished = finish_canva(synth, cast, run_dir / "stage5_final", state["work_key"], skip_canva)
+        for key, paths in finished.items():
+            bucket = s5.setdefault(key, [])
+            for path in _as_strs(paths):
+                if path not in bucket:
+                    bucket.append(path)
+        save_review(synth, cast)
         _mark_done(state, "stage5")
         _save_state(run_dir, state)
         print(f"[Stage5] +{len(synth)}枚 合成 / 累計 完成 {len(s5['all'])}枚 "
@@ -652,9 +655,6 @@ def cmd_stage5(args: argparse.Namespace) -> None:
     if not s4.get("all"):
         sys.exit("[ERROR] Stage5: 修正済み画像がありません。先に stage4 を実行してください。")
 
-    skip_canva = state.get("skip_canva", True)
-    if args.with_canva:
-        skip_canva = False
 
     corrected_results = {
         "corrected": _as_paths(s4.get("corrected")),
@@ -678,8 +678,8 @@ def cmd_stage5(args: argparse.Namespace) -> None:
         for p in _as_strs(final.get(key)):
             if p not in bucket:
                 bucket.append(p)
-    # all は canva があれば canva、なければ synth を採用
-    s5["all"] = s5["canva"] if s5.get("canva") else s5.get("synth", [])
+    # 実行ごとの採用画像を保持する（Canvaが途中で利用制限に達したときの原画も含む）。
+    s5["all"] = list(dict.fromkeys([*s5.get("all", []), *_as_strs(final["all"])]))
     save_review(final["all"], [(state["record"], state["form"])])
     _mark_done(state, "stage5")
     _save_state(run_dir, state)
@@ -779,12 +779,13 @@ def build_parser() -> argparse.ArgumentParser:
     p4.add_argument("--offset", type=int, default=0, help="未処理リストの開始位置")
     p4.set_defaults(func=cmd_stage4)
 
-    p5 = sub.add_parser("stage5", help="合成完成画像 (既定 Canva スキップ・3 枚, 追記式)")
-    p5.add_argument("--tripo-check", action="store_true", help="今回の完成画像の先頭1枚をTripoとOpenAIで構造検査（追加課金）")
+    p5 = sub.add_parser("stage5", help="合成完成画像 (既定 3 枚、Canva 連携時は仕上げ、追記式)")
+    p5.add_argument("--tripo-check", action=argparse.BooleanOptionalAction, default=True, help="今回の完成画像の先頭1枚をTripoとOpenAIで構造検査（追加課金）")
     _add_run_dir(p5)
     p5.add_argument("--count", type=int, default=None,
                     help="合成枚数 (既定 3)。繰り返し呼ぶと追記")
-    p5.add_argument("--with-canva", action="store_true",
+    p5.add_argument("--skip-canva", dest="with_canva", action="store_false", default=None)
+    p5.add_argument("--with-canva", action="store_true", default=None,
                     help="also run Canva finishing (only where api.canva.com reachable)")
     p5.set_defaults(func=cmd_stage5)
 

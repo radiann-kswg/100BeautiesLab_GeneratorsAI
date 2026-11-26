@@ -35,6 +35,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -57,6 +58,10 @@ from src.utils import (  # noqa: E402
 )
 
 _API_BASE = "https://api.canva.com/rest/v1"
+
+
+class CanvaLimitError(RuntimeError):
+    """Canva refused the optional export because a service limit was reached."""
 
 
 def _request(method: str, url: str, token: str, *, body: bytes | None = None,
@@ -160,6 +165,8 @@ def export_via_canva(
     from_image: str | None = None,
     title: str | None = None,
     dry_run: bool = False,
+    *,
+    raise_on_limit: bool = False,
 ) -> list[Path]:
     """生成済み画像を Canva デザイン化して書き出す。
 
@@ -227,6 +234,17 @@ def export_via_canva(
         design_id = _create_design(token, asset_id, design_title)
         print(f"[INFO] (3/3) 書き出し中... (design_id={design_id})")
         urls = _export_design(token, design_id, fmt)
+    except urllib.error.HTTPError as err:
+        if err.code in (402, 429):
+            reason = f"Canva の利用制限 (HTTP {err.code})"
+            finalize_run_logs(output_dir, status="skipped", results=[], errors=[{"messages": [reason]}])
+            if raise_on_limit:
+                raise CanvaLimitError(reason) from err
+            print(f"[INFO] {reason}。Canva の仕上げを省略します。")
+            return []
+        finalize_run_logs(output_dir, status="failed", results=[], errors=[{"messages": [str(err)]}])
+        print(f"[ERROR] Canva 処理に失敗: {err}")
+        return []
     except Exception as err:
         print(f"[ERROR] Canva 処理に失敗: {err}")
         finalize_run_logs(

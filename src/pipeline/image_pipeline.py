@@ -82,7 +82,7 @@ from src.utils.dataset import (  # noqa: E402
 from src.pipeline.design_reference import add_design_reference  # noqa: E402
 from src.pipeline.rough_generator import generate_rough_images  # noqa: E402
 from src.pipeline.correction_generator import check_joint_identity_mixing, correct_rough_images  # noqa: E402
-from src.pipeline.final_generator import generate_final_images  # noqa: E402
+from src.pipeline.final_generator import finish_canva, generate_final_images  # noqa: E402
 
 _ROUGH_COUNT = 5               # Stage 3 (単体): ラフ生成枚数
 _MULTI_ROUGH_PER_CHAR = 3     # Stage 3 (合同): キャラクターごとのラフ枚数
@@ -244,7 +244,8 @@ def plan_pipeline(
     images: "list[dict] | str | None" = None,
     out_dir: str | None = None,
     quick: bool = False,
-    tripo_check: bool = False,
+    skip_canva: bool = False,
+    tripo_check: bool = True,
     field_overrides: dict[str, str] | None = None,
 ) -> dict:
     """生成せずに、実行される内容（プロンプトの土台と、役割の付いた画像の一覧）を返す。dry_run が使う。
@@ -322,6 +323,7 @@ def plan_pipeline(
         return {
             "status": "dry_run",
             "message": "生成していません。内容を利用者に示し、承認を得てから dry_run なしで呼んでください。",
+            "canva_finishing": False,
             "tripo_review": TRIPO_DESCRIPTION if tripo_check else None,
             "pipeline": "quick", "work_key": work_key, "scene": _KEEP_SCENE,
             "iterate_from": str(base["path"]) if base and base.get("path") else (str(source) if source else ""),
@@ -371,6 +373,7 @@ def plan_pipeline(
         "status": "dry_run",
         "message": "生成していません。内容を利用者に示し、承認を得てから dry_run なしで呼んでください。",
         "pipeline": "joint-five-stage" if joint else "five-stage",
+        "canva_finishing": not skip_canva,
         "tripo_review": TRIPO_DESCRIPTION if tripo_check else None,
         "work_key": work_key,
         "scene": scene or "（未指定。本番で Stage 1 がランダムに決めます）",
@@ -443,7 +446,7 @@ def run_quick_edit(
     costume: str = "",
     state: str = "",
     field_overrides: dict[str, str] | None = None,
-    tripo_check: bool = False,
+    tripo_check: bool = True,
 ) -> "PipelineResult":
     """軽い加筆: 起点の絵を 1 回だけ編集し、完成画像 1 枚を新しい実行フォルダー (``_iterN``) に保存する。
 
@@ -580,7 +583,7 @@ def _run_image_pipeline(
     stage_callback: "Callable[[str, dict, str], None] | None" = None,
     reference_confirmation: "Callable[[dict], bool | None] | None" = None,
     images: "list[dict] | str | None" = None,
-    tripo_check: bool = False,
+    tripo_check: bool = True,
 ) -> PipelineResult:
     """画像生成パイプライン全体 (Stage 1→2→3→4→5) を実行する。
 
@@ -1157,7 +1160,7 @@ def _run_combined_pipeline(
     stage_callback: "Callable[[str, dict, str], None] | None" = None,
     reference_confirmation: "Callable[[dict], bool | None] | None" = None,
     images: "list[dict] | str | None" = None,
-    tripo_check: bool = False,
+    tripo_check: bool = True,
 ) -> MultiCharPipelineResult:
     """複数キャラクターを 1 枚に合同生成するパイプライン (Stage 1→2→3→4→5)。
 
@@ -1275,10 +1278,6 @@ def _run_combined_pipeline(
 
     result.stage2_summary = {
         "char_names": [extract_char_name(r, fallback="") for r in records],
-        "gemini_refinement": {
-            str(n): prompts["gemini_refinement"] for n, prompts in per_char_prompts.items()
-            if "gemini_refinement" in prompts
-        },
         "num_chars": len(records),
     }
 
@@ -1290,7 +1289,7 @@ def _run_combined_pipeline(
         if scene:
             print(f"[Stage1] シーン: {scene} (先頭キャラから自動生成)")
 
-    per_char_prompts: dict[int, dict] = {}
+    per_char_prompts: dict[int | str, dict] = {}
     for rec in records:
         n = record_num(rec)
         prompts = refine_prompt_dual(
@@ -1311,6 +1310,10 @@ def _run_combined_pipeline(
     result.stage1_prompts = {
         "scene": scene,
         "char_count": len(records),
+        "gemini_refinement": {
+            str(n): prompts["gemini_refinement"] for n, prompts in per_char_prompts.items()
+            if "gemini_refinement" in prompts
+        },
         "char_names": [extract_char_name(r, fallback="") for r in records],
     }
     if iterate_from:
@@ -1593,11 +1596,9 @@ def _run_combined_pipeline(
             result.stage5_checks[image_key] = mixing["mixed"]
             print(f"[WARN] Stage5: {image_key} の検査で指摘がありました: {' / '.join(mixing['mixed'])}")
 
-    result.stage5_paths = {
-        "synth": [str(p) for p in synth_images],
-        "canva": [],
-        "all": [str(p) for p in synth_images],
-    }
+    finished = finish_canva(synth_images, joint_cast, pipeline_dir / "stage5_final",
+                            work_key, skip_canva)
+    result.stage5_paths = {key: [str(path) for path in paths] for key, paths in finished.items()}
     if tripo_check:
         result.tripo_review = check_first_final(synth_images, pipeline_dir, joint_cast,
                                                 _append_revision_instructions(f"{scene}\n{composition}", revisions))
@@ -1617,7 +1618,7 @@ def run_multi_pipeline(
     out_dir: str | None = None,
     skip_canva: bool = False,
     correction_mode: str = "t2i",
-    tripo_check: bool = False,
+    tripo_check: bool = True,
 ) -> list[PipelineResult]:
     """複数キャラクターのパイプラインをキャラクターごとに順番に実行する。
 
@@ -1700,7 +1701,9 @@ def _save_summary(
     if result.tripo_review:
         review = result.tripo_review
         print(f"[Tripo] {review.get('image', '')}: {review.get('assessment') or review.get('reason')}")
-        if result.status == "ok" and (review["status"] != "reviewed" or review["assessment"] == "mismatch"):
+        if result.status == "ok" and not review.get("skipped") and (
+            review["status"] != "reviewed" or review["assessment"] == "mismatch"
+        ):
             result.status = "partial"
     elapsed = (datetime.now() - start_time).total_seconds()
     result.elapsed_seconds = round(elapsed, 1)
@@ -1853,7 +1856,7 @@ def main() -> None:
         "--form", choices=["corefolder", "humanoid"], default="corefolder",
         help="生成する形態 (デフォルト: corefolder)",
     )
-    parser.add_argument("--tripo-check", action="store_true", help=TRIPO_DESCRIPTION)
+    parser.add_argument("--tripo-check", action=argparse.BooleanOptionalAction, default=True, help=TRIPO_DESCRIPTION)
     parser.add_argument("--work", default="#Works_NumberTales", help="作品キー")
     parser.add_argument(
         "--out", default=None,
@@ -2084,7 +2087,7 @@ def main() -> None:
                 background=first.get("background", args.background), costume=first.get("costume", args.costume),
                 states=[cp.get("state", args.state) for cp in char_params],
                 iterate_from=args.iterate_from, revisions=args.revisions, images=args.images, out_dir=args.out,
-                quick=args.quick, tripo_check=args.tripo_check, field_overrides=first.get("field_overrides") or field_override,
+                quick=args.quick, skip_canva=args.skip_canva, tripo_check=args.tripo_check, field_overrides=first.get("field_overrides") or field_override,
             )
         except ValueError as err:
             print(f"[ERROR] {err}")

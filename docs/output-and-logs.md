@@ -294,3 +294,5 @@ MCP の `numbertales_get_run_logs` でも `stages.stage4.unverified` に元ラ�
   - 保存側は [`src/utils/image_io.py`](../src/utils/image_io.py) の `save_image_bytes()` がバイト列マジックで自動補正する。
   - 既存ファイルの一括検証/修正は [`tools.md`](tools.md#画像-mime-チェック-check_image_mime) を参照。
 - **不要なフォルダの削除**: レビュー済みで残しておく価値のない run は手動削除でよい。ただし notes.md に教訓を残してからにする。
+
+合同の Stage 1 は全員の加工後に `stage1_prompts.gemini_refinement` をキャラクター番号別に記録します。Tripo を残高不足・残高照会失敗・キー未設定で省いたときは `tripo_review.skipped=true` と理由を保存し、完成画像を返します。

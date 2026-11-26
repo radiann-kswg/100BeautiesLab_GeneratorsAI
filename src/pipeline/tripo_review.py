@@ -17,7 +17,7 @@ from src.utils.image_io import load_reference_bytes
 
 VIEWS = ("front", "left", "back", "right")
 ASPECTS = ("laterality", "pose", "tail_count", "tail_shape")
-DESCRIPTION = "完成画像の先頭1枚をTripoに送り4視点を1組生成し、OpenAIで原画と照合（両方に利用料）。"
+DESCRIPTION = "既定で残高10クレジット以上のとき、完成画像の先頭1枚をTripoに送り4視点を1組生成し、OpenAIで原画と照合（両方に利用料）。"
 
 
 def image_data_url(path: Path) -> str:
@@ -32,6 +32,15 @@ async def _multiview(image: Path, report: dict) -> dict[str, str]:
     from tripo3d import TaskStatus, TripoClient
 
     async with TripoClient() as client:
+        try:
+            wallet = await client.get_balance()
+        except Exception as err:
+            report.update(skipped=True, reason=f"Tripo の残高を確認できません ({type(err).__name__})")
+            return {}
+        if wallet.balance < 10:
+            report["skipped"] = True
+            report["reason"] = "Tripo の利用可能残高が4視点1組に必要な10クレジット未満"
+            return {}
         task_id = await client.generate_multiview_image(str(image.resolve()))
         report["task_id"] = task_id
         task = await client.wait_for_task(task_id, timeout=180)
@@ -108,12 +117,14 @@ def check_first_final(paths: Sequence[Path | str], run_dir: Path, cast: list[tup
     report["image"] = os.path.relpath(image, run_dir).replace(os.sep, "/")
     for key in ("TRIPO_API_KEY", "OPENAI_API_KEY"):
         if not os.environ.get(key):
-            return {**report, "reason": f"{key} が未設定"}
+            return {**report, "skipped": True, "reason": f"{key} が未設定"}
     step = "原画の読込"
     try:
         original = image_data_url(image)
         step = "Tripoの4視点生成"
         views = asyncio.run(_multiview(image, report))
+        if not views:
+            return report
         step = "原画と4視点の照合"
         report.update(inspect_views(original, views, cast, scene))
     except Exception as exc:

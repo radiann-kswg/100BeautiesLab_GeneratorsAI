@@ -69,3 +69,24 @@ def test_other_developer_instructions_reach_the_beta_client(monkeypatch):
     assert constructor.call_count == generate.call_count == 4
     assert all(call.kwargs["http_options"].api_version == "v1beta" for call in constructor.call_args_list)
     assert all(call.kwargs["config"].system_instruction for call in generate.call_args_list)
+
+
+def test_joint_refinement_is_saved_after_both_characters_are_processed(tmp_path, monkeypatch):
+    from src import utils
+    from src.gemini import generate
+    from src.pipeline import image_pipeline as pipeline
+
+    monkeypatch.setenv("GEMINI_INTER_CHAR_SLEEP", "0")
+    monkeypatch.setattr(pipeline, "resolve_target", lambda n, form, work: (n, form, work))
+    monkeypatch.setattr(utils, "find_character", lambda n, work: {"data": {"Num": n, "Name_JP": str(n)}})
+    monkeypatch.setattr(utils, "apply_generation_gate", lambda *args, **kwargs: (True, {}))
+    monkeypatch.setattr(pipeline, "record_num", lambda rec: rec["data"]["Num"])
+    monkeypatch.setattr(pipeline, "collect_character_data", lambda *args: {"spec": {"design_reference": {}}})
+    outcomes = iter(["refined", "fallback_incomplete"])
+    monkeypatch.setattr(pipeline, "refine_prompt_dual",
+                        lambda *args, **kwargs: {"base_gemini": "base", "gemini_refinement": next(outcomes)})
+    rough = Mock(return_value=[])
+    monkeypatch.setattr(generate, "generate_image", rough)
+    result = pipeline.run_combined_pipeline(nums=[20, "2-alt"], scene="sofa", out_dir=str(tmp_path))
+    assert rough.call_count == 2
+    assert result.stage1_prompts["gemini_refinement"] == {"20": "refined", "2-alt": "fallback_incomplete"}

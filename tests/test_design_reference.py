@@ -127,11 +127,11 @@ def test_failure_waits_and_only_explicit_true_allows_fallback(tmp_path, monkeypa
     with pytest.raises(dr.ReferenceConfirmationRequired):
         dr.collect_design_reference(record(), "corefolder", {}, tmp_path, no_answer)
     meta_path = tmp_path / "design_reference" / "run_meta.json"
-    assert json.loads(meta_path.read_text())["status"] == "awaiting_confirmation"
+    assert json.loads(meta_path.read_text(encoding="utf-8"))["status"] == "awaiting_confirmation"
     monkeypatch.setattr(dr, "_observe", lambda *a: pytest.fail("再開時に抽出を再課金しない"))
     design = dr.collect_design_reference(record(), "corefolder", {}, tmp_path, lambda w: True)
     assert design["fallback"] and not design["observations"]
-    assert json.loads(meta_path.read_text())["status"] == "fallback_approved"
+    assert json.loads(meta_path.read_text(encoding="utf-8"))["status"] == "fallback_approved"
 
 
 @pytest.mark.parametrize("answer", [False, None, "true"])
