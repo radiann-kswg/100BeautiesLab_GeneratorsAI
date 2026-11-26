@@ -244,6 +244,7 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_nums{AAA}_{BBB}/
 | `stage3_paths`     | Stage 3 生成パス。単体は配列、合同は `char_{NNN}` キーごとの dict + `"all"` キー。合同の `composition_rough` は全体構図ラフ (検査に落ちて描き直した分を含む)、`composition_guide` はそのうち合成のガイドに使ったもの (体数と識別要素の検査を通ったもの。最大 2 枚、無ければ空。完成画像はガイド 1 枚につき 1 枚で、ガイドが無いときはガイドなしで 2 枚) |
 | `stage4_paths`     | Stage 4 補正パス。合同は `char_{NNN}` キーと `"best_per_char"` (Stage 5 参照用) を含む      |
 | `stage5_paths`     | `synth` / `canva` / `all` の3キー                                                           |
+| `tripo_review` | 追加検査の報告。対象画像の相対パス、TripoのタスクID（発行済みの場合）、人物ごとの左右・姿勢・尾数・分岐を記録。MCPログは `stages.stage5.tripo_review`。分割CLIは `pipeline_state.json` の `stage5.tripo_reviews` に実行ごとに追記。 |
 | `stage5_unverified` | 合同清書の検査が未完了、または人物の配色比較に必要な検査済み単体画像がない場合に、完成画像のパスごとに理由を記録。画像は保存し、実行は `partial`。MCP の実行ログでは `stages.stage5.unverified` |
 | `stage5_checks`    | 合同のみ。実行フォルダーからの相対パスごとの、体数の誤り、識別要素 (番号・ラベル・タグなど) が持ち主以外のキャラクターに描かれていた指摘、単体レンダーと色相が明らかに違う部位 (「配色: 〜」) の指摘。問題が無ければ空。直しは行わない |
 | `stage1_prompts`   | シーン / キャラ名 / `iterate_from` + `revisions` (i2i 時)。通常生成の `gemini_refinement` は Gemini テキスト加工の結果（合同は DB の Num ごとの辞書）。軽い加筆は `quick: true` と `prompt_source` |
@@ -259,6 +260,10 @@ Stage 1 の `stage1_meta.json` にも各キャラクターの `gemini_refinement
 Stage 3 のラフは形態・尻尾数・配色などの指定を保つため、加工の成否にかかわらず長い `base_gemini` を優先する。
 
 Stage 4 の検査拒否、応答の打ち切り、API エラー、結果形式の不備は未確認として扱う。
+
+Tripoの生成視点には原画で見えない部分の推定が含まれる。尾数と分岐はモデルの所見を別に残し、判定を常に `unverified` とする。
+検査完了は `status: reviewed`。左右・姿勢に明らかな相違があると `assessment: mismatch`、確認できない項目があれば `unverified`。
+検査自体の失敗は `status: unverified` と理由を残す。通し実行は検査失敗または相違で `partial` にし、完成画像を保持する。
 `stage4_paths.unverified` に元ラフを記録し、検査できなかった画像を清書候補から除く。
 修正後の再検査は、`stage4_correct/analysis_log.json` の `recheck` 行に修正画像・元ラフ・判定内容を記録する。
 未確認のラフがある実行は `partial` となる。各人物に候補が残れば清書を続行し、合同で候補がない人物がいれば合成前に終了する。

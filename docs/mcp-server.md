@@ -60,6 +60,7 @@ job_status(job_id) → {"status": "succeeded", "result": {"outputs": [ {url …}
 | `GCS_SIGNED_URL_TTL_SEC` | `604800` | 署名 URL の有効秒数（7 日） |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | SA キーファイルのパス（GCS 署名 URL 生成に必要） |
 | `GEMINI_API_KEY` / `OPENAI_API_KEY` / `CANVA_ACCESS_TOKEN` | — | パイプラインが使う API キー（`.env` 互換） |
+| `TRIPO_API_KEY` | — | 任意。生成・改稿で `tripo_check: true` を指定するときに使う。Cloud Runでは同名のSecret Managerシークレットに実行サービスアカウントの読み取り権限を付け、GitHub Actionsのリポジトリ変数 `ENABLE_TRIPO=true` でデプロイすると割り当てられる。検査の既定は無効。 |
 | `OUTPUT_BASE_DIR` | — | 生成画像のベースディレクトリ |
 
 > **重要**: リモート実行では `OUTPUT_SINK=local` だと生成画像がコンテナ内に残り手元に届きません。

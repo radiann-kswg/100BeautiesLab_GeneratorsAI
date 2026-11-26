@@ -107,6 +107,7 @@ jobs:
             MCP_AUTH_PASSPHRASE=MCP_AUTH_PASSPHRASE:latest
             GEMINI_API_KEY=GEMINI_API_KEY:latest
             OPENAI_API_KEY=OPENAI_API_KEY:latest
+            ${{ vars.ENABLE_TRIPO == 'true' && 'TRIPO_API_KEY=TRIPO_API_KEY:latest' || '' }}
             CANVA_ACCESS_TOKEN=CANVA_ACCESS_TOKEN:latest
             CANVA_REFRESH_TOKEN=CANVA_REFRESH_TOKEN:latest
             CANVA_CLIENT_ID=CANVA_CLIENT_ID:latest

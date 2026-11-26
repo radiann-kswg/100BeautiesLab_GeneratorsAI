@@ -1,0 +1,62 @@
+from datetime import datetime
+from unittest.mock import AsyncMock, Mock
+import json
+
+import pytest
+from PIL import Image
+
+from src.pipeline import image_pipeline as pipeline
+from src.pipeline import tripo_review as tripo
+
+
+def observations(status="consistent"):
+    return {aspect: {"status": status, "evidence": "判定根拠"} for aspect in tripo.ASPECTS}
+
+
+def test_joint_findings_keep_tail_claims_unverified_and_visible_mismatch(monkeypatch):
+    reply = {"1": observations(), "2": observations()}
+    reply["2"]["pose"]["status"] = "mismatch"
+    ask = Mock(return_value=reply)
+    monkeypatch.setattr(tripo, "_ask_openai_json", ask)
+    cast = [({"data": {"Num": n}}, "humanoid") for n in [42, 58]]
+    report = tripo.inspect_views("original", {v: v for v in tripo.VIEWS}, cast, "読書")
+    assert [x["image_url"]["url"] for x in ask.call_args.args[1] if "image_url" in x] == ["original", *tripo.VIEWS]
+    assert report["assessment"] == "mismatch"
+    checks = report["characters"][0]["checks"]
+    assert checks["laterality"]["status"] == "consistent"
+    for aspect in ("tail_shape", "tail_count"):
+        assert checks[aspect]["status"] == "unverified"
+        assert checks[aspect]["model_status"] == "consistent"
+    del reply["2"]
+    with pytest.raises(ValueError):
+        tripo.inspect_views("original", {v: v for v in tripo.VIEWS}, cast, "読書")
+
+
+def test_missing_inspector_key_spends_no_tripo_credits(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRIPO_API_KEY", "test-only")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    generate = AsyncMock()
+    monkeypatch.setattr(tripo, "_multiview", generate)
+    report = tripo.check_first_final([tmp_path / "final.jpg"], tmp_path, [], "")
+    assert report["status"] == "unverified" and "OPENAI_API_KEY" in report["reason"]
+    generate.assert_not_called()
+
+
+def test_incomplete_inspection_keeps_one_task_and_partial_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRIPO_API_KEY", "test-only")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    image = tmp_path / "first.png"
+    Image.new("RGB", (4, 4)).save(image)
+    async def generate(path, report):
+        assert path == image
+        report["task_id"] = "existing-task"
+        return {v: v for v in tripo.VIEWS}
+    monkeypatch.setattr(tripo, "_multiview", generate)
+    monkeypatch.setattr(tripo, "_ask_openai_json", Mock(return_value={"1": {"pose": {}}}))
+    run = pipeline.PipelineResult(57, "humanoid", "NumberTales", str(tmp_path), status="ok")
+    run.tripo_review = tripo.check_first_final([image, tmp_path / "second.png"], tmp_path, [({}, "humanoid")], "")
+    pipeline._save_summary(tmp_path, run, datetime.now())
+    saved = json.loads((tmp_path / "pipeline_summary.json").read_text("utf-8"))
+    assert saved["status"] == "partial"
+    assert saved["tripo_review"]["status"] == "unverified"
+    assert saved["tripo_review"]["task_id"] == "existing-task" and image.exists()

@@ -74,6 +74,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 from src.utils import build_run_output_dir, extract_char_name  # noqa: E402
 from src.pipeline.prompt_refiner import refine_prompt_dual, generate_random_scene  # noqa: E402
+from src.pipeline.tripo_review import DESCRIPTION as TRIPO_DESCRIPTION, check_first_final
 from src.pipeline.db_collector import collect_character_data  # noqa: E402
 from src.utils.dataset import (  # noqa: E402
     IMAGE_TEXT_POLICY, build_appearance_detail_block, normalize_form, record_num, resolve_target,
@@ -125,6 +126,7 @@ class MultiCharPipelineResult:
     status: str = "pending"
     errors: list[str] = field(default_factory=list)
     elapsed_seconds: float = 0.0
+    tripo_review: dict | None = None
 
 
 @dataclass
@@ -143,6 +145,7 @@ class PipelineResult:
     status: str = "pending"
     errors: list[str] = field(default_factory=list)
     elapsed_seconds: float = 0.0
+    tripo_review: dict | None = None
 
 
 #: 起点の絵があり、場面も修正指示も無いときに Stage 1 へ渡す場面（ランダムな場面で起点を描き変えない）。
@@ -241,6 +244,7 @@ def plan_pipeline(
     images: "list[dict] | str | None" = None,
     out_dir: str | None = None,
     quick: bool = False,
+    tripo_check: bool = False,
     field_overrides: dict[str, str] | None = None,
 ) -> dict:
     """生成せずに、実行される内容（プロンプトの土台と、役割の付いた画像の一覧）を返す。dry_run が使う。
@@ -318,6 +322,7 @@ def plan_pipeline(
         return {
             "status": "dry_run",
             "message": "生成していません。内容を利用者に示し、承認を得てから dry_run なしで呼んでください。",
+            "tripo_review": TRIPO_DESCRIPTION if tripo_check else None,
             "pipeline": "quick", "work_key": work_key, "scene": _KEEP_SCENE,
             "iterate_from": str(base["path"]) if base and base.get("path") else (str(source) if source else ""),
             "revisions": revision_items,
@@ -366,6 +371,7 @@ def plan_pipeline(
         "status": "dry_run",
         "message": "生成していません。内容を利用者に示し、承認を得てから dry_run なしで呼んでください。",
         "pipeline": "joint-five-stage" if joint else "five-stage",
+        "tripo_review": TRIPO_DESCRIPTION if tripo_check else None,
         "work_key": work_key,
         "scene": scene or "（未指定。本番で Stage 1 がランダムに決めます）",
         "iterate_from": iterate_from or "",
@@ -437,6 +443,7 @@ def run_quick_edit(
     costume: str = "",
     state: str = "",
     field_overrides: dict[str, str] | None = None,
+    tripo_check: bool = False,
 ) -> "PipelineResult":
     """軽い加筆: 起点の絵を 1 回だけ編集し、完成画像 1 枚を新しい実行フォルダー (``_iterN``) に保存する。
 
@@ -525,6 +532,9 @@ def run_quick_edit(
         return _fail("quick: 画像を生成できませんでした。")
     result.stage5_paths = {"synth": [str(p) for p in paths], "canva": [], "all": [str(p) for p in paths]}
     result.status = "ok"
+    if tripo_check:
+        result.tripo_review = check_first_final(paths, pipeline_dir, [(record, form)],
+                                                _append_revision_instructions(result.scene_used, revisions))
     _save_summary(pipeline_dir, result, start_time)
     return result
 
@@ -570,6 +580,7 @@ def _run_image_pipeline(
     stage_callback: "Callable[[str, dict, str], None] | None" = None,
     reference_confirmation: "Callable[[dict], bool | None] | None" = None,
     images: "list[dict] | str | None" = None,
+    tripo_check: bool = False,
 ) -> PipelineResult:
     """画像生成パイプライン全体 (Stage 1→2→3→4→5) を実行する。
 
@@ -796,6 +807,9 @@ def _run_image_pipeline(
         inputs=inputs,
     )
     result.stage5_paths = {k: [str(p) for p in v] for k, v in final_results.items()}
+    if tripo_check:
+        result.tripo_review = check_first_final(final_results["all"], pipeline_dir, [(record, form)],
+                                                _append_revision_instructions(f"{scene}\n{composition}", revisions))
 
     result.status = (
         "ok" if final_results["all"] and not corrected_results.get("unverified") and not corrected_results.get("needs_regen")
@@ -1143,6 +1157,7 @@ def _run_combined_pipeline(
     stage_callback: "Callable[[str, dict, str], None] | None" = None,
     reference_confirmation: "Callable[[dict], bool | None] | None" = None,
     images: "list[dict] | str | None" = None,
+    tripo_check: bool = False,
 ) -> MultiCharPipelineResult:
     """複数キャラクターを 1 枚に合同生成するパイプライン (Stage 1→2→3→4→5)。
 
@@ -1583,6 +1598,9 @@ def _run_combined_pipeline(
         "canva": [],
         "all": [str(p) for p in synth_images],
     }
+    if tripo_check:
+        result.tripo_review = check_first_final(synth_images, pipeline_dir, joint_cast,
+                                                _append_revision_instructions(f"{scene}\n{composition}", revisions))
     result.status = (
         "ok" if synth_images and not all_stage4_paths.get("unverified")
         and not all_stage4_paths.get("needs_regen") and not result.stage5_unverified
@@ -1599,6 +1617,7 @@ def run_multi_pipeline(
     out_dir: str | None = None,
     skip_canva: bool = False,
     correction_mode: str = "t2i",
+    tripo_check: bool = False,
 ) -> list[PipelineResult]:
     """複数キャラクターのパイプラインをキャラクターごとに順番に実行する。
 
@@ -1631,6 +1650,7 @@ def run_multi_pipeline(
             composition=cp.get("composition", ""),
             background=cp.get("background", ""),
             skip_canva=skip_canva,
+            tripo_check=tripo_check,
             correction_mode=correction_mode,
         )
         results.append(result)
@@ -1677,6 +1697,11 @@ def _save_summary(
     result: "PipelineResult | MultiCharPipelineResult",
     start_time: datetime,
 ) -> None:
+    if result.tripo_review:
+        review = result.tripo_review
+        print(f"[Tripo] {review.get('image', '')}: {review.get('assessment') or review.get('reason')}")
+        if result.status == "ok" and (review["status"] != "reviewed" or review["assessment"] == "mismatch"):
+            result.status = "partial"
     elapsed = (datetime.now() - start_time).total_seconds()
     result.elapsed_seconds = round(elapsed, 1)
     (pipeline_dir / "pipeline_summary.json").write_text(
@@ -1828,6 +1853,7 @@ def main() -> None:
         "--form", choices=["corefolder", "humanoid"], default="corefolder",
         help="生成する形態 (デフォルト: corefolder)",
     )
+    parser.add_argument("--tripo-check", action="store_true", help=TRIPO_DESCRIPTION)
     parser.add_argument("--work", default="#Works_NumberTales", help="作品キー")
     parser.add_argument(
         "--out", default=None,
@@ -2058,7 +2084,7 @@ def main() -> None:
                 background=first.get("background", args.background), costume=first.get("costume", args.costume),
                 states=[cp.get("state", args.state) for cp in char_params],
                 iterate_from=args.iterate_from, revisions=args.revisions, images=args.images, out_dir=args.out,
-                quick=args.quick, field_overrides=first.get("field_overrides") or field_override,
+                quick=args.quick, tripo_check=args.tripo_check, field_overrides=first.get("field_overrides") or field_override,
             )
         except ValueError as err:
             print(f"[ERROR] {err}")
@@ -2077,7 +2103,7 @@ def main() -> None:
             num=cp["num"], form=cp.get("form", "corefolder"), work_key=cp.get("work_key", args.work),
             out_dir=args.out, iterate_from=args.iterate_from, revisions=args.revisions, images=args.images,
             costume=cp.get("costume", args.costume), state=cp.get("state", args.state),
-            field_overrides=cp.get("field_overrides") or field_override,
+            field_overrides=cp.get("field_overrides") or field_override, tripo_check=args.tripo_check,
         )
         print(f"\n[完了] ステータス: {result.status}")
         for err in result.errors:
@@ -2101,6 +2127,7 @@ def main() -> None:
             state=cp.get("state", args.state),
             field_overrides=cp.get("field_overrides") or field_override,
             skip_canva=args.skip_canva,
+            tripo_check=args.tripo_check,
             correction_mode=args.correction_mode,
             iterate_from=args.iterate_from,
             revisions=args.revisions,
@@ -2147,6 +2174,7 @@ def main() -> None:
             states=[cp.get("state", "") for cp in char_params],
             field_overrides=char_params[0].get("field_overrides") or field_override,
             skip_canva=args.skip_canva,
+            tripo_check=args.tripo_check,
             correction_mode=args.correction_mode,
             iterate_from=args.iterate_from,
             revisions=args.revisions,
