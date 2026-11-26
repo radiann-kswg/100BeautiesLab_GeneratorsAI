@@ -369,7 +369,7 @@ def _parse_with_openai(text: str, system_prompt: str) -> list[dict] | None:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": text},
             ],
-            max_tokens=1000,
+            max_completion_tokens=1000,
         )
         raw = _strip_markdown_json(response.choices[0].message.content or "")
         parsed = json.loads(raw)

@@ -87,7 +87,7 @@ def _mock_vision(monkeypatch, captured, result):
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-real-key")
     def create(**kwargs):
         captured.append(kwargs["messages"][-1]["content"])
-        return NS(choices=[NS(message=NS(content=json.dumps(result)))])
+        return NS(choices=[NS(message=NS(content=json.dumps(result)), finish_reason="stop")])
     monkeypatch.setattr(openai, "OpenAI", lambda **kw: NS(chat=NS(completions=NS(create=create))))
 
 

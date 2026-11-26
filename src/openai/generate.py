@@ -503,7 +503,7 @@ def assist_prompt_gpt(
                 {"role": "system", "content": system_message},
                 {"role": "user", "content": user_content},
             ],
-            max_tokens=1024,
+            max_completion_tokens=1024,
         )
         result = (response.choices[0].message.content or "").strip()
 

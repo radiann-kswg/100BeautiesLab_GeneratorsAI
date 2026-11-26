@@ -114,8 +114,8 @@ def test_per_character_roughs_are_told_to_draw_one_figure_and_stage4_counts_them
         @staticmethod
         def create(**kwargs):
             seen.update(kwargs)
-            message = type("M", (), {"content": '{"violations": [], "missing": [], "composition_issues": ["体数: 2 体。1 体だけを描く"]}'})
-            return type("R", (), {"choices": [type("C", (), {"message": message})]})
+            message = type("M", (), {"content": '{"violations": [], "missing": [], "composition_issues": ["体数: 2 体。1 体だけを描く"], "overall_ok": false}'})
+            return type("R", (), {"choices": [type("C", (), {"message": message, "finish_reason": "stop"})]})
 
     class _OpenAI:
         def __init__(self, **_kwargs):
@@ -155,7 +155,8 @@ def test_joint_check_compares_colours_with_the_single_renders(tmp_path):
         return {"mixed": ["配色: バイナ の 尾 が オレンジ (基準は 銀灰色)"]}
 
     result = cg.check_joint_identity_mixing(image, characters, ask=ask, renders=[render_20, tmp_path / "missing.png"])
-    assert result == {"mixed": ["配色: バイナ の 尾 が オレンジ (基準は 銀灰色)"], "skipped": False}
+    assert result == {"mixed": ["配色: バイナ の 尾 が オレンジ (基準は 銀灰色)"], "skipped": False,
+                      "unchecked_colours": ["バイナ"]}
     texts = [part["text"] for part in seen["content"] if part["type"] == "text"]
     assert "配色: <名前> の <部位>" in texts[0] and texts[1:] == ["20(ハツカ) の単体レンダー (配色の基準。検査対象ではない):"]
     assert sum(part["type"] == "image_url" for part in seen["content"]) == 2      # 開けないレンダーは添付しない
@@ -269,8 +270,8 @@ def test_stage4_compares_accessory_colours_with_the_official_image(tmp_path, mon
         @staticmethod
         def create(**kwargs):
             seen.update(kwargs)
-            message = type("M", (), {"content": '{"violations": [], "missing": [], "composition_issues": []}'})
-            return type("R", (), {"choices": [type("C", (), {"message": message})]})
+            message = type("M", (), {"content": '{"violations": [], "missing": [], "composition_issues": [], "overall_ok": true}'})
+            return type("R", (), {"choices": [type("C", (), {"message": message, "finish_reason": "stop"})]})
 
     class _OpenAI:
         def __init__(self, **_kwargs):
@@ -281,9 +282,10 @@ def test_stage4_compares_accessory_colours_with_the_official_image(tmp_path, mon
     monkeypatch.setattr(openai, "OpenAI", _OpenAI)
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     cg._analyze_rough_with_openai(_png(tmp_path / "rough.png"), {"form": "corefolder", "char_name": "20(ハツカ)"},
-                                  ref_image_path=_png(tmp_path / "official.png"))
+                                  ref_image_path=_png(tmp_path / "official.png"), scene="ソファで寄り添って寝る")
     text = seen["messages"][1]["content"][0]["text"]
     assert "「配色: <要素> が <検査対象での色> (原典は <色>)」" in text and "橙の首輪が黒" in text
+    assert "ソファで寄り添って寝る" in text and "閉眼で見えない虹彩" in text
     # 原典の画像が無いときは、色を照らす基準が無いので求めない
     cg._analyze_rough_with_openai(_png(tmp_path / "rough.png"), {"form": "corefolder", "char_name": "20(ハツカ)"})
     assert "原典は <色>" not in seen["messages"][1]["content"][0]["text"]

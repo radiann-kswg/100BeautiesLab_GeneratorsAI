@@ -244,12 +244,20 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_nums{AAA}_{BBB}/
 | `stage3_paths`     | Stage 3 生成パス。単体は配列、合同は `char_{NNN}` キーごとの dict + `"all"` キー。合同の `composition_rough` は全体構図ラフ (検査に落ちて描き直した分を含む)、`composition_guide` はそのうち合成のガイドに使ったもの (体数と識別要素の検査を通ったもの。最大 2 枚、無ければ空。完成画像はガイド 1 枚につき 1 枚で、ガイドが無いときはガイドなしで 2 枚) |
 | `stage4_paths`     | Stage 4 補正パス。合同は `char_{NNN}` キーと `"best_per_char"` (Stage 5 参照用) を含む      |
 | `stage5_paths`     | `synth` / `canva` / `all` の3キー                                                           |
+| `stage5_unverified` | 合同清書の検査が未完了、または人物の配色比較に必要な検査済み単体画像がない場合に、完成画像のパスごとに理由を記録。画像は保存し、実行は `partial`。MCP の実行ログでは `stages.stage5.unverified` |
 | `stage5_checks`    | 合同のみ。実行フォルダーからの相対パスごとの、体数の誤り、識別要素 (番号・ラベル・タグなど) が持ち主以外のキャラクターに描かれていた指摘、単体レンダーと色相が明らかに違う部位 (「配色: 〜」) の指摘。問題が無ければ空。直しは行わない |
 | `stage1_prompts`   | シーン / キャラ名 / `iterate_from` + `revisions` (i2i 時)。軽い加筆は `quick: true` と `prompt_source` |
 | `input_images`     | 依頼者が渡した入力画像の記録 (`role` / `note` / `provenance` / `source` / `bytes` / `width` / `height` / `sha256` / `stages` / `grayscale` / `file`) |
 | `status`           | `"ok"` / `"failed"` / `"partial"`                                                           |
 | `errors`           | 各 Stage のエラー要旨                                                                        |
 | `elapsed_seconds`  | パイプライン全体の所要秒数                                                                  |
+
+Stage 4 の検査拒否、応答の打ち切り、API エラー、結果形式の不備は未確認として扱う。
+`stage4_paths.unverified` に元ラフを記録し、検査できなかった画像を清書候補から除く。
+修正後の再検査は、`stage4_correct/analysis_log.json` の `recheck` 行に修正画像・元ラフ・判定内容を記録する。
+未確認のラフがある実行は `partial` となる。各人物に候補が残れば清書を続行し、合同で候補がない人物がいれば合成前に終了する。
+差し戻し再生成の画像も同じ `recheck` 行で確認できる。生成失敗・再検査不合格の元ラフは `needs_regen`、再検査不能の元ラフは `unverified` に残る。分割 CLI ではどちらも次の `stage4` の処理対象となる。
+MCP の `numbertales_get_run_logs` でも `stages.stage4.unverified` に元ラフのパスが並ぶ。
 
 ---
 

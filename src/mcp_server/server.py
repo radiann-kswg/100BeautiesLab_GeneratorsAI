@@ -417,6 +417,7 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
         "errors": rd.get("errors", []),
         # 合同の完成画像で、識別要素が持ち主以外のキャラクターに描かれていた指摘 (実行フォルダー相対パスごと。無ければ空)
         "stage5_checks": rd.get("stage5_checks") or {},
+        "stage5_unverified": rd.get("stage5_unverified") or {},
         "image_count": image_count,
         "outputs": outputs,
         "sink": output_sink.current_sink(),
@@ -437,6 +438,7 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
                 "count": len(stage4_all),
                 "paths": stage4_all,
                 "intermediate": inter_stage4,
+                "unverified": s4.get("unverified") or [],
             },
             "stage5": {
                 "count": len(stage5_all),
@@ -486,6 +488,8 @@ def _make_stage_callback(job_id: str):
             "paths": all_paths,
             "intermediate": published_all,
         }
+        if stage == "stage4":
+            stage_data["unverified"] = paths.get("unverified") or []
         if comp_paths:
             published_comp = output_sink.publish_intermediate(
                 comp_paths, run_label=f"{run_label}_{stage}comp"
@@ -942,7 +946,7 @@ async def numbertales_get_run_logs(params: GetRunLogsInput) -> str:
                 "stage1": { "prompts": {...} } | null,
                 "stage2": { "char_name": str, ... } | null,
                 "stage3": { "count": int, "images": [{name, url, ...}] } | null,
-                "stage4": { "count": int, "images": [{name, url, ...}] } | null,
+                "stage4": { "count": int, "images": [{name, url, ...}], "unverified": [path, ...] } | null,
                 "stage5": { "count": int, "outputs": [{name, url, ...}] } | null,
               },
               "error": str
@@ -1003,14 +1007,14 @@ async def numbertales_get_run_logs(params: GetRunLogsInput) -> str:
 
     if _want("stage4"):
         s4 = ss.get("stage4") or {}
-        entry = {"count": s4.get("count", 0)}
+        entry = {"count": s4.get("count", 0), "unverified": s4.get("unverified") or []}
         if params.include_image_urls:
             entry["images"] = s4.get("intermediate") or []
         stages["stage4"] = entry
 
     if _want("stage5"):
         s5 = ss.get("stage5") or {}
-        entry = {"count": s5.get("count", 0)}
+        entry = {"count": s5.get("count", 0), "unverified": result.get("stage5_unverified") or {}}
         if params.include_image_urls:
             entry["outputs"] = result.get("outputs") or []
         stages["stage5"] = entry

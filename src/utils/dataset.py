@@ -3190,7 +3190,7 @@ def _llm_pick_candidate_value(
                     {"role": "system", "content": _AMBIGUOUS_FIELD_LLM_SYSTEM_PROMPT},
                     {"role": "user", "content": user_message},
                 ],
-                max_tokens=200,
+                max_completion_tokens=200,
             )
             return resp.choices[0].message.content or ""
         except Exception as err:

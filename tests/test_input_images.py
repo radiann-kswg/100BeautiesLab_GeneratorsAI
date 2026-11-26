@@ -161,7 +161,7 @@ def test_each_stage_gets_only_the_images_for_its_role(tmp_path, monkeypatch, pai
     # Stage 4: 検査に渡すのは赤入れだけ
     seen = {}
 
-    def analyze(image_path, spec, ref_image_path=None, markup_path=None):
+    def analyze(image_path, spec, ref_image_path=None, markup_path=None, scene=""):
         seen["markup"] = markup_path
         return {"violations": [], "missing": [], "composition_issues": [], "overall_ok": True, "skipped": False}
 
