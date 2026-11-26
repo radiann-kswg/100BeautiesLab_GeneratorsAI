@@ -197,11 +197,12 @@ def _review_gemini(
     record: dict,
     primary_text: str,
     mode: str,
+    form: str,
 ) -> str:
     """Gemini でプライマリテキストをクロスレビュー・改善する。失敗時は primary_text をそのまま返す。"""
     try:
-        from google import genai
         from google.genai import types as genai_types
+        from src.utils.gemini_text import text_client
     except ImportError:
         print("[WARN] google-genai パッケージが見つかりません。Gemini レビューをスキップします。")
         return primary_text
@@ -223,7 +224,7 @@ def _review_gemini(
         "（レビューコメント・説明文は不要）"
     )
 
-    client = genai.Client(api_key=api_key)
+    client = text_client(api_key)
     # gemini-2.5-flash は thinking に大量トークンを消費するため無効化
     thinking_cfg = None
     if "gemini-2.5" in text_model or "gemini-2.0" in text_model:
@@ -330,7 +331,7 @@ def run_text_pipeline(
 
     # Step 3: Gemini でクロスレビュー・改善
     print("[TextPipeline/Step3] Gemini でクロスレビュー中...")
-    reviewed = _review_gemini(record, primary, mode)
+    reviewed = _review_gemini(record, primary, mode, form)
 
     final = reviewed or primary
     elapsed = (datetime.now() - start_time).total_seconds()

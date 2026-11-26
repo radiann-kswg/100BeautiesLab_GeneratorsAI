@@ -278,7 +278,7 @@ def generate_rough_images(
 
     # Step C: Gemini Imagen でラフ生成 (アタリ + Adobe 構図ガイドを追加参照として添付)
     # base_gemini (形態固定ルール・シーン・尻尾数・識別記号等すべてのブロックを含む) を優先使用する。
-    # 短縮版の "gemini" キーは Gemini テキストモデルが 600 token に圧縮した版でシーン等が欠落するため使わない。
+    # Gemini テキストモデルによる加工で指定が省略される場合に備えて、元のブロックを保つ。
     gemini_prompt = prompts.get("base_gemini", "") or prompts.get("gemini", "")
     if scene and "シーン" not in gemini_prompt:
         gemini_prompt = gemini_prompt + f"\n\n[シーン・追加要望]\n- シーン: {scene}"

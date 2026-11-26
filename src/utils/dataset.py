@@ -3199,15 +3199,15 @@ def _llm_pick_candidate_value(
 
     def _try_gemini() -> str | None:
         try:
-            from google import genai
             from google.genai import types as genai_types
+            from src.utils.gemini_text import text_client
         except ImportError:
             return None
         api_key = os.environ.get("GEMINI_API_KEY")
         if not api_key:
             return None
         try:
-            client = genai.Client(api_key=api_key)
+            client = text_client(api_key)
             resp = client.models.generate_content(
                 model=os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash"),
                 contents=user_message,

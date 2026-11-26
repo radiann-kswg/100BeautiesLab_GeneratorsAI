@@ -1260,6 +1260,10 @@ def _run_combined_pipeline(
 
     result.stage2_summary = {
         "char_names": [extract_char_name(r, fallback="") for r in records],
+        "gemini_refinement": {
+            str(n): prompts["gemini_refinement"] for n, prompts in per_char_prompts.items()
+            if "gemini_refinement" in prompts
+        },
         "num_chars": len(records),
     }
 
@@ -1657,6 +1661,7 @@ def _save_stage1(stage1_dir: Path, prompts: dict) -> None:
     meta = {
         "openai_length": len(prompts.get("openai") or ""),
         "gemini_length": len(prompts.get("gemini") or ""),
+        "gemini_refinement": prompts.get("gemini_refinement"),
         "ref_url_count": len(prompts.get("ref_urls") or []),
         "ref_local_count": len(prompts.get("ref_locals") or []),
         "field_overrides": prompts.get("field_overrides") or {},

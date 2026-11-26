@@ -5,7 +5,7 @@ Copyright © RadianN_kswg — CC BY-NC 4.0
 OpenAI (GPT-4o) と Gemini (Flash) の両方でキャラデータベースに基づきプロンプトを加工する。
 各モデルの強みを活かし、Stage 3 の各プロバイダに最適化されたプロンプトを生成する:
   - OpenAI 加工結果 → Stage 3/4 Adobe + 修正指示用
-  - Gemini 加工結果  → Stage 3/4 Gemini Imagen / i2i 用
+  - Gemini 加工結果  → Stage 1 に保存。Stage 3 のラフには公式指定を保つ加工前の本文を優先
 
 シーン未指定時はキャラクターの特徴に合ったランダムシーンを自動生成する。
 """
@@ -41,8 +41,8 @@ _RANDOM_SCENE_SYSTEM = (
 def generate_random_scene(record: dict, form: str) -> str:
     """シーン未指定時にキャラクターに合ったシーン説明をランダム生成する。"""
     try:
-        from google import genai
         from google.genai import types as genai_types
+        from src.utils.gemini_text import text_client
     except ImportError:
         return ""
 
@@ -66,7 +66,7 @@ def generate_random_scene(record: dict, form: str) -> str:
 
     try:
         text_model = os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash")
-        client = genai.Client(api_key=api_key)
+        client = text_client(api_key)
         response = client.models.generate_content(
             model=text_model,
             contents=user_msg,
@@ -187,42 +187,57 @@ def refine_with_gemini(
     field_overrides: dict[str, str] | None = None,
 ) -> str:
     """Gemini テキストモデルでプロンプトを加工して返す。失敗時はベースプロンプト (Gemini 形式) を返す。"""
+    prompt, _ = _refine_gemini(
+        record, form, scene, style, composition, background, costume, field_overrides,
+    )
+    return prompt
+
+
+def _refine_gemini(
+    record: dict, form: str, scene: str, style: str, composition: str,
+    background: str, costume: str, field_overrides: dict[str, str] | None,
+    base_prompt: str | None = None,
+) -> tuple[str, str]:
     try:
-        from google import genai
         from google.genai import types as genai_types
+        from src.utils.gemini_text import text_client
     except ImportError:
         print("[WARN] google-genai パッケージが見つかりません。Gemini プロンプト加工をスキップします。")
-        return ""
+        return "", "fallback_missing_sdk"
 
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         print("[WARN] GEMINI_API_KEY が未設定です。Gemini プロンプト加工をスキップします。")
-        return ""
+        return "", "fallback_missing_key"
 
     text_model = os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash")
     char_name = extract_char_name(record)
-    data = build_gemini_prompt(
-        record, form, scene=scene, style=style,
-        composition=composition, background=background,
-        field_overrides=field_overrides,
-    )
-    base_prompt = data["prompt"]
-
-    client = genai.Client(api_key=api_key)
+    if base_prompt is None:
+        base_prompt = build_gemini_prompt(
+            record, form, scene=scene, style=style, composition=composition,
+            background=background, field_overrides=field_overrides,
+        )["prompt"]
     try:
+        client = text_client(api_key)
         response = client.models.generate_content(
             model=text_model,
             contents=_user_message(base_prompt, scene, style, composition, background, costume),
             config=genai_types.GenerateContentConfig(
                 system_instruction=_system_instruction(char_name, form, work_title(record, "en")),
-                max_output_tokens=600,
+                # 長い公式仕様を英訳する枠を確保する。2.5 Flash の思考も同じ枠を消費する。
+                max_output_tokens=2048,
+                thinking_config=(genai_types.ThinkingConfig(thinking_budget=0)
+                                 if text_model == "gemini-2.5-flash" else None),
             ),
         )
+        if response.candidates and response.candidates[0].finish_reason != genai_types.FinishReason.STOP:
+            print(f"[WARN] Gemini プロンプト加工が未完了: {response.candidates[0].finish_reason}")
+            return base_prompt, "fallback_incomplete"
         result = (response.text or "").strip()
-        return result if result else base_prompt
+        return (result, "refined") if result else (base_prompt, "fallback_empty")
     except Exception as err:
         print(f"[WARN] Gemini プロンプト加工に失敗: {err}")
-        return base_prompt
+        return base_prompt, "fallback_error"
 
 
 def refine_prompt_dual(
@@ -282,10 +297,11 @@ def refine_prompt_dual(
     )
 
     print("[Stage1] Gemini でプロンプトを加工中...")
-    gemini_prompt = refine_with_gemini(
+    gemini_prompt, gemini_refinement = _refine_gemini(
         record, form, scene=scene, style=style,
         composition=composition, background=background,
         costume=costume, field_overrides=field_overrides,
+        base_prompt=base_gemini,
     )
 
     field_resolutions = describe_ambiguous_field_resolutions(
@@ -295,6 +311,7 @@ def refine_prompt_dual(
     return {
         "openai": openai_prompt or base_dalle,
         "gemini": gemini_prompt or base_gemini,
+        "gemini_refinement": gemini_refinement,
         "base_dalle": base_dalle,
         "base_gemini": base_gemini,
         "ref_urls": base_gemini_data.get("reference_image_urls") or [],
