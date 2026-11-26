@@ -1596,7 +1596,7 @@ def _run_combined_pipeline(
             result.stage5_checks[image_key] = mixing["mixed"]
             print(f"[WARN] Stage5: {image_key} の検査で指摘がありました: {' / '.join(mixing['mixed'])}")
 
-    finished = finish_canva(synth_images, records[0], forms_map[nums[0]], pipeline_dir / "stage5_final",
+    finished = finish_canva(synth_images, joint_cast, pipeline_dir / "stage5_final",
                             work_key, skip_canva)
     result.stage5_paths = {key: [str(path) for path in paths] for key, paths in finished.items()}
     if tripo_check:

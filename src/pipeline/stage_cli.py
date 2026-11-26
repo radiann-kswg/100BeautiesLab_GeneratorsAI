@@ -635,13 +635,14 @@ def cmd_stage5(args: argparse.Namespace) -> None:
                  for n in state["nums"]]),
         )
         s5 = state.setdefault("stage5", {"synth": [], "canva": [], "all": []})
-        finished = finish_canva(synth, records[0], state["form"], run_dir / "stage5_final", state["work_key"], skip_canva)
+        cast = [(rec, state["form"]) for rec in records]
+        finished = finish_canva(synth, cast, run_dir / "stage5_final", state["work_key"], skip_canva)
         for key, paths in finished.items():
             bucket = s5.setdefault(key, [])
             for path in _as_strs(paths):
                 if path not in bucket:
                     bucket.append(path)
-        save_review(synth, [(rec, state["form"]) for rec in records])
+        save_review(synth, cast)
         _mark_done(state, "stage5")
         _save_state(run_dir, state)
         print(f"[Stage5] +{len(synth)}枚 合成 / 累計 完成 {len(s5['all'])}枚 "

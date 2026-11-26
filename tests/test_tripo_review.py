@@ -82,6 +82,20 @@ def test_canva_limit_preserves_every_remaining_original(monkeypatch, tmp_path):
     monkeypatch.setenv("CANVA_ACCESS_TOKEN", "test-only")
     export = Mock(side_effect=[["first-export"], CanvaLimitError("429")])
     monkeypatch.setattr(final_generator, "_export_canva", export)
-    result = final_generator.finish_canva(["one", "two", "three"], {}, "corefolder", tmp_path, "test", False)
+    result = final_generator.finish_canva(["one", "two", "three"], [({}, "corefolder")], tmp_path, "test", False)
     assert result["all"] == ["first-export", "two", "three"]
     assert export.call_count == 2
+
+
+def test_joint_canva_title_names_both_characters(monkeypatch, tmp_path):
+    from src.pipeline import final_generator
+    from src.utils.dataset import find_character, extract_char_name
+
+    monkeypatch.setenv("CANVA_ACCESS_TOKEN", "test-only")
+    export = Mock(return_value=[])
+    monkeypatch.setattr("src.canva.generate.export_via_canva", export)
+    cast = [(find_character(num), "corefolder") for num in (20, "2-alt")]
+    final_generator.finish_canva([tmp_path / "joint.jpg"], cast, tmp_path, "#Works_NumberTales", False)
+    title = export.call_args.kwargs["title"]
+    assert f"#20 {extract_char_name(cast[0][0])}" in title
+    assert f"#2B {extract_char_name(cast[1][0])}" in title

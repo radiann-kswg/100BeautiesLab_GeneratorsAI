@@ -60,8 +60,6 @@ def painter(monkeypatch):
     from src.gemini import generate as gemini_generate
 
     fake = _Painter()
-    monkeypatch.setenv("TRIPO_API_KEY", "")
-    monkeypatch.setenv("CANVA_ACCESS_TOKEN", "")
     monkeypatch.setattr(gemini_generate, "generate_image", fake)
     return fake
 
