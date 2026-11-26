@@ -149,7 +149,7 @@ def retry_rough_images(
 ) -> list[Path]:
     """Stage 3 差し戻し: 重度違反ラフの代替を再生成する (stage3_rough/regen/ に保存)。
 
-    i2i なしのフル再生成。correction_mode="stage3" 時に image_pipeline から呼ばれる。
+    i2i なしのフル再生成。Stage 4 で重い違反が見つかり、correction_mode="stage3" のときに使う。
     """
     regen_dir = pipeline_dir / "stage3_rough" / "regen"
     regen_dir.mkdir(parents=True, exist_ok=True)

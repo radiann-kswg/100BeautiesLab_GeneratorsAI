@@ -236,6 +236,7 @@ PowerShell で `npm test` が解決できない環境では `npm.cmd test` を�
 - 利用者が明示的に続行を選んだ場合だけ、AIHints と既存参照画像へフォールバックする。無回答・期限切れは承認ではない。権利軸の拒否はこの確認で解除できない。
 - 観察・根拠・警告・回答は `stage2_db/design_reference/` の `prompt.txt` / `run_meta.json` / `notes.md` に保存する。合同では各 `char_{NNN}/stage2_db/` 配下。詳細は [docs/output-and-logs.md](docs/output-and-logs.md)、確認手順は [docs/usage-generation.md](docs/usage-generation.md) を参照。
 
+- Stage 4 の差し戻しは再生成後の検査合格で清書候補に入る。未解決の元ラフは `needs_regen`、検査不能は `unverified` で追跡する（[出力ログ](docs/output-and-logs.md)）。
 - 各実行ディレクトリ配下に必ず次の 3 ファイルを残す（上書き禁止・追記マージのみ）。
   - `prompt.txt` — モデルに渡したプロンプト本文
   - `run_meta.json` — provider/model/参照画像/生成結果/エラー要旨などの構造化メタ

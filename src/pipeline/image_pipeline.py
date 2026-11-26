@@ -79,7 +79,7 @@ from src.utils.dataset import (  # noqa: E402
     IMAGE_TEXT_POLICY, build_appearance_detail_block, normalize_form, record_num, resolve_target,
 )
 from src.pipeline.design_reference import add_design_reference  # noqa: E402
-from src.pipeline.rough_generator import generate_rough_images, retry_rough_images  # noqa: E402
+from src.pipeline.rough_generator import generate_rough_images  # noqa: E402
 from src.pipeline.correction_generator import check_joint_identity_mixing, correct_rough_images  # noqa: E402
 from src.pipeline.final_generator import generate_final_images  # noqa: E402
 
@@ -758,31 +758,10 @@ def _run_image_pipeline(
         inputs=inputs,
     )
 
-    # Stage 3 差し戻し処理 (correction_mode == "stage3" の場合)
-    needs_regen = corrected_results.get("needs_regen") or []
-    if correction_mode == "stage3" and needs_regen:
-        print(f"\n[=] Stage 3-Regen: {len(needs_regen)} 枚の差し戻し再生成")
-        regen_paths = retry_rough_images(
-            record, form,
-            prompts=prompts,
-            pipeline_dir=pipeline_dir,
-            count=len(needs_regen),
-            work_key=work_key,
-            scene=scene,
-        )
-        if regen_paths:
-            corrected_results["corrected"].extend(regen_paths)
-            corrected_results["all"] = (
-                corrected_results["corrected"] + corrected_results["passed"]
-            )
-            corrected_results["regenerated"] = regen_paths
-            result.stage3_paths["regen"] = [str(p) for p in regen_paths]
-        else:
-            print("[WARN] Stage3-Regen: 再生成失敗。元ラフを pass-through に切り替え。")
-            corrected_results["passed"].extend(needs_regen)
-            corrected_results["all"] = (
-                corrected_results["corrected"] + corrected_results["passed"]
-            )
+    if corrected_results.get("regenerated"):
+        result.stage3_paths["regen"] = [str(p) for p in corrected_results["regenerated"]]
+    if corrected_results.get("needs_regen"):
+        result.errors.append("Stage 4: 差し戻し後も清書に使えないラフがあります。")
 
     result.stage4_paths = {
         k: [str(p) for p in v]
@@ -819,7 +798,7 @@ def _run_image_pipeline(
     result.stage5_paths = {k: [str(p) for p in v] for k, v in final_results.items()}
 
     result.status = (
-        "ok" if final_results["all"] and not corrected_results.get("unverified")
+        "ok" if final_results["all"] and not corrected_results.get("unverified") and not corrected_results.get("needs_regen")
         else "partial" if corrected_results["all"]
         else "failed"
     )
@@ -1480,12 +1459,17 @@ def _run_combined_pipeline(
             correction_mode=correction_mode,
         )
         all_stage4_paths[f"char_{_fmt_num(n)}"] = [str(p) for p in corrected.get("all") or []]
+        if corrected.get("regenerated"):
+            result.stage3_paths.setdefault("regen", []).extend(str(p) for p in corrected["regenerated"])
+        if corrected.get("needs_regen"):
+            all_stage4_paths.setdefault("needs_regen", []).extend(str(p) for p in corrected["needs_regen"])
+            result.errors.append(f"Stage 4: #{_fmt_num(n)} の差し戻し後も清書に使えないラフがあります。")
         if corrected.get("unverified"):
             all_stage4_paths.setdefault("unverified", []).extend(str(p) for p in corrected["unverified"])
             result.errors.append(f"Stage 4: #{_fmt_num(n)} の {len(corrected['unverified'])} 枚で検査が未確認です。")
 
         # ベスト 1 枚: 違反なし通過画像を優先、なければ修正済みの先頭
-        best = (corrected.get("passed") or corrected.get("corrected") or corrected.get("needs_regen") or [])[:1]
+        best = (corrected.get("passed") or corrected.get("corrected") or [])[:1]
         if best:
             per_char_best.extend(best)
             print(f"  [Stage4] #{_fmt_num(n)}: ベスト 1 枚選定 → {best[0].name}")
@@ -1596,7 +1580,8 @@ def _run_combined_pipeline(
         "all": [str(p) for p in synth_images],
     }
     result.status = (
-        "ok" if synth_images and not all_stage4_paths.get("unverified") and not result.stage5_unverified
+        "ok" if synth_images and not all_stage4_paths.get("unverified")
+        and not all_stage4_paths.get("needs_regen") and not result.stage5_unverified
         else "partial" if all_stage3
         else "failed"
     )

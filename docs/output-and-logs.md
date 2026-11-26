@@ -256,7 +256,7 @@ Stage 4 の検査拒否、応答の打ち切り、API エラー、結果形式�
 `stage4_paths.unverified` に元ラフを記録し、検査できなかった画像を清書候補から除く。
 修正後の再検査は、`stage4_correct/analysis_log.json` の `recheck` 行に修正画像・元ラフ・判定内容を記録する。
 未確認のラフがある実行は `partial` となる。各人物に候補が残れば清書を続行し、合同で候補がない人物がいれば合成前に終了する。
-分割 CLI では未確認の元ラフが次の `stage4` の処理対象に残る。
+差し戻し再生成の画像も同じ `recheck` 行で確認できる。生成失敗・再検査不合格の元ラフは `needs_regen`、再検査不能の元ラフは `unverified` に残る。分割 CLI ではどちらも次の `stage4` の処理対象となる。
 MCP の `numbertales_get_run_logs` でも `stages.stage4.unverified` に元ラフのパスが並ぶ。
 
 ---

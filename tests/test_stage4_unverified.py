@@ -32,7 +32,7 @@ def test_incomplete_inspection_never_advances(tmp_path, monkeypatch, finish, con
     rough = tmp_path / "rough.jpg"
     rough.touch()
     result = cg.correct_rough_images({}, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path)
-    assert limits == ([500, 1500] if finish == "length" else [500])
+    assert limits == ([500, 1500] if finish == "length" else [500, 500] if refusal else [500])
     assert result["unverified"] == [rough]
     assert result["all"] == result["inspected_passed"] == result["passed"] == []
     row, = json.loads((tmp_path / "stage4_correct/analysis_log.json").read_text("utf-8"))
@@ -92,6 +92,57 @@ def test_truncated_inspection_can_recover_with_same_images(tmp_path, monkeypatch
     assert calls[0]["messages"] == calls[1]["messages"]
     assert [c["max_completion_tokens"] for c in calls] == [500, 1500]
     assert result["passed"] == [rough] and not result["unverified"]
+
+
+@pytest.mark.parametrize("refusal", [None, "refused"])
+def test_refusal_retries_same_images_once(tmp_path, monkeypatch, refusal):
+    from unittest.mock import Mock
+    messages = [SimpleNamespace(content="I'm sorry, I can't assist with that.", refusal=refusal),
+                SimpleNamespace(content=json.dumps(CLEAN), refusal=None)]
+    create = Mock(side_effect=[SimpleNamespace(choices=[SimpleNamespace(message=m, finish_reason="stop")])
+                               for m in messages])
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(openai, "OpenAI", lambda **kw: SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=create))))
+    rough = tmp_path / "rough.jpg"
+    rough.write_bytes(b"image")
+    result = cg._analyze_rough_with_openai(rough, {"char_name": "固有名"})
+    first, second = [call.kwargs for call in create.call_args_list]
+    assert first["messages"][1] == second["messages"][1]
+    assert "固有名" not in first["messages"][0]["content"]
+    assert "人物の特定は不要" in second["messages"][0]["content"]
+    assert result == dict(CLEAN, skipped=False)
+
+
+def test_missing_key_excludes_rough_from_stage5(tmp_path, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    rough = tmp_path / "rough.jpg"
+    result = cg.correct_rough_images({}, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path)
+    assert result["all"] == [] and result["unverified"] == [rough]
+    row, = json.loads((tmp_path / "stage4_correct/analysis_log.json").read_text("utf-8"))
+    assert "未設定" in row["reason"]
+
+
+@pytest.mark.parametrize("outcome", ["no_image", "unverified", "violations", "pass"])
+def test_stage3_replacement_requires_clean_recheck(tmp_path, monkeypatch, outcome):
+    from src.pipeline import rough_generator
+    rough = tmp_path / "rough.jpg"
+    replacement = tmp_path / "new.jpg"
+    severe = dict(CLEAN, overall_ok=False, violations=["a", "b", "c"])
+    checks = {rough: severe, replacement: {"unverified": cg._unverified("length"), "violations": severe}.get(outcome, CLEAN)}
+    monkeypatch.setattr(cg, "_analyze_rough_with_openai", lambda path, *a, **kw: checks[path])
+    monkeypatch.setattr(rough_generator, "retry_rough_images", lambda *a, **kw: [] if outcome == "no_image" else [replacement])
+    result = cg.correct_rough_images({}, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path, correction_mode="stage3")
+    assert result["all"] == result["inspected_passed"] == ([replacement] if outcome == "pass" else [])
+    assert result["needs_regen"] == ([rough] if outcome in {"violations", "no_image"} else [])
+    assert result["unverified"] == ([rough] if outcome == "unverified" else [])
+
+
+def test_legacy_regen_best_cannot_reach_stage5(tmp_path):
+    stage_cli._save_state(tmp_path, {"mode": "combined", "nums": [20], "chars": {
+        "20": {"record": {}, "best": ["rejected.jpg"], "stage4": {"needs_regen": ["rejected.jpg"]}}}})
+    with pytest.raises(SystemExit, match="ベスト未確定"):
+        stage_cli.cmd_stage5(SimpleNamespace(run_dir=tmp_path))
 
 
 def test_mcp_logs_expose_unverified_roughs_during_and_after_run(monkeypatch):

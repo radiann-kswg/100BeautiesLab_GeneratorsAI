@@ -478,13 +478,15 @@ def cmd_stage3(args: argparse.Namespace) -> None:
 def _record_stage4_batch(s4: dict, corrected: dict, selected: list[str]) -> None:
     unverified = _as_strs(corrected.get("unverified"))
     s4["unverified"] = [p for p in s4.get("unverified", []) if p not in selected] + unverified
-    for key in ("corrected", "passed", "needs_regen"):
+    s4["needs_regen"] = [p for p in s4.get("needs_regen", []) if p not in selected] + _as_strs(corrected.get("needs_regen"))
+    for key in ("corrected", "passed"):
         bucket = s4.setdefault(key, [])
         for p in _as_strs(corrected.get(key)):
             if p not in bucket:
                 bucket.append(p)
     s4["all"] = s4["corrected"] + s4["passed"]
-    s4.setdefault("_processed_rough", []).extend(p for p in selected if p not in unverified)
+    processed = [p for p in s4.get("_processed_rough", []) if p not in selected]
+    s4["_processed_rough"] = processed + [p for p in selected if p not in unverified and p not in s4["needs_regen"]]
 
 
 def cmd_stage4(args: argparse.Namespace) -> None:
@@ -506,7 +508,7 @@ def cmd_stage4(args: argparse.Namespace) -> None:
             sys.exit(f"[ERROR] Stage4(合同): #{n} のラフがありません。先に stage3 を実行してください。")
 
         s4 = ch["stage4"]
-        done_set = set(s4.get("_processed_rough", []))
+        done_set = set(s4.get("_processed_rough", [])) - set(s4.get("needs_regen", []))
         pending = [p for p in all_rough if p not in done_set]
         sel = pending[args.offset:]
         if args.limit and args.limit > 0:
@@ -527,7 +529,7 @@ def cmd_stage4(args: argparse.Namespace) -> None:
         else:
             print(f"[Stage4](合同) #{_fmt_num(n)}: 未処理のラフなし。ベスト選定のみ更新します。")
 
-        best = (s4.get("passed") or s4.get("corrected") or s4.get("needs_regen") or [])[:1]
+        best = (s4.get("passed") or s4.get("corrected") or [])[:1]
         ch["best"] = best
         _mark_done(state, "stage4")
         _save_state(run_dir, state)
@@ -544,7 +546,7 @@ def cmd_stage4(args: argparse.Namespace) -> None:
         sys.exit("[ERROR] Stage4: ラフ画像がありません。先に stage3 を実行してください。")
 
     # 既に処理済みのラフを除外し、未処理分から limit/offset で選択
-    done_set = set(state["stage4"].get("_processed_rough", []))
+    done_set = set(state["stage4"].get("_processed_rough", [])) - set(state["stage4"].get("needs_regen", []))
     pending = [p for p in all_rough if p not in done_set]
     sel = pending[args.offset:]
     if args.limit and args.limit > 0:
@@ -590,7 +592,7 @@ def cmd_stage5(args: argparse.Namespace) -> None:
             ch = state["chars"][_char_key(n)]
             records.append(ch["record"])
             b = ch.get("best") or []
-            if b:
+            if b and b[0] not in ch.get("stage4", {}).get("needs_regen", []):
                 bests.append(Path(b[0]))
             else:
                 missing.append(n)
