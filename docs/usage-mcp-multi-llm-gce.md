@@ -35,8 +35,8 @@ sudo mkdir -p /opt/100beautieslab
 sudo useradd -r -s /sbin/nologin mcp
 sudo chown mcp:mcp /opt/100beautieslab
 
-# mcp ユーザーとして実行
-sudo -u mcp git clone https://github.com/radiann-kswg/100BeautiesLab_GeneratorsAI /opt/100beautieslab
+# mcp ユーザーとして実行（非公開リポジトリなので、mcp ユーザーの読み取り専用デプロイキーが要る。§7.2）
+sudo -u mcp git clone git@github.com:radiann-kswg/100BeautiesLab_GeneratorsAI.git /opt/100beautieslab
 cd /opt/100beautieslab
 ```
 
@@ -361,12 +361,22 @@ gcloud compute disks snapshot generators-ai --zone=<ZONE> \
 
 ### 7.2 セットアップ（`scripts/setup_gce_vm.sh`）
 
-clone（サブモジュール含む・公開リポジトリ）→ venv → `requirements-mcp.txt` → 自己チェック（API 未呼び出し）。何度実行しても壊れない。
+clone（サブモジュール含む）→ venv → `requirements-mcp.txt` → 自己チェック（API 未呼び出し）。何度実行しても壊れない。
 
 ```bash
 gcloud compute scp scripts/setup_gce_vm.sh generators-ai:~/setup_gce_vm.sh --zone=<ZONE>
 gcloud compute ssh generators-ai --zone=<ZONE> --command 'bash ~/setup_gce_vm.sh'
 ```
+
+リポジトリは 2026-11-26 から非公開。スクリプトは VM 上の読み取り専用デプロイキー `~/.ssh/generatorsai_deploy` で SSH 取得する（サブモジュールは公開のまま HTTPS）。鍵が無ければ作り、リポジトリに届かなければ公開鍵を表示して止まるので、PC で登録してから再実行する（書き込み権限は付けない）。HTTPS で clone 済みの VM も、再実行で SSH へ切り替わる。
+
+```bash
+gcloud compute ssh generators-ai --zone=<ZONE> --command 'cat ~/.ssh/generatorsai_deploy.pub' > generatorsai_deploy.pub
+gh repo deploy-key add generatorsai_deploy.pub --repo radiann-kswg/100BeautiesLab_GeneratorsAI --title "generators-ai VM (read-only)"
+rm generatorsai_deploy.pub
+```
+
+デプロイキーは 1 本につき 1 リポジトリにしか登録できない。同じ VM の ShapeChangerAI 用の鍵（`~/.ssh/shapechanger_deploy`）とは別にする。
 
 期待: `imports OK` / `image_pipeline --help OK` / `stage_cli --help OK`（この時点では `.env なし`）。
 
