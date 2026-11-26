@@ -62,17 +62,26 @@ def test_incomplete_inspection_keeps_one_task_and_partial_run(tmp_path, monkeypa
     assert saved["tripo_review"]["task_id"] == "existing-task" and image.exists()
 
 
-def test_low_tripo_balance_does_not_start_a_task(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("balance", "frozen", "start"), [(9, 0, False), (9, 10, False), (15, 10, True), (10, 0, True)])
+def test_tripo_credit_reserve(monkeypatch, tmp_path, balance, frozen, start):
     import asyncio
 
     client = AsyncMock()
-    client.get_balance.return_value.balance = 9
+    from tripo3d import TaskStatus
+    client.get_balance.return_value.balance = balance
+    client.get_balance.return_value.frozen = frozen
+    task = client.wait_for_task.return_value
+    task.status = TaskStatus.SUCCESS
+    for view in tripo.VIEWS:
+        setattr(task.output, f"{view}_view_url", f"https://example.org/{view}")
     client.__aenter__.return_value = client
     monkeypatch.setattr("tripo3d.TripoClient", lambda: client)
     report = {}
-    assert asyncio.run(tripo._multiview(tmp_path / "final.png", report)) == {}
-    assert "10" in report["reason"]
-    client.generate_multiview_image.assert_not_awaited()
+    views = asyncio.run(tripo._multiview(tmp_path / "final.png", report))
+    assert bool(views) == start
+    assert client.generate_multiview_image.await_count == int(start)
+    if not start:
+        assert "10" in report["reason"]
 
 
 def test_canva_limit_preserves_every_remaining_original(monkeypatch, tmp_path):
