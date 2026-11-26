@@ -1160,8 +1160,13 @@ def collect_reference_images(
             # 新形式: concept / concept_alt / corefolder / humanoid / tails_unit は文字列パスの配列
             # tails_unit (2026-07-10 addon-ai-tag 追加): TailsUnit[*].TailsUnit_PNGName 由来の
             # 尾構造参考画像。_is_path_compatible_with_form が corefolder では除外する。
+            # 2026-11-26 (CreationsDB#75): 上流は Images_Appearance を images.* の全カテゴリへ投影する
+            # ようになり、対応表にある画像は文字列から {path, form, ..., characters} へ広がる。
+            # 種別ごとの形式を固定せず path を取り出し、参考用 (reference_only) は除く。
             for key in ("concept", "concept_alt", "corefolder", "humanoid", "tails_unit", "catalog"):
                 for item in (images_struct.get(key) or []):
+                    if isinstance(item, dict):
+                        item = None if item.get("reference_only") else item.get("path")
                     if isinstance(item, str) and item:
                         path = str(Path(creations_db_base) / item)
                         if _allow_path(path):
