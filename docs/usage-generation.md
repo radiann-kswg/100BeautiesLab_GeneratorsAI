@@ -196,9 +196,8 @@ python -m src.pipeline.text_pipeline --badge 57 --mode caption \
 > クラウド API を有効にする場合は `ADOBE_STORAGE_TYPE=dropbox` 等を設定のうえ、
 > `ADOBE_INPUT_URL_1` / `ADOBE_OUTPUT_URL_1` に presigned URL を指定する。
 
-> **Stage 4 (違反分析) について**: `OPENAI_API_KEY` が未設定の場合は OpenAI Vision 分析をスキップし、
-> ラフ画像を pass-through として Stage 5 に送る。設定することで
-> 「コアフォルダ形態に腕が描かれている」等の違反を自動検出して Gemini i2i で修正できる。
+> Stage 4 の違反分析には `OPENAI_API_KEY` が必要です。検査できなかったラフは「未確認」として記録し、
+> 清書候補から除外します。単体で候補がゼロ、または合同でいずれかの人物の候補がゼロなら、Stage 5 の前で終了します。
 
 ---
 

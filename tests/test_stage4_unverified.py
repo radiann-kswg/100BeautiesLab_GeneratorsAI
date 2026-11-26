@@ -1,0 +1,88 @@
+import asyncio
+import json
+from types import SimpleNamespace
+
+import openai
+import pytest
+
+from src.pipeline import correction_generator as cg, stage_cli
+
+
+CLEAN = {"overall_ok": True, "violations": [], "missing": [], "composition_issues": []}
+
+
+@pytest.mark.parametrize(("finish", "content", "refusal"), [
+    ("length", json.dumps(CLEAN), None),
+    ("stop", json.dumps(CLEAN), "refused"),
+    ("stop", "not JSON", None),
+    ("stop", "{}", None),
+    ("stop", json.dumps(dict(CLEAN, violations="")), None),
+    ("stop", json.dumps(dict(CLEAN, overall_ok="true")), None),
+])
+def test_incomplete_inspection_never_advances(tmp_path, monkeypatch, finish, content, refusal):
+    def create(**kwargs):
+        assert kwargs["max_completion_tokens"] == 500 and "max_tokens" not in kwargs
+        message = SimpleNamespace(content=content, refusal=refusal)
+        return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason=finish)])
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(openai, "OpenAI", lambda **kw: SimpleNamespace(chat=SimpleNamespace(
+        completions=SimpleNamespace(create=create))))
+    rough = tmp_path / "rough.jpg"
+    rough.touch()
+    result = cg.correct_rough_images({}, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path)
+    assert result["unverified"] == [rough]
+    assert result["all"] == result["inspected_passed"] == result["passed"] == []
+    row, = json.loads((tmp_path / "stage4_correct/analysis_log.json").read_text("utf-8"))
+    assert row["skipped"] and not row["overall_ok"] and row["reason"]
+
+
+@pytest.mark.parametrize("combined", [False, True])
+def test_stage_cli_retries_after_failed_recheck(tmp_path, monkeypatch, combined):
+    rough = tmp_path / "rough.jpg"
+    edited = tmp_path / "edit.jpg"
+    char = {"spec": {}, "prompts": {}, "record": {}, "stage3": {"gemini": [str(rough)]}, "stage4": {}}
+    state = {"form": "corefolder", "work_key": "#Works_NumberTales"}
+    if combined:
+        state.update(mode="combined", nums=[20, 57], chars={"20": char, "57": {"record": {}, "best": ["57.jpg"]}})
+    else:
+        state.update(char)
+    stage_cli._save_state(tmp_path, state)
+    monkeypatch.setattr(stage_cli, "_resolve_arg_num", lambda *args: None)
+    verdicts = iter([dict(CLEAN, overall_ok=False, missing=["番号"]), cg._unverified("length"), CLEAN])
+    monkeypatch.setattr(cg, "_analyze_rough_with_openai", lambda *a, **kw: next(verdicts))
+    monkeypatch.setattr(cg, "_apply_correction_openai", lambda *a, **kw: [edited])
+    args = SimpleNamespace(run_dir=tmp_path, num=20 if combined else None, offset=0, limit=1)
+    stage_cli.cmd_stage4(args)
+    state = stage_cli._load_state(tmp_path)
+    char = state["chars"]["20"] if combined else state
+    assert char["stage4"]["all"] == char["stage4"]["_processed_rough"] == []
+    assert char["stage4"]["unverified"] == [str(rough)]
+    with pytest.raises(SystemExit, match="Stage5"):
+        stage_cli.cmd_stage5(args)
+    stage_cli.cmd_stage4(args)
+    state = stage_cli._load_state(tmp_path)
+    char = state["chars"]["20"] if combined else state
+    assert char["stage4"]["unverified"] == []
+    assert char["stage4"]["all"] == char["stage4"]["_processed_rough"] == [str(rough)]
+    if combined:
+        assert char["best"] == [str(rough)]
+
+
+def test_mcp_logs_expose_unverified_roughs_during_and_after_run(monkeypatch):
+    pytest.importorskip("mcp")
+    from src.mcp_server import server
+    from src.mcp_server.jobs import Job
+
+    paths = {"all": ["good.png"], "unverified": ["retry.png"]}
+    job = Job("stage4-test", "image", {})
+    monkeypatch.setitem(server.MANAGER._jobs, job.job_id, job)
+    monkeypatch.setattr(server.MANAGER, "_persist", lambda job: None)
+    monkeypatch.setattr(server.output_sink, "publish", lambda *a, **kw: [])
+    monkeypatch.setattr(server.output_sink, "publish_intermediate", lambda *a, **kw: [])
+    server._make_stage_callback(job.job_id)("stage4", paths, "run")
+    params = server.GetRunLogsInput(job_id=job.job_id, stage="stage4", include_image_urls=False)
+    for result in (None, server._run_and_publish({"stage4_paths": paths, "status": "partial"})):
+        job.result = result
+        log = json.loads(asyncio.run(server.numbertales_get_run_logs(params)))
+        assert log["stages"]["stage4"] == {"count": 1, "unverified": ["retry.png"]}

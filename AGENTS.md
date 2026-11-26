@@ -223,6 +223,8 @@ PowerShell で `npm test` が解決できない環境では `npm.cmd test` を�
 
 ## 実行ログ規約
 
+- Stage 4 の初回検査・修正後再検査が未完了のラフは `stage4_paths.unverified` に記録する。清書候補と分割 CLI の再開方法は [出力とログ](docs/output-and-logs.md) を参照。
+
 ### Stage 2 のデザイン参照と確認待ち
 
 - 特徴情報は CreationsAI の AIHints 文面を正典とし、利用許可された公式 DB 設定画像の観察を補助に使う。画像観察で AIHints を上書きしない。

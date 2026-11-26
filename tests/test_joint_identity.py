@@ -114,8 +114,8 @@ def test_per_character_roughs_are_told_to_draw_one_figure_and_stage4_counts_them
         @staticmethod
         def create(**kwargs):
             seen.update(kwargs)
-            message = type("M", (), {"content": '{"violations": [], "missing": [], "composition_issues": ["体数: 2 体。1 体だけを描く"]}'})
-            return type("R", (), {"choices": [type("C", (), {"message": message})]})
+            message = type("M", (), {"content": '{"violations": [], "missing": [], "composition_issues": ["体数: 2 体。1 体だけを描く"], "overall_ok": false}'})
+            return type("R", (), {"choices": [type("C", (), {"message": message, "finish_reason": "stop"})]})
 
     class _OpenAI:
         def __init__(self, **_kwargs):
@@ -269,8 +269,8 @@ def test_stage4_compares_accessory_colours_with_the_official_image(tmp_path, mon
         @staticmethod
         def create(**kwargs):
             seen.update(kwargs)
-            message = type("M", (), {"content": '{"violations": [], "missing": [], "composition_issues": []}'})
-            return type("R", (), {"choices": [type("C", (), {"message": message})]})
+            message = type("M", (), {"content": '{"violations": [], "missing": [], "composition_issues": [], "overall_ok": true}'})
+            return type("R", (), {"choices": [type("C", (), {"message": message, "finish_reason": "stop"})]})
 
     class _OpenAI:
         def __init__(self, **_kwargs):

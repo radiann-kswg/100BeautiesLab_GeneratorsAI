@@ -234,7 +234,7 @@ def analyze(
             {"role": "system", "content": system},
             {"role": "user", "content": content},
         ],
-        max_tokens=2000,
+        max_completion_tokens=2000,
         response_format={"type": "json_object"},
     )
     raw = json.loads((response.choices[0].message.content or "{}").strip())
@@ -544,7 +544,7 @@ def suggest_body_parts(
     response = client.chat.completions.create(
         model=model,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
-        max_tokens=1500,
+        max_completion_tokens=1500,
         response_format={"type": "json_object"},
     )
     raw = json.loads((response.choices[0].message.content or "{}").strip())
@@ -696,7 +696,7 @@ def extract_unknown_color_words(texts: list[str], model: str, batch_size: int = 
                 {"role": "system", "content": system},
                 {"role": "user", "content": "\n".join(f"- {t}" for t in batch)},
             ],
-            max_tokens=3000,
+            max_completion_tokens=3000,
             response_format={"type": "json_object"},
         )
         raw = json.loads((response.choices[0].message.content or "{}").strip())
@@ -903,7 +903,7 @@ def detect_colors_from_images(
     response = client.chat.completions.create(
         model=model,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
-        max_tokens=2500,
+        max_completion_tokens=2500,
         response_format={"type": "json_object"},
     )
     raw = json.loads((response.choices[0].message.content or "{}").strip())
@@ -981,7 +981,7 @@ def map_entries_to_hex(
     response = client.chat.completions.create(
         model=model,
         messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
-        max_tokens=2500,
+        max_completion_tokens=2500,
         response_format={"type": "json_object"},
     )
     raw = json.loads((response.choices[0].message.content or "{}").strip())

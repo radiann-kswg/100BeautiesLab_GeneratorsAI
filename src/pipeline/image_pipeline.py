@@ -787,6 +787,8 @@ def _run_image_pipeline(
         for k, v in corrected_results.items()
         if isinstance(v, list)
     }
+    if corrected_results.get("unverified"):
+        result.errors.append(f"Stage 4: {len(corrected_results['unverified'])} 枚で検査が未確認です。詳細は analysis_log.json を参照してください。")
     if stage_callback:
         try:
             stage_callback("stage4", result.stage4_paths, str(pipeline_dir))
@@ -815,7 +817,7 @@ def _run_image_pipeline(
     result.stage5_paths = {k: [str(p) for p in v] for k, v in final_results.items()}
 
     result.status = (
-        "ok" if final_results["all"]
+        "ok" if final_results["all"] and not corrected_results.get("unverified")
         else "partial" if corrected_results["all"]
         else "failed"
     )
@@ -1452,6 +1454,7 @@ def _run_combined_pipeline(
     per_char_best: list[Path] = []  # Stage 5 に渡す各キャラのベスト 1 枚
     per_char_inspected: list[Path | None] = []  # 配色検査用。キャラクター順に合格画像だけを対応付ける
     all_stage4_paths: dict[str, list[str]] = {}
+    missing_best = []
 
     for rec in records:
         n = record_num(rec)
@@ -1474,16 +1477,17 @@ def _run_combined_pipeline(
             correction_mode=correction_mode,
         )
         all_stage4_paths[f"char_{_fmt_num(n)}"] = [str(p) for p in corrected.get("all") or []]
+        if corrected.get("unverified"):
+            all_stage4_paths.setdefault("unverified", []).extend(str(p) for p in corrected["unverified"])
+            result.errors.append(f"Stage 4: #{_fmt_num(n)} の {len(corrected['unverified'])} 枚で検査が未確認です。")
 
         # ベスト 1 枚: 違反なし通過画像を優先、なければ修正済みの先頭
-        best = (corrected.get("passed") or [])[:1] or (corrected.get("corrected") or [])[:1]
+        best = (corrected.get("passed") or corrected.get("corrected") or corrected.get("needs_regen") or [])[:1]
         if best:
             per_char_best.extend(best)
             print(f"  [Stage4] #{_fmt_num(n)}: ベスト 1 枚選定 → {best[0].name}")
         else:
-            # 修正も通過もなければ元ラフの先頭をフォールバック
-            per_char_best.extend(rough_paths[:1])
-            print(f"  [Stage4] #{_fmt_num(n)}: フォールバック → {rough_paths[0].name}")
+            missing_best.append(_fmt_num(n))
         inspected = (corrected.get("inspected_passed") or [])[:1]
         per_char_inspected.extend(inspected or [None])
 
@@ -1495,6 +1499,12 @@ def _run_combined_pipeline(
             stage_callback("stage4", result.stage4_paths, str(pipeline_dir))
         except Exception as _cb_err:
             print(f"[WARN] stage_callback(stage4) error: {_cb_err}")
+
+    if missing_best:
+        result.errors.append(f"Stage 4: {', '.join(missing_best)} の清書候補がありません。合同合成を中断します。")
+        result.status = "partial"
+        _save_summary(pipeline_dir, result, start_time)
+        return result
 
     # ── Stage 5: ベストレンダーを Gemini マルチ参照で 1 枚に合成 ──
     # 検査を通った構図ラフを先頭参照として差し込み、構図ガイドとして Gemini に渡す。完成はガイド 1 枚につき 1 枚。
@@ -1577,7 +1587,7 @@ def _run_combined_pipeline(
         "all": [str(p) for p in synth_images],
     }
     result.status = (
-        "ok" if synth_images
+        "ok" if synth_images and not all_stage4_paths.get("unverified")
         else "partial" if all_stage3
         else "failed"
     )

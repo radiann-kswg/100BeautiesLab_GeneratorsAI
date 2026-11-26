@@ -167,7 +167,7 @@ def refine_with_openai(
                 {"role": "user", "content": _user_message(
                     base_prompt, scene, style, composition, background, costume)},
             ],
-            max_tokens=600,
+            max_completion_tokens=600,
         )
         result = (response.choices[0].message.content or "").strip()
         return result if result else base_prompt

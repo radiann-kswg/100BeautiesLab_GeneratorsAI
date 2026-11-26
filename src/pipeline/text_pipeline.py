@@ -185,7 +185,7 @@ def _generate_openai(
                 {"role": "system", "content": system_msg},
                 {"role": "user", "content": user_msg},
             ],
-            max_tokens=800,
+            max_completion_tokens=800,
         )
         return (response.choices[0].message.content or "").strip()
     except Exception as err:

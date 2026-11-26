@@ -251,6 +251,13 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_nums{AAA}_{BBB}/
 | `errors`           | 各 Stage のエラー要旨                                                                        |
 | `elapsed_seconds`  | パイプライン全体の所要秒数                                                                  |
 
+Stage 4 の検査拒否、応答の打ち切り、API エラー、結果形式の不備は未確認として扱う。
+`stage4_paths.unverified` に元ラフを記録し、検査できなかった画像を清書候補から除く。
+修正後の再検査で失敗した場合は、`stage4_correct/analysis_log.json` の `recheck` 行に修正画像名・元ラフ名・理由を残す。
+未確認のラフがある実行は `partial` となる。各人物に候補が残れば清書を続行し、合同で候補がない人物がいれば合成前に終了する。
+分割 CLI では未確認の元ラフが次の `stage4` の処理対象に残る。
+MCP の `numbertales_get_run_logs` でも `stages.stage4.unverified` に元ラフのパスが並ぶ。
+
 ---
 
 ## 7. 関連規約
