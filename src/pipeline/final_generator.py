@@ -120,7 +120,7 @@ def _export_canva(
     index: int,
 ) -> list[Path]:
     """Canva Connect API で画像をデザイン化して書き出す。"""
-    from src.canva.generate import export_via_canva
+    from src.canva.generate import CanvaLimitError, export_via_canva
 
     num = record_num(record)
     from src.utils.paths import format_num as _fmt
@@ -134,8 +134,11 @@ def _export_canva(
             work_key=work_key,
             out_dir=str(stage_dir),
             from_image=str(source_image),
+            raise_on_limit=True,
             title=f"{work_title(record, 'en')} #{num_s} {char_name} {form} [pipeline-v{index}]",
         )
+    except CanvaLimitError:
+        raise
     except SystemExit as err:
         print(f"[WARN] Stage5 Canva ({index}): {err}")
         return []
@@ -239,23 +242,25 @@ def generate_final_images(
 
     print(f"[Stage5-Synth] done - {len(synth_images)} 枚合成完了")
 
-    if skip_canva:
-        print("[INFO] Stage5: --skip-canva のため Canva をスキップします。合成画像を最終出力とします。")
+    return finish_canva(synth_images, record, form, stage_dir, work_key, skip_canva)
+
+
+def finish_canva(synth_images: list[Path], record: dict, form: str, stage_dir: Path,
+                 work_key: str, skip_canva: bool) -> dict[str, list[Path]]:
+    """Keep each original when Canva cannot export it, including after a quota error."""
+    from src.canva.generate import CanvaLimitError
+
+    exported: list[Path] = []
+    selected: list[Path] = []
+    if skip_canva or not os.environ.get("CANVA_ACCESS_TOKEN"):
         return {"synth": synth_images, "canva": [], "all": synth_images}
-
-    # Stage 5b: Canva 作風調整
-    canva_final: list[Path] = []
     for i, src in enumerate(synth_images, 1):
-        paths = _export_canva(record, form, src, stage_dir, work_key, i)
-        canva_final.extend(paths)
-
-    all_paths = canva_final if canva_final else synth_images
-    print(
-        f"[Stage5] done - synth {len(synth_images)} / canva {len(canva_final)}"
-        f" / final {len(all_paths)}"
-    )
-    return {
-        "synth": synth_images,
-        "canva": canva_final,
-        "all": all_paths,
-    }
+        try:
+            paths = _export_canva(record, form, src, stage_dir, work_key, i)
+        except CanvaLimitError as err:
+            print(f"[INFO] {err}。残りの清書は元画像を使います。")
+            selected.extend(synth_images[i - 1:])
+            break
+        exported.extend(paths)
+        selected.extend(paths or [src])
+    return {"synth": synth_images, "canva": exported, "all": selected}

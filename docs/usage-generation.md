@@ -66,7 +66,7 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 | `--revisions TEXT` | None | 修正指示（`; `/改行区切り）。`--iterate-from` と組み合わせて使用 |
 | `--images JSON\|FILE` | None | 依頼者が渡す入力画像（加筆の起点・赤入れ・構図参考・参考画像）。役割・枚数・出所は [`usage-iterate.md`](usage-iterate.md) の「入力画像・事前確認・軽い加筆」 |
 | `--dry-run` | false | 生成せず、プロンプトの土台・選べる状態と衣装・役割の付いた画像の一覧を JSON で表示する（課金なし） |
-| `--tripo-check` | false | 先頭の完成画像1枚からTripoで4視点を1組生成し、OpenAI Visionで原画と照合。単体・合同・改稿で利用できる。分割CLIでは `stage5` に付ける（実行ごとに追加課金）。 |
+| `--tripo-check` / `--no-tripo-check` | true | 利用可能残高が10クレジット未満、または照会できないときは検査を省く。 先頭の完成画像1枚からTripoで4視点を1組生成し、OpenAI Visionで原画と照合。単体・合同・改稿で利用できる。分割CLIでは `stage5` に付ける（実行ごとに追加課金）。 |
 | `--quick` | false | 軽い加筆。起点の絵を 1 回だけ編集して完成画像 1 枚を保存する（単体だけ。Stage 1 の LLM 加工・Stage 2・Stage 4・Canva を省く） |
 | `--prefer-gemini-parse` | false | `--natural` / `--story` のパース時に Gemini を OpenAI より優先 |
 | `--field-override FIELD=VALUE` | None | `RaceType` 等の曖昧フィールド（複数候補から1つ選ぶ必要があるもの）を明示指定。繰り返し指定可能（例: `--field-override RaceType=最終的な設計目標 --field-override Height_cm=190`）。未指定時はシーン文脈から LLM が自動判定する |
@@ -372,6 +372,8 @@ python -m src.adobe.image_ops --badge 57 --form corefolder \
 # Firefly 単体 (パイプライン外で使う場合)
 python -m src.adobe.generate --badge 57 --form corefolder --count 1 --dry-run
 ```
+
+通常の単体・合同では清書を標準でCanvaに書き出す。認証未設定またはHTTP 402・429の利用制限時は元の清書を返す。今回だけ省くには `--skip-canva` を使う。分割CLIの `stage5` も `--skip-canva` と `--no-tripo-check` を受け付ける。
 
 ### 3-5-2. Canva — `src.canva.generate` (デザイン化・書き出し)
 

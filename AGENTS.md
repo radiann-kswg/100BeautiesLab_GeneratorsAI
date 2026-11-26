@@ -246,6 +246,8 @@ PowerShell で `npm test` が解決できない環境では `npm.cmd test` を�
 - 実装: [`src/utils/run_log.py`](src/utils/run_log.py) の `initialize_run_logs()` / `finalize_run_logs()`。
 - 失敗時もログは必ず残し、成功プロンプトとの差分を後から比較できるようにする。
 
+- 合同のキャラクター別加工と任意検査の省略理由は [実行ログの仕様](docs/output-and-logs.md) に従って記録する。
+
 ## 画像 MIME チェック
 
 - Anthropic 等の API は宣言 MIME と実体バイト列が不一致だと `invalid_request_error (400)` で弾く。Gemini が JPEG を返しているのに `.png` で保存されているケースがあるため、定期スキャンを推奨。

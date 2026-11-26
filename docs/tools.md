@@ -472,7 +472,7 @@ python -m src.pipeline.stage_cli stage2 --run-dir <RUN_DIR>
 python -m src.pipeline.stage_cli stage3 --run-dir <RUN_DIR> --count 1
 # Stage4: 違反修正 (--limit/--offset で 1 枚ずつ処理可)
 python -m src.pipeline.stage_cli stage4 --run-dir <RUN_DIR> --limit 1
-# Stage5: 合成完成画像 (既定 Canva スキップ・1 枚ずつ追記)。--with-canva で Canva 仕上げ
+# Stage5: 合成完成画像を 1 枚追記。Canva 仕上げと Tripo 構造検査は既定で有効
 python -m src.pipeline.stage_cli stage5 --run-dir <RUN_DIR> --count 1
 # 進捗確認
 python -m src.pipeline.stage_cli status --run-dir <RUN_DIR>
@@ -485,8 +485,8 @@ python -m src.pipeline.stage_cli status --run-dir <RUN_DIR>
   `stage1 --nums 24,42` で開始し、`stage3`/`stage4` は `--badge` でキャラ指定、
   `stage5` で全員のベストを Gemini マルチ参照で 1 枚に合成する。
   ワンショットで回せる環境では従来どおり `image_pipeline --nums` でもよい。
-- Canva 仕上げ(Stage5b)は `api.canva.com` 到達環境でのみ `--with-canva` で有効。
-  到達不可環境では既定スキップし、接続済み Canva / Adobe Express MCP で代替する。
+- Canva 連携が設定されていれば Stage 5b で書き出す。利用制限時は残りの原画を採用する。
+  `--skip-canva` と `--no-tripo-check` で個別に省略できる。以前の実行を再開するときは保存済みの Canva 設定を引き継ぎ、`--with-canva` で有効にできる。
 - Claude パーソナルスキル: `nt-pipeline-split`(分割パイプライン), `nt-gemini-image` /
   `nt-openai-image` / `nt-text`(単体 LLM)として配布。
 

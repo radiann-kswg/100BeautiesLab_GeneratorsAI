@@ -147,7 +147,7 @@ _DRY_RUN_DESCRIPTION = (
 
 
 class _GenerateInput(_Base):
-    tripo_check: bool = Field(default=False, description="先頭の完成画像1枚をTripoの4視点とOpenAIで構造検査（追加課金）")
+    tripo_check: bool = Field(default=True, description="先頭の完成画像1枚をTripoの4視点とOpenAIで構造検査（追加課金）")
 
 
 class GenerateCharacterInput(_GenerateInput):
@@ -571,7 +571,7 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
         return await _dry_run(
             nums=[p.num], forms=[p.form.value], work_key=p.work_key, scene=p.scene, style=p.style,
             composition=p.composition, background=p.background, costume=p.costume, states=[p.state],
-            field_overrides=p.field_overrides, images=_images(p), tripo_check=p.tripo_check)
+            field_overrides=p.field_overrides, images=_images(p), skip_canva=p.skip_canva, tripo_check=p.tripo_check)
     _job_id = uuid.uuid4().hex[:12]
 
     def _job() -> dict[str, Any]:
@@ -637,7 +637,7 @@ async def numbertales_generate_joint(params: GenerateJointInput) -> str:
             nums=list(p.nums), forms=[f.lower() for f in p.forms] if p.forms else [p.form.value] * len(p.nums),
             work_key=p.work_key, scene=p.scene, style=p.style, composition=p.composition,
             background=p.background, costume=p.costume, states=list(p.states),
-            field_overrides=p.field_overrides, images=_images(p), tripo_check=p.tripo_check)
+            field_overrides=p.field_overrides, images=_images(p), skip_canva=p.skip_canva, tripo_check=p.tripo_check)
     _job_id = uuid.uuid4().hex[:12]
 
     def _job() -> dict[str, Any]:
@@ -789,7 +789,7 @@ async def numbertales_iterate(params: IterateInput) -> str:
         plan = json.loads(await _dry_run(
             nums=[p.num], forms=[p.form.value], work_key=p.work_key, costume=p.costume, states=[p.state],
             iterate_from=p.iterate_from or None, revisions=p.revisions, images=_images(p),
-            quick=p.quick, field_overrides=p.field_overrides, tripo_check=p.tripo_check))
+            quick=p.quick, field_overrides=p.field_overrides, skip_canva=p.skip_canva, tripo_check=p.tripo_check))
         return json.dumps(plan, ensure_ascii=False, indent=2)
     _job_id = uuid.uuid4().hex[:12]
 
