@@ -12,7 +12,7 @@ from src.utils.image_io import load_reference_bytes
 from src.utils.run_log import initialize_run_logs, write_run_meta
 from src.utils.dataset import (_creations_db_repo_root, _image_category, extract_char_name,
                                is_detail_reference, build_appearance_detail_block, generation_ai_hints,
-                               record_num, _is_numbertales)
+                               record_num, _is_numbertales, state_names, _DEFAULT_STATES)
 
 
 class ReferenceConfirmationRequired(RuntimeError):
@@ -133,6 +133,14 @@ def collect_design_reference(
             "画像観察で正典を上書きしないでください。"
             "「別状態」と書かれた項目の特徴を、通常の姿の特徴に混ぜないでください。\n"
         )
+    # 設定画に複数の状態が並ぶ作品（豹変系女子・獣爾騎兵）では、どの状態を観察するかを書く。書かないと、
+    # 描かない状態の耳・尾・瞳まで観察に混ざる。
+    states = state_names(record)
+    target = (record.get("_selection") or {}).get("state") or next((s for s in states if s in _DEFAULT_STATES), "")
+    others = [s for s in states if s != target]
+    if others:
+        head += (f"観察するのは状態 {target or '通常'} の姿です。画像に別の状態（{' / '.join(others)}）の姿も"
+                 "描かれているときは、その姿だけの特徴を observations に入れないでください。\n")
     prompt = (
         head +
         "耳・尻尾の本数と束構成・シルエット・配色・番号・非対称要素を観察してください。\n"

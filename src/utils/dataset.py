@@ -1079,6 +1079,30 @@ def _collect_preferred_reference_paths(
     )
 
 
+def _state_reference_images(
+    record: dict[str, Any], creations_db_base: str, allow: Callable[[str], bool],
+) -> tuple[list[str], list[str]]:
+    """名前で選んだ状態に上流の AIHints が置いた参照画像（``forms.<状態>.reference_images``）を (URL, ローカル) で返す。
+
+    他作品は形態を ``humanoid`` として読むので、状態の枠（獣爾騎兵の ``beasted`` など）はここでしか読まれない。
+    巳刻カミツの獣化は、この画像にしか描かれていない。
+    """
+    state = (record.get("_selection") or {}).get("state")
+    hint = ((record.get("ai_hints") or {}).get("forms") or {}).get(state) if state else None
+    urls, paths = [], []
+    for url in ((hint or {}).get("reference_images") or {}).values() if isinstance(hint, dict) else []:
+        if not isinstance(url, str) or "/data/" not in url:
+            continue
+        # URL は URL のまま判定して残す。DB 画像を手元に置かず公開 URL で読む環境では、ローカルのファイルが
+        # 無くても観察（_observe）の URL フォールバックで状態別の画像を使える（PR #45 のレビュー）。
+        if allow(url):
+            urls.append(url)
+        path = str(Path(creations_db_base) / ("data/" + url.split("/data/", 1)[1]))
+        if Path(path).is_file() and allow(path):
+            paths.append(path)
+    return urls, paths
+
+
 def collect_reference_images(
     record: dict[str, Any],
     form: str = "corefolder",
@@ -1263,6 +1287,11 @@ def collect_reference_images(
     )
     if pinned:
         local_values = pinned + [p for p in local_values if p not in pinned]
+    # 名前で選んだ状態の姿を描いた画像を先頭へ。原点画像はふつう通常の姿なので、それより前に置く。
+    state_urls, state_paths = _state_reference_images(record, creations_db_base, _allow_path)
+    if state_paths:
+        local_values = state_paths + [p for p in local_values if p not in state_paths]
+    url_values = state_urls + [u for u in url_values if u not in state_urls]
 
     # 原点画像の直後へ部位図を確保。max_images は全体図だけに適用し、部位図で全体図を押し出さない
     # (送信側 gemini/openai は部位図の枚数ぶん添付枠を広げる)。
@@ -1880,8 +1909,16 @@ def _state_block(record: dict, form: str) -> str:
         items = [item for item in items if item]
         lines.append(f"- 外してよい着用物は、着脱できる設定のもの（{' / '.join(items)}）だけ。ほかの衣装は着たままにする。"
                      if items else "- 着脱できる設定の着用物は無い。衣装を脱がせる指定は反映しない。")
-    lines.append("- 公式の参照画像と観察は、通常の状態・通常衣装の姿を写している。体型と衣装がこの指定と食い違うときは、"
-                 "この指定を採る。この指定で変えた体型と衣装は、違反や欠落に数えない。")
+    if chosen.get("state"):
+        # 設定画には通常の姿と別の状態が並ぶことがある（六花ルノの豹変後）。「通常の姿を写している」と書くと、
+        # 状態の特徴（耳・尾・瞳）を参照画像の通常の姿で打ち消してしまう。
+        lines.append(f"- 描くのは状態 {chosen['state']} の姿。参照画像に別の状態の姿も描かれているときは、"
+                     "上の部位別仕様（この状態のもの）に合う姿だけを見る。顔立ち・髪・配色の基準は参照画像のまま。")
+        lines.append("- この状態で体のつくり（手足の有無、胴の形）が変わるなら、この状態の体で描く。"
+                     "この状態に無い手足・袖・靴は描かない。")
+    if chosen.get("costume") or chosen.get("state_note") or chosen.get("costume_note"):
+        lines.append("- 公式の参照画像と観察は、主に通常の状態・通常衣装の姿を写している。体型と衣装がこの指定と食い違うときは、"
+                     "この指定を採る。この指定で変えた体型と衣装は、違反や欠落に数えない。")
     return "[状態と衣装の指定]\n" + "\n".join(lines) + "\n\n"
 
 
