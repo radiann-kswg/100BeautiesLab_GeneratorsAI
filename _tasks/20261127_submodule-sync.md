@@ -90,3 +90,71 @@ a4facf4 chore: sync ai-dataset (creations-db@5e9288aa) — ai_training allowed: 
 
 - `GEMINI_API_KEY= OPENAI_API_KEY= NOVELAI_API_KEY= python -m pytest tests -q` → 224 passed。
 - 補足: 333 の `concept` は別経路でも参照に入るため、追加テストは修正前でも通る（形式拡大で参照が変わらないことの契約テスト）。
+
+---
+
+## 追加同期 (_creations-ai 05bc698..7404f01)
+
+### 判定表
+
+| サブモジュール | 追跡先 | 旧 | 新 | 判定 |
+|---|---|---|---|---|
+| `_creations-ai` | origin/master | 05bc698 | 7404f01 | UPDATED |
+| `_creations-ai/creations-db`（ネスト） | CreationsAI の記録に追従 | 3f646ce | 56c0c82 | UPDATED |
+
+### `_creations-ai` 05bc698..7404f01
+
+```
+7404f01 chore: sync ai-dataset (creations-db@56c0c82a) — ai_training allowed: 187 [skip ci]
+```
+
+```
+ ai-dataset/build-info.json                         |  4 ++--
+ ai-dataset/image-index.json                        |  2 +-
+ ai-dataset/index.json                              |  4 ++--
+ ai-dataset/manifest-training.jsonl                 | 24 +++++++++++-----------
+ ai-dataset/manifest.jsonl                          | 24 +++++++++++-----------
+ ai-dataset/policy.json                             |  2 +-
+ ai-dataset/works/Works_CommonReferences.json       |  2 +-
+ ai-dataset/works/Works_DestinyFoxRecords.json      |  2 +-
+ ai-dataset/works/Works_FLInvestigator78.json       |  2 +-
+ ai-dataset/works/Works_NumberTales.json            |  2 +-
+ ai-dataset/works/Works_PastDivers.json             |  2 +-
+ ai-dataset/works/Works_ShauErRiders.json           |  2 +-
+ ai-dataset/works/Works_SinisterChangingGirls.json  |  2 +-
+ ai-dataset/works/Works_StardustVsKaleidoscope.json |  2 +-
+ ai-dataset/works/Works_UnauthedLogica.json         |  2 +-
+ ai-dataset/works/Works_UnibyteLive.json            |  2 +-
+ ai-dataset/works/Works_VirtuesUs.json              |  2 +-
+ creations-db                                       |  2 +-
+ 18 files changed, 42 insertions(+), 42 deletions(-)
+```
+
+### `_creations-ai/creations-db` 3f646ce..56c0c82
+
+```
+56c0c82a Merge branch 'develop' into addon-ai-tag
+2ee5944b AGNETS設定更新
+8699cda9 ci: Claude Code の自動コードレビューを追加
+e9f02cb0 Merge pull request #74 from radiann-kswg/claude/roleplay-relation-comments
+048f33c1 Merge remote-tracking branch 'origin/develop' into claude/roleplay-relation-comments
+2d542bd7 ロールプレイプロンプト推敲(ナンバーテールズ)
+18d3ccb1 data(roleplay): 4作品のテンプレへ「ほかのキャラクターに向けた一言」節を追加し再生成 (#72)
+4a796837 feat(roleplay): 関係キャラへの一言を口調の参考として使う @RelationComments を追加 (#72)
+2b57c09a Merge pull request #71 from radiann-kswg/claude/split-ai-image-policy-data-test
+48ab00f2 test: AI 除外ポリシーのテストから NumberTales の実データ検証を分離
+```
+
+```
+ 68 files changed, 928 insertions(+), 43 deletions(-)
+  75.0% data/Works_NumberTales/RoleplayPrompts/DB_Primary/
+   5.8% data/Works_NumberTales/
+```
+
+### 最適化メモ
+
+- 差分把握: `_creations-ai` 側は `ai-dataset/` の再生成のみ（スクリプト変更なし、18 ファイル 42+/42-）。`manifest-training.jsonl` はレコードの増減なし（ai_training allowed 187 のまま）。変化は NumberTales の 13 レコード（2, 3, 6, 7, 8, 12, 15, 27, 32, 35, 3x11 ほか）の `data.ConversationPattern` 内の文面（`TalkingTone_*` / `DialogueExamples` / `TopicPreference_EN` など）とヘッダの `generated_at` / `submodule_commit` だけ。
+- 差分把握（ネスト）: creations-db 側は NumberTales のロールプレイプロンプト Md に「ほかのキャラクターに向けた一言」節を追加（#72 の `@RelationComments`）、`db_Primary.json` の会話パターン推敲、AI 除外ポリシーのテスト分離、CI 追加。
+- 影響判定: スキーマ・フィールド名・`manifest-training.jsonl` 前提・API・参照パスの変更なし。`src/roleplay/export.py` は上流生成済み Md をそのまま出力する設計のため、新しい節も追加対応なしで出力される（`python -m src.roleplay.export --num 15` で節の出力を確認）。→ **最適化不要**。
+- 実施した変更: なし（サブモジュールの gitlink 更新とログ追記のみ）。
+- テスト: 課金 API キーを空にして `python -m pytest tests -q` → 223 passed。
