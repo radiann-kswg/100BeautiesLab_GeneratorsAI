@@ -312,7 +312,7 @@ git -C _creations-ai submodule update --remote creations-db
 ```
 
 - 追跡ブランチはルート [`.gitmodules`](.gitmodules) に明示している（`_creations-ai` = `master` / `_creations-ai/creations-db` = `addon-ai-tag`）。ネストの `creations-db` もルートに登録済みのため、`--remote` 系の更新と [`scripts/daily-submodule-sync.ps1`](scripts/daily-submodule-sync.ps1) は両方を追跡ブランチ基準で FF 判定・同期する。
-- 毎朝の自動同期は claude.ai のクラウドルーチン「生成AIサブモジュール更新」（毎日 06:00 JST、本リポジトリ・ShapeChangerAI・NumberTales-GeneratorsAI が対象）が担う。本リポジトリと ShapeChangerAI は下の 1〜3 で進める。NumberTales-GeneratorsAI は `develop` を持たないため、更新があるたびに作業ブランチ `chore/submodule-sync-{YYYYMMDD}` から `main` へ PR を出す（未マージの同期 PR があればそこへ積む。`.generators` を進めたときは入れ子の整合と件数の健全性チェックを通す）。
+- 毎朝の自動同期は claude.ai のクラウドルーチン「生成AIサブモジュール更新」（毎日 06:00 JST、本リポジトリ・ShapeChangerAI・NumberTales-GeneratorsAI・UnauthedLogica-GeneratorsAI が対象）が担う。本リポジトリと ShapeChangerAI は下の 1〜3 で進める。NumberTales-GeneratorsAI と UnauthedLogica-GeneratorsAI は `develop` を持たないため、更新があるたびに作業ブランチ `chore/submodule-sync-{YYYYMMDD}` から `main` へ PR を出す（未マージの同期 PR があればそこへ積む。入れ子の整合を確かめ、NumberTales で `.generators` を進めたときは件数の健全性チェックも通す）。
   1. `develop` でトップレベルのサブモジュールを追跡ブランチへ FF 取り込み（非 FF はスキップして報告）。
   2. 更新があれば `_tasks/{YYYYMMDD}_submodule-sync.md` に進捗を追記しながら `src/`・`tests/`・`docs/` を機能適応し、テスト後に `develop` へコミット・push する。
   3. `develop` の累積変更量（既定ブランチとの merge-base 比）が **サブモジュール側 500 行以上** または **本体側 200 行以上**（gitlink と `_tasks/` は除外）になったら、`develop` からワークツリーで `pr/develop-sync-{YYYYMMDD}` ブランチを push し、既定ブランチ（本リポジトリは `master`）へ PR を作る（ドラフトにしない）。
