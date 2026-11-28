@@ -389,7 +389,9 @@ def _get_category_priority(form: str) -> dict[str, int]:
 
 def _get_db_priority(path_text: str) -> int:
     lower = path_text.replace("\\", "/").lower()
-    db_order = ["db_primary", "db_semiprimary", "db_secondary", "db_selfsecondary"]
+    # 2026-11-28: 上流が人間キャラクターを PrimaryHuman / SemiPrimaryHuman へ分けた。親 DB の直後に置く。
+    db_order = ["db_primary", "db_primaryhuman", "db_semiprimary", "db_semiprimaryhuman",
+                "db_secondary", "db_selfsecondary"]
     for idx, db_name in enumerate(db_order):
         if f"/{db_name}/" in lower:
             return idx
