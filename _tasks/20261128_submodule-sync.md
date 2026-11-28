@@ -56,3 +56,63 @@
 - 影響判定: `manifest-training.jsonl` の character は 187 件で旧版と同数・同じ id 集合（変わったのは header の生成時刻と `dict_RaceType` 辞書行だけ）。id が変わった豹変系女子 SemiPrimary の 2 件は `isPrivate: true` で `ai_training.allowed: false` のまま、学習・生成の対象外。RaceType は辞書駆動で読み、値の固定リストを持たないので、辞書への追加でコードの変更は要らない。スキーマ・フィールド名・API・参照パスの変更なし。
 - 実施した変更: 最適化不要（gitlink の追従とこのログのみ）。
 - テスト結果: 課金 API キーを空にして `python -m pytest tests -q` → 223 passed。
+
+---
+
+## 追加同期 (_creations-ai 9de1627..0deec4f)
+
+上流でナンバーテールズの DB 構造が大きく変わったため、同日に追加で同期した。
+
+### 判定表
+
+| サブモジュール | 追跡先 | 旧 | 新 | 判定 |
+|---|---|---|---|---|
+| `_creations-ai` | origin/master | 9de1627 | 0deec4f | UPDATED |
+| `_creations-ai/creations-db`（ネスト） | CreationsAI の記録に追従 | 6fc55c7 | 92e9753 | UPDATED |
+
+### `_creations-ai` 9de1627..0deec4f
+
+```
+0deec4f chore: sync ai-dataset (creations-db@92e97536) — ai_training allowed: 187 [skip ci]
+766eab9 chore: sync ai-dataset (creations-db@8f2a9770) — ai_training allowed: 187 [skip ci]
+79e3a7f chore: sync ai-dataset (creations-db@9212b3d9) — ai_training allowed: 187 [skip ci]
+ed06921 chore: sync ai-dataset (creations-db@14bd1dfb) — ai_training allowed: 187 [skip ci]
+f798fe5 chore: sync ai-dataset (creations-db@ba600515) — ai_training allowed: 187 [skip ci]
+b28073c chore: sync ai-dataset (creations-db@b659304e) — ai_training allowed: 187 [skip ci]
+7a0f0d2 chore: sync ai-dataset (creations-db@93b179b5) — ai_training allowed: 187 [skip ci]
+```
+
+18 files changed, 254 insertions(+), 198 deletions(-)（`manifest.jsonl`・`image-index.json`・`works/Works_NumberTales.json` が主。ほかの作品の `works/*.json` は生成時刻のみ）
+
+### `_creations-ai/creations-db` 6fc55c7..92e9753
+
+```
+92e9753 data(addon): 80・333 の形態別 reference_images を補完
+13914cb test(addon): AIHints の切れた参照画像 URL を全作品で検出し、777 系の 6 本を修正
+483b1c5 DB情報更新＆構造変更(ナンバーテールズ) その３
+65f3d7d DB構造変更(ナンバーテールズ) その２
+861a9a5 DB構造変更(ナンバーテールズ) その１
+0185679 DB進捗更新(ナンバーテールズ周辺)
+6deee06 DB進捗更新(ナンバーテールズ)
+5c89908 クレジット用文章更新
+aa4bbe6 参考資料更新(ナンバーテールズ)
+（マージコミット、AIHints の自動再同期、docs / CI の変更は省略。計 21 コミット、46 ファイル）
+```
+
+### 最適化メモ
+
+- 差分把握: 種族が人間（コアフォルダを持たない）の 4 レコードが新しい DB へ移った。`Primary` の `0`・`00` → `#DB_PrimaryHuman`、`SemiPrimary` の `%`・`∞` → `#DB_SemiPrimaryHuman`。`000` は `Primary` に残る。`PrimaryHuman` に `any`（乃木 希）が新規追加。画像は `Images/DB_PrimaryHuman/`・`DB_SemiPrimaryHuman/` へ移動。ほかに 777 系 4 レコードの参照 URL 修正、80・333 の形態別 `reference_images` の補完、辞書 3 件の追加。
+- 影響判定:
+  - 許可されたキャラクターは 187 件（`get_characters()` は 138 件）で同数。レコードの構造に変更なし。移動した 5 レコードはどれも `Num_Badge` を持ち（`0`・`00`・`ANY`・`DIV`・`INF`）、バッジは `$IndexDef` の宣言から解決する。
+  - 同期の前後で同じ引数のドライランを比べた。57（両形態）・80・333・777・85・34 は一致。変わったのは `000`（チトセ）だけ。
+  - `000` が変わった理由: 同期前は、`--badge 000` で引いたチトセのレコードに、原典 DB パッケージが `Primary` から `Num` の文字列一致で取った `0`（零 零）のレコードが `db_record` として付き、チトセのプロンプトに零 零の番号マーク（'0'）・髪と瞳・マフラー・配色が入っていた。`0` が `Primary` から抜けたので、同期後はチトセ自身の記述と番号マークの部位図（`attr_numberMarkNTS-000.png`）が使われる。
+  - 既知の制限は残る: `0`・`00`・`000` はどれも数値の 0 に変換され、manifest で先に出る `000`（チトセ）に解決される（`tests/test_badge_arg.py` と `tests/test_other_works.py` が「既存仕様」として扱っている）。零 零・零 百は番号でもバッジでも指定できない。MCP は整数 1 未満を受け付けない。今回は変えていない。
+  - `any`・`%`・`∞` は制作途中の扱い（`axis: fill`）で、ドライランの判定は従来の `%` と同じ `decision: warn`。
+  - 原典 DB パッケージの取得先は `Primary` 固定（`_fetch_db_record_via_creations_db_pkg`）。`PrimaryHuman` のレコードには `db_record` が付かず、manifest の `data` だけで組み立てる（`SemiPrimary` の 333 などと同じ経路）。現在のデータでは、NumberTales の DB をまたいで文字列として同じ `Num` は無い。
+- 実施した変更: `src/utils/dataset.py` の `_get_db_priority` の DB 並びに `db_primaryhuman`・`db_semiprimaryhuman` を追加（参照画像の並べ替えで、新しい DB の画像が最下位の格に落ちないようにする）。57・333・777・34・000 のドライランは変更の前後で一致。
+- `ponytail-review`（削れる箇所の点検。適用はしていない）:
+  - `src/utils/dataset.py` の旧形式の画像ループ（`DB_Primary` などのキーを読む `else` 側、14 行）: manifest の 1513 レコードはすべて新形式で、該当キーは 0 件。削除できる。
+  - `src/pipeline/natural_parser.py` の `db_Primary.json` 直読みフォールバック（`_DB_PRIMARY_PATH` と読み込み部、約 13 行）: manifest と原典 DB は同じサブモジュールの中にあり、manifest だけが無い環境は無い。分離後は `PrimaryHuman` の名前も拾えない。削除できる。
+  - `src/pipeline/image_pipeline.py` の `_resolve_num_arg` と `src/roleplay/export.py` の数値化（計 8 行ほど）: `resolve_badge` が同じ変換を持つ。まとめられる。
+- テスト結果: 課金 API キーを空にして `python -m pytest tests -q` → 223 passed（変更の前後とも）。`scripts\sync-agent-skills.ps1 -Check` は一致。
+- ドライラン（生成なし・課金なし）: 上記のほか `--badge any`・`--badge %`・`--badge SAR-EZ6`・`--badge SCG-N` で計画の出力を確認。実生成と稼働中の MCP サーバーは未検証。
