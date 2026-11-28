@@ -116,3 +116,37 @@ aa4bbe6 参考資料更新(ナンバーテールズ)
   - `src/pipeline/image_pipeline.py` の `_resolve_num_arg` と `src/roleplay/export.py` の数値化（計 8 行ほど）: `resolve_badge` が同じ変換を持つ。まとめられる。
 - テスト結果: 課金 API キーを空にして `python -m pytest tests -q` → 223 passed（変更の前後とも）。`scripts\sync-agent-skills.ps1 -Check` は一致。
 - ドライラン（生成なし・課金なし）: 上記のほか `--badge any`・`--badge %`・`--badge SAR-EZ6`・`--badge SCG-N` で計画の出力を確認。実生成と稼働中の MCP サーバーは未検証。
+
+---
+
+## 追加同期 2 (_creations-ai 0deec4f..f14a6fb)
+
+上流の対応完了を受けて、同日にもう一度同期し、最終確認をした。
+
+### 判定表
+
+| サブモジュール | 追跡先 | 旧 | 新 | 判定 |
+|---|---|---|---|---|
+| `_creations-ai` | origin/master | 0deec4f | f14a6fb | UPDATED |
+| `_creations-ai/creations-db`（ネスト） | CreationsAI の記録に追従 | 92e9753 | 70c4159 | UPDATED |
+
+### 取り込み範囲
+
+```
+f14a6fb chore: sync ai-dataset (creations-db@70c4159b) — ai_training allowed: 187 [skip ci]
+```
+
+```
+70c4159b docs(wip): 人間 DB 分離の addon 取り込みログを .completed へ退避
+7db27b53 docs(wip): 人間 DB 分離の addon 取り込みログへ本番反映と関連 Issue の結果を追記
+```
+
+### 最適化メモ
+
+- 差分把握: CreationsDB は作業ログ（`_work_in_progress/`）の整理だけで、`data/` の変更なし。CreationsAI は ai-dataset の生成時刻とコミット記録だけが変わった（18 ファイル、20 行）。
+- 影響判定: manifest を 0deec4f と f14a6fb でレコード単位に突き合わせ、レコード 1567 件・許可 187 件とも同じで、追加・削除・内容の変更は 0 件。
+- 実施した変更: 最適化不要（gitlink の追従とこのログのみ）。
+- 同日の別コミット: Issue #53（状態別に指定された年賀絵が画像観察から除外される）を `d3d7cf6` で修正した。観察する状態の代表として上流が指定した画像（`preferred_reference_images.forms.<状態>`）を、種別によらず観察に通す。
+- テスト結果（最終確認）: 課金 API キーを空にして `python -m pytest tests -q` → 227 passed（#53 のテスト 4 件を含む）。`scripts\sync-agent-skills.ps1 -Check` は一致。
+- ドライラン（生成なし・課金なし）: 57（両形態）・80・333・777・85・34・`000`（両形態）は、前回の同期後と計画の出力が一致。`SAR-EZ6` は指定なし・`--state normal`・`--state beasted` とも計画を出力。
+- 残っている点: `SAR-EZ6 --state beasted` の生成プロンプトの `[参照画像URL]` には、獣化絵 B のあとに通常絵 A の URL が残る（#53 の本文にある既知の点。観察には渡らない）。今回は変えていない。実生成と稼働中の MCP サーバーは未検証。
