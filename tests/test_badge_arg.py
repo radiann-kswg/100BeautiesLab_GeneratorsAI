@@ -24,6 +24,22 @@ def test_resolve_badge_maps_to_record_num():
     assert resolve_badge("バイナ") == "バイナ"   # 名前解決は image_pipeline 側の責務
 
 
+def test_zero_badges_point_to_three_different_characters():
+    """バッジは文字列の完全一致で引く (ShapeChangerAI と同じ)。以前は 0 / 00 / 000 がどれも 000 (チトセ) になった。"""
+    if not _manifest_ready():
+        return
+    from src.pipeline.image_pipeline import _resolve_num_arg
+    from src.utils.dataset import resolve_target
+
+    for badge, db in (("0", "#DB_PrimaryHuman"), ("00", "#DB_PrimaryHuman"), ("000", "#DB_Primary")):
+        for given in (badge, f"NTS-{badge}", _resolve_num_arg(badge)):
+            num, _form, work = resolve_target(given)
+            found = find_character(num, work)
+            assert num == badge and found["db_key"] == db and found["data"]["Num"] == badge, (given, num)
+    assert find_character(0, _WORK)["data"]["Num"] == "0"      # 数値の 0 は "0" (零 零)。"000" とは別
+    assert resolve_badge("057") == 57 and find_character("057", _WORK)["data"]["Num"] == 57   # ゼロ埋めの番号は従来どおり
+
+
 def test_every_record_is_reachable_by_its_badge():
     if not _manifest_ready():
         return
@@ -32,8 +48,6 @@ def test_every_record_is_reachable_by_its_badge():
             continue
         badge = rec["data"].get("Num_Badge")
         assert badge, rec["data"].get("Num")
-        if str(badge).isdigit():
-            continue  # 数字のみは従来の Num 照合経路 ("0" と "000" の int 一致は既存仕様)
         found = find_character(badge, _WORK)
         assert found is not None and str(found["data"]["Num"]) == str(rec["data"]["Num"]), badge
 

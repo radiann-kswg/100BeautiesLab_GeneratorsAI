@@ -96,11 +96,7 @@ def main() -> None:
     if not args.num:
         parser.error("--num または --list を指定してください")
 
-    num: int | str = args.num
-    try:
-        num = int(num)
-    except ValueError:
-        pass  # 特殊 ID (str) はそのまま
+    num: int | str = args.num       # resolve_badge 済み。"00" を数値の 0 にまとめない
 
     record = _find_record_for_roleplay(num, args.work)
     if record is None:

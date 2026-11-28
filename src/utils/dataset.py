@@ -1125,9 +1125,18 @@ def collect_reference_images(
     num_value = (record.get("data") or {}).get("Num")
     badge = _extract_record_badge(record)
     work_key = str(record.get("work_key") or "#Works_NumberTales")
+    # 状態を名前で選んだときは、別の状態だけを描いた画像を、共通の枠に入っていても渡さない（ShapeChangerAI #33 と
+    # 同じ規則。巳刻カミツの獣化に通常絵が混ざった）。状態の印（form）が無い画像は共通の資料なので残す。
+    state = (record.get("_selection") or {}).get("state")
+    other_state = {str(entry.get("path")) for entries in (record.get("images") or {}).values()
+                   if isinstance(entries, list) for entry in entries
+                   if isinstance(entry, dict) and entry.get("form") not in (None, state, *_PIPELINE_FORMS)
+                   } if state else set()
 
     def _allow_path(path: str) -> bool:
         if is_ai_excluded_image(path) or not _is_path_compatible_with_form(path, form):
+            return False
+        if other_state and any(path.replace("\\", "/").endswith(rel) for rel in other_state):
             return False
         # 該当キャラクターのバッジ (旧命名では番号) を含まないパスは
         # 他キャラクターの装備・顔が混入するため捨てる。
@@ -1697,10 +1706,13 @@ def _num_matches(stored_num: Any, target: int | str) -> bool:
     """DB の Num フィールドと検索対象を型を跨いで比較する。
     int 57 は DB Num 57 (int) / "57" (str) / 57.0 (float) にマッチ。
     str "2-alt" は DB Num "2-alt" (str) にのみマッチ。
+    文字列の Num は表記が同じときだけ一致させる: "0" (零 零) / "00" (零 百) / "000" (チトセ) は別のキャラクター。
     """
     if stored_num is None:
         return False
     if isinstance(target, int):
+        if isinstance(stored_num, str):
+            return stored_num.strip() == str(target)
         try:
             return int(stored_num) == target
         except (ValueError, TypeError):
@@ -1714,18 +1726,18 @@ def resolve_badge(
     """CLI / MCP の --badge 値をレコードの Num へ解決する (argparse の type= にも使える)。
 
     57 / "57" → 57、"2B" (DB の Num_Badge) → "2-alt"、"67B" → "67-old"。
+    バッジは文字列の完全一致で引く (ShapeChangerAI の find_character と同じ)。"0" → "0" (零 零)、
+    "00" → "00" (零 百)、"000" → "000" (チトセ) で、数値の 0 にまとめない。
     バッジに一致しない値 ("2-alt" や名前) はそのまま返し、従来の Num 照合に委ねる。
     `manifest_path` 指定時は find_character() と同じレコード集合から解決する。
     """
     if isinstance(value, int):
         return value
     text = str(value).strip()
-    if text.isdigit():
-        return int(text)
     try:
         records = load_manifest(manifest_path)
     except (OSError, json.JSONDecodeError):
-        return text
+        return int(text) if text.isdigit() else text
     chars = [r for r in records
              if r.get("_type") == "character" and r.get("work_key") == work_key
              and not str(r.get("db_source") or "").replace("\\", "/").startswith("data/References/")]
@@ -1733,6 +1745,8 @@ def resolve_badge(
             if str((r.get("data") or {}).get("Num_Badge") or "").lower() == text.lower()]
     if hits:
         return (hits[0].get("data") or {}).get("Num", text)
+    if text.isdigit():      # バッジに無い数字 ("057" や manifest に無い番号) は、従来どおり数値として照合する
+        return int(text)
     # Num を持たない作品はバッジ ("EZ1") か作品内の識別子 ("mouse") で指し、識別子 ("Mouse") へ揃える。
     return next((record_num(r, manifest_path) for r in chars
                  if (r.get("data") or {}).get("Num") is None
