@@ -159,6 +159,31 @@ def test_only_db_settings_are_observed(tmp_path, monkeypatch):
     assert result == {"local_paths": [official], "urls": []}
 
 
+@pytest.mark.parametrize("state, name, other", [("normal", "art_imgSAR-EZ6-A.png", "art_imgSAR-EZ6-B.png"),
+                                                ("beasted", "art_imgSAR-EZ6-B.png", "art_imgSAR-EZ6-A.png")])
+@pytest.mark.parametrize("local", [True, False])
+def test_state_reference_designated_by_author_is_observed(tmp_path, monkeypatch, state, name, other, local):
+    """#53: 巳刻カミツは状態ごとの姿が年賀絵にしか無く、観察に渡る画像が 0 件だった。"""
+    from src.utils.dataset import character_selection, collect_reference_images, find_character, resolve_target
+
+    seen = {}
+    monkeypatch.setattr(dr, "_observe", lambda prompt, refs: seen.update(refs) or {
+        "observations": ["白い髪"], "unknowns": [], "conflicts": [], "sources": []})
+    num, form, work = resolve_target("SAR-EZ6", "humanoid")
+    with character_selection({(work, num): {"state": state}}):
+        record = find_character(num, work)
+        # DB 画像を手元に置かない環境（local=False）では、URL だけが観察の入力になる
+        refs = collect_reference_images(record, form, **({} if local else {"creations_db_base": str(tmp_path / "x")}))
+        dr.collect_design_reference(record, form, refs, tmp_path)
+    assert bool(seen["local_paths"]) == local
+    names = [path.replace("\\", "/").rsplit("/", 1)[-1] for path in seen["local_paths"] + seen["urls"]]
+    assert names and set(names) == {name} and other not in names      # 別の状態だけの絵は混ぜない
+    # 年賀絵全般は通さない: 指定の無い年賀絵は、同じ状態の絵でも観察に渡さない
+    folder = "data/Works_ShauErRiders/Images/DB_Primary/newYear/"
+    stray = f"https://database.numbertales-radiann.net/{folder}art_imgSAR-EZ6-newyear2025{name[-5]}.png"
+    assert dr._official_settings({"urls": [stray]}, frozenset({folder + name})) == {"local_paths": [], "urls": []}
+
+
 def test_mcp_answers_are_bound_to_job_and_request():
     manager = JobManager(1)
     manager._jobs["job"] = Job("job", "test", {})

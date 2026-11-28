@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 from typing import Callable
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from src.utils.image_io import load_reference_bytes
 from src.utils.run_log import initialize_run_logs, write_run_meta
@@ -85,15 +85,24 @@ def _observe(prompt: str, references: dict) -> dict:
     return {key: result[key] for key in ("observations", "unknowns", "conflicts")} | {"sources": sources}
 
 
-def _official_settings(references: dict) -> dict:
-    """既存 resolver の本人・形態照合後、DB 内の設定画だけを観察対象にする。"""
+def _official_settings(references: dict, designated: frozenset[str] = frozenset()) -> dict:
+    """既存 resolver の本人・形態照合後、DB 内の設定画だけを観察対象にする。
+
+    ``designated`` は、観察する状態の公式参照として作者が指定した画像（``data/…`` の相対パス）。設定画の
+    種別でなくても通す（#53。巳刻カミツは状態ごとの姿が年賀絵にしか無い）。年賀絵やイラスト全般は通さない。
+    """
     categories = {"concept", "concept_alt", "design", "design_alt", "catalog", "corefolder", "humanoid", "tails_unit"}
     root = _creations_db_repo_root().resolve()
+
+    def observed(ref: str, rel: str) -> bool:
+        return _image_category(ref) in categories or is_detail_reference(ref) or rel in designated
+
     local = [p for p in references.get("local_paths", [])
-             if Path(p).resolve().is_relative_to(root) and (_image_category(p) in categories or is_detail_reference(p))]
+             if Path(p).resolve().is_relative_to(root)
+             and observed(p, Path(p).resolve().relative_to(root).as_posix())]
     urls = [u for u in references.get("urls", [])
             if urlparse(u).scheme == "https" and urlparse(u).hostname == "database.numbertales-radiann.net"
-            and urlparse(u).path.startswith("/data/") and (_image_category(u) in categories or is_detail_reference(u))]
+            and urlparse(u).path.startswith("/data/") and observed(u, unquote(urlparse(u).path).lstrip("/"))]
     return {"local_paths": local, "urls": urls}
 
 
@@ -164,7 +173,10 @@ def collect_design_reference(
             # AIHints は NumberTales の正典。持たない作品は AppearanceDetail の文面を正典にする。
             if not hints and (_is_numbertales(record) or not build_appearance_detail_block(record, form)):
                 raise ValueError("CreationsAI の AIHints がありません")
-            design.update(_observe(prompt, _official_settings(references)))
+            # 観察する状態の代表として上流が指定した画像（preferred_reference_images.forms.<状態>）
+            preferred = ((record.get("preferred_reference_images") or {}).get("forms") or {}).get(target) or {}
+            designated = frozenset(rel for rel in preferred.values() if isinstance(rel, str))
+            design.update(_observe(prompt, _official_settings(references, designated)))
         except Exception as exc:
             # SDK エラー本文には URL 等が入るため種類だけ公開する。
             reason = str(exc) if isinstance(exc, ValueError) else {
