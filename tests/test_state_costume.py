@@ -58,6 +58,21 @@ def test_named_state_leads_with_its_own_reference_and_observes_only_that_state(t
     with character_selection({(work, num): {"state": "beasted"}}):
         remote = collect_reference_images(find_character(num, work), form, creations_db_base=str(tmp_path))
     assert remote["urls"][0].endswith("art_imgSAR-EZ6-B.png") and not remote["local_paths"]
+    # 別の状態だけを描いた絵は、共通の枠に入っていても渡さない（ShapeChangerAI #33 と同じ規則）
+    for state, name in (("normal", "art_imgSAR-EZ6-A.png"), ("beasted", "art_imgSAR-EZ6-B.png")):
+        with character_selection({(work, num): {"state": state}}):
+            record = find_character(num, work)
+            both = [collect_reference_images(record, form),
+                    collect_reference_images(record, form, creations_db_base=str(tmp_path))]
+        names = {ref.replace("\\", "/").rsplit("/", 1)[-1] for refs in both for ref in refs["local_paths"] + refs["urls"]}
+        assert names == {name}, (state, names)
+    # 状態の印（form）が無い絵は、共通の資料として残す
+    with character_selection({(work, num): {"state": "beasted"}}):
+        record = find_character(num, work)
+    shared = {**record, "images": {"new_year": [
+        {**entry, "form": None} if entry["path"].endswith("EZ6-A.png") else entry
+        for entry in record["images"]["new_year"]]}}
+    assert any(url.endswith("art_imgSAR-EZ6-A.png") for url in collect_reference_images(shared, form)["urls"])
     beast = _block(num, work, form, state="beasted")
     assert "描くのは状態 beasted の姿" in beast and "この状態に無い手足" in beast
     assert "通常の状態・通常衣装の姿を写している" not in beast     # 状態を選んだのに参照画像を「通常の姿」と書かない

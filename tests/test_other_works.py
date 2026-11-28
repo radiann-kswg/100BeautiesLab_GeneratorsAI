@@ -41,8 +41,8 @@ def test_badges_follow_the_upstream_declaration():
     assert find_character(resolve_target("SCG-AW")[0], _SCG)["db_key"] == "#DB_Regioministrators"
     for record in get_characters():
         code = codes.get(record["work_key"])
-        if not code or str(record_badge(record)).isdigit():
-            continue  # 数字だけのバッジは従来の Num 照合 ("0" と "000" の int 一致は既存仕様)
+        if not code:
+            continue
         num, _form, work = resolve_target(f"{code}-{record_badge(record)}")
         assert work == record["work_key"] and find_character(num, work)["id"] == record["id"], record["id"]
 

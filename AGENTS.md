@@ -316,7 +316,7 @@ git -C _creations-ai submodule update --remote creations-db
   1. `develop` でトップレベルのサブモジュールを追跡ブランチへ FF 取り込み（非 FF はスキップして報告）。
   2. 更新があれば `_tasks/{YYYYMMDD}_submodule-sync.md` に進捗を追記しながら `src/`・`tests/`・`docs/` を機能適応し、テスト後に `develop` へコミット・push する。
   3. `develop` の累積変更量（既定ブランチとの merge-base 比）が **サブモジュール側 500 行以上** または **本体側 200 行以上**（gitlink と `_tasks/` は除外）になったら、`develop` からワークツリーで `pr/develop-sync-{YYYYMMDD}` ブランチを push し、既定ブランチ（本リポジトリは `master`）へ PR を作る（ドラフトにしない）。
-  4. ルーチンが作った open な同期 PR（`pr/develop-sync-*`・NumberTales-GeneratorsAI の `chore/submodule-sync-*`）は、`claude[bot]`（Claude Code Review）と `chatgpt-codex-connector[bot]`（Codex）のレビューを待ち、指摘を直して返信する。最新コミットに対して両方とも指摘が無くなった PR だけを、ルーチンがマージコミットでマージする。直さないと判断した指摘が残る PR は人が判断する。実機テスト（生成・VM・Cloud Run・課金 API を使う確認やデプロイ後の確認）はしない。
+  4. ルーチンが作った open な同期 PR（`pr/develop-sync-*`・NumberTales-GeneratorsAI / UnauthedLogica-GeneratorsAI の `chore/submodule-sync-*`）は、マージコンフリクトがあれば base をマージで取り込んで解決する（gitlink は相手を含む新しいほうを採り、ログは両方残す。意図が読めない衝突や枝分かれした gitlink は中断して人が判断する）。そのうえで`claude[bot]`（Claude Code Review）と `chatgpt-codex-connector[bot]`（Codex）のレビューを待ち、指摘を直して返信する。最新コミットに対して両方とも指摘が無くなった PR だけを、ルーチンがマージコミットでマージする。直さないと判断した指摘が残る PR は人が判断する。実機テスト（生成・VM・Cloud Run・課金 API を使う確認やデプロイ後の確認）はしない。
 - 実機での手動同期は [`scripts/daily-submodule-sync.ps1`](scripts/daily-submodule-sync.ps1)（`develop` 以外では中断、gitlink と当日ログのみコミット、push なし。取り込み前の確認は `-DryRun`）、累積量の確認は [`scripts/check-develop-pr-threshold.ps1`](scripts/check-develop-pr-threshold.ps1)（閾値到達で exit 10）。旧 Windows タスク `100BeautiesLab_SubmoduleSync` はクラウドルーチンと `develop` が食い違うため無効化済み。
 
 サブモジュール更新後は、参照先仕様差分が `src/` 側のプロンプト生成ロジックに影響しないか確認する。確認結果は同期ログ（`_tasks/{YYYYMMDD}_submodule-sync.md`）の「最適化メモ」へ追記し、追従が不要だった場合もその判定根拠を残す。

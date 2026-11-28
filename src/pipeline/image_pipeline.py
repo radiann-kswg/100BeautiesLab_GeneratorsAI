@@ -1724,18 +1724,16 @@ def _resolve_num_arg(raw: str) -> int | str:
     名前解決に失敗した場合は文字列 ID として返す。
     """
     raw = raw.strip()
-    if raw.isdigit():
-        return int(raw)
     from src.utils.dataset import resolve_badge
     resolved = resolve_badge(raw)
-    if resolved != raw:  # DB の Num_Badge に一致 ("2B" → "2-alt")
+    # DB の Num_Badge に一致 ("2B" → "2-alt")。数字は resolve_badge の結果を採る ("00" を数値の 0 にしない)
+    if resolved != raw or raw.isdigit():
         return resolved
     try:
         from src.pipeline.natural_parser import _build_name_lookup
         lookup = _build_name_lookup()
         if raw in lookup:
-            num_str = lookup[raw]
-            return int(num_str) if num_str.isdigit() else num_str
+            return resolve_badge(lookup[raw])
     except Exception:
         pass
     try:
