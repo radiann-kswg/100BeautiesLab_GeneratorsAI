@@ -278,8 +278,8 @@ Cloud Run 以外に、GCE の常駐プロセスとしてデプロイする構成
 ### 6.1 インスタンス・配置
 
 ```bash
-# GCE インスタンス上で実行（非公開リポジトリなので、読み取り専用のデプロイキーが要る。scripts/setup_gce_vm.sh が設定する）
-git clone git@github.com:radiann-kswg/100BeautiesLab_GeneratorsAI.git /opt/100beautieslab
+# GCE インスタンス上で実行
+git clone https://github.com/radiann-kswg/100BeautiesLab_GeneratorsAI /opt/100beautieslab
 cd /opt/100beautieslab
 python3 -m venv .venv
 .venv/bin/pip install -r requirements-mcp.txt
