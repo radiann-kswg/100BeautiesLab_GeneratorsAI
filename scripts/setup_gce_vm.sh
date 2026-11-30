@@ -3,7 +3,7 @@
 # SSH/CLI 実行基盤を作る。VM 上で `bash setup_gce_vm.sh` として実行（sudo 可の自分のユーザー）。
 # 新しく clone するときは自分のユーザーの持ち物にする。§1.1 の手順で mcp が持つ clone は、git・pip・自己チェックを持ち主で動かす。
 # 何度実行しても壊れない（clone 済みなら pull、venv 済みなら再利用）。
-# .env は作らない: 別途 `gcloud compute scp` で /opt/100beautieslab/.env を置く（docs/usage-mcp-multi-llm-gce.md §7.3）。
+# .env は作らない: 別途 /opt/100beautieslab/.env を clone の持ち主の 600 で置く（docs/usage-mcp-multi-llm-gce.md §7.3）。
 # リポジトリは公開。HTTPS で取得する（鍵は要らない）。
 set -euo pipefail
 
