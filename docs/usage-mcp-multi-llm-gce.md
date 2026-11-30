@@ -353,6 +353,7 @@ GCE VM を **使うときだけ起動する SSH/CLI 実行基盤** として使�
 > CLI 直叩きの出力は VM 内 `output/` に残り、Drive には上がらない。
 
 以下の例は VM `generators-ai`。`<ZONE>`（VM のゾーン）と `<PROJECT_ID>` は自分の環境の値に読み替えること。
+§7.3〜7.5 は、`.env` の配置と Python の実行を clone の持ち主（§1.1 の手順なら `mcp`、§7.2 で新しく clone したなら自分）で行う。持ち主以外は 600 の `.env` を読めず、出力も書けないため。
 
 ### 7.1 事前スナップショット
 
@@ -383,9 +384,11 @@ gcloud compute ssh generators-ai --zone=<ZONE> --command 'bash ~/setup_gce_vm.sh
 $keys = 'GEMINI_API_KEY','OPENAI_API_KEY','IMAGEN_MODEL','GEMINI_REFERENCE_MODEL','DALLE_MODEL','GPT_MODEL','OPENAI_IMAGE_QUALITY','DRIVE_CLIENT_ID','DRIVE_CLIENT_SECRET','DRIVE_REFRESH_TOKEN','DRIVE_FOLDER_ID','CREATIONS_DB_PACKAGE_ENABLE'
 $lines = @(Get-Content .env | Where-Object { $_ -match '^[A-Z_]+=' -and ($keys -contains ($_ -split '=',2)[0]) }) + 'OUTPUT_SINK=drive','MCP_TRANSPORT=stdio','OUTPUT_BASE_DIR=output'
 [IO.File]::WriteAllText("$PWD\.env.vm", ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
-# 先に VM 側で 600 の空ファイルを作る（scp の上書きは既存の権限を保つ）。失敗したら転送しない
-gcloud compute ssh generators-ai --zone=<ZONE> --command 'install -m 600 /dev/null /opt/100beautieslab/.env'
-if ($LASTEXITCODE -eq 0) { gcloud compute scp .env.vm generators-ai:/opt/100beautieslab/.env --zone=<ZONE> }
+# 先に VM の自分のホームに 600 の空ファイルを作り、そこへ送る（scp の上書きは既存の権限を保つ）。失敗したら先へ進まない
+gcloud compute ssh generators-ai --zone=<ZONE> --command 'install -m 600 /dev/null ~/.env.vm'
+if ($LASTEXITCODE -eq 0) { gcloud compute scp .env.vm generators-ai:.env.vm --zone=<ZONE> }
+# clone の持ち主（§1.1 の手順なら mcp）の 600 で置き、ホームの写しを消す
+if ($LASTEXITCODE -eq 0) { gcloud compute ssh generators-ai --zone=<ZONE> --command 'd=/opt/100beautieslab; o=$(stat -c %U $d); test -s ~/.env.vm && sudo install -m 600 -o $o -g $o ~/.env.vm $d/.env && rm ~/.env.vm' }
 Remove-Item .env.vm
 gcloud compute ssh generators-ai --zone=<ZONE> --command 'bash ~/setup_gce_vm.sh'
 ```
@@ -398,7 +401,7 @@ gcloud compute ssh generators-ai --zone=<ZONE> --command 'bash ~/setup_gce_vm.sh
 
 ```bash
 gcloud compute ssh generators-ai --zone=<ZONE> --command \
-  'cd /opt/100beautieslab && .venv/bin/python -m src.batch_generate --nums 57 --forms corefolder --provider gemini --dry-run'
+  'cd /opt/100beautieslab && sudo -u $(stat -c %U .) .venv/bin/python -m src.batch_generate --nums 57 --forms corefolder --provider gemini --dry-run'
 ```
 
 期待: `#57 corefolder gemini -> RUN ...` と `-> DRY-RUN (API 未実行)` が出て、`BATCH SUMMARY` の `[skipped]` の理由が `dry-run` であること。
@@ -408,12 +411,14 @@ gcloud compute ssh generators-ai --zone=<ZONE> --command \
 ### 7.5 Claude Code から stdio MCP で接続
 
 ```bash
-claude mcp add --transport stdio numbertales-vm -- gcloud compute ssh generators-ai --zone=<ZONE> --project=<PROJECT_ID> --quiet --ssh-flag=-T --command "cd /opt/100beautieslab && set -a && . ./.env && set +a && exec .venv/bin/python -m src.mcp_server.server"
+claude mcp add --transport stdio numbertales-vm -- gcloud compute ssh generators-ai --zone=<ZONE> --project=<PROJECT_ID> --quiet --ssh-flag=-T --command "cd /opt/100beautieslab && exec sudo -u \$(stat -c %U .) sh -ac '. ./.env && exec .venv/bin/python -m src.mcp_server.server'"
 claude mcp list
 ```
 
-- `numbertales-vm` に `numbertales_*` ツールが **11 件** 見えれば OK。
+- `numbertales-vm` に `numbertales_*` ツールが **13 件** 見えれば OK。
+- `.env` の `MCP_TRANSPORT` は `stdio` にする（§7.3 の `.env.vm` は `stdio`）。§1.3 の常駐構成の `.env`（`streamable-http`）のままだと、HTTP で待ち受けて stdio に応答しない。
 - gcloud の進行メッセージは stderr に出るので stdio は汚れない。切れる場合は `--ssh-flag=-T` を外すか、素の `ssh <外部IP>` に置き換える。
+- Windows の gcloud は、ホスト鍵の確認のために plink の標準入力へ `y` を流す。サーバーが先頭で `y` を受け取って最初の要求に応えないので、Windows では `gcloud compute ssh` の代わりに素の `ssh -T -i ~/.ssh/google_compute_engine <ユーザー>@<外部IP>` に同じ `--command` の中身を渡す（外部 IP は VM を起動するたびに変わる）。
 - VM 停止中はつながらない。使う前に起動し、使い終わったら停止する。長期間使わないなら `.env` を削除してから停止する。
 
 ---
