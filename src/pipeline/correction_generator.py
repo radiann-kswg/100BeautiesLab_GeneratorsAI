@@ -295,6 +295,8 @@ def _analyze_rough_with_openai(
         "（設定で複数あるものは除きます）。\n"
         "問題がなければ overall_ok: true として violations / missing / composition_issues は空リストにしてください。"
     )
+    if spec.get("content_policy_line"):
+        user += "\n" + spec["content_policy_line"]
     if scene:
         user += f"\n[この絵で指定された場面]\n{scene}\n場面に沿った背景・家具・小物はキャラクターへの描き足しに数えません。"
     user += (
