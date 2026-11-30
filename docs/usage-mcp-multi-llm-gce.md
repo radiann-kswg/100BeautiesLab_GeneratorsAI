@@ -363,7 +363,7 @@ gcloud compute disks snapshot generators-ai --zone=<ZONE> \
 
 ### 7.2 セットアップ（`scripts/setup_gce_vm.sh`）
 
-clone（サブモジュール含む・公開リポジトリ）→ venv → `requirements-mcp.txt` → 自己チェック（API 未呼び出し）。何度実行しても壊れない。
+clone（サブモジュール含む・公開リポジトリ）→ venv → `requirements-mcp.txt` → 自己チェック（API 未呼び出し）。何度実行しても壊れない。新しく clone するときは実行ユーザーの持ち物にする。§1.1 の手順で `mcp` が持つ clone は、git・pip・自己チェックを `sudo -u mcp` で動かして更新する。
 
 ```bash
 gcloud compute scp scripts/setup_gce_vm.sh generators-ai:~/setup_gce_vm.sh --zone=<ZONE>
