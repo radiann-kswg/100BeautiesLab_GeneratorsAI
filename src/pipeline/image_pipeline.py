@@ -463,6 +463,14 @@ def _screen_content(result: Any, records: list[dict], permits: "list[str] | None
                          ("衣装", costume)):
         if value:
             requests.append(f"{label}: {value}")
+    # キャラクターごとの状態・衣装の指定（合同の states、軽い加筆の state など。レコードの _selection に入る）
+    for record in records:
+        selection = record.get("_selection") or {}
+        name = extract_char_name(record, fallback="?")
+        for label, value in (("状態", selection.get("state_note") or selection.get("state")),
+                             ("衣装", selection.get("costume_note") or selection.get("costume"))):
+            if value:
+                requests.append(f"{name} の{label}: {value}")
     requests += [f"{key} の指定: {value}" for key, value in (field_overrides or {}).items() if value]
     items = parse_revisions(revisions) if isinstance(revisions, str) else list(revisions or [])
     requests += [f"修正指示: {item}" for item in items]

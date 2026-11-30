@@ -97,6 +97,11 @@ def test_screen_content_stops_on_hit_and_on_failure(policy, monkeypatch):
     assert result.status == "failed" and "ガイドラインに当たるため" in result.errors[0] and "--permit" in result.errors[0]
     assert "衣装: 男の子の服" in seen[0] and "修正指示: 笑顔に" in seen[0] and "注釈 ※5" in seen[0]
 
+    # 合同の states や軽い加筆の state は、レコードの _selection から判定に渡る
+    chosen = {**_NT, "_selection": {"state": "", "state_note": "眠そうにしている", "costume": "miko", "costume_note": ""}}
+    image_pipeline._screen_content(result, [chosen], [])
+    assert "イズナ の状態: 眠そうにしている" in seen[1] and "イズナ の衣装: miko" in seen[1]
+
     def down(text):
         raise RuntimeError("API down")
 
