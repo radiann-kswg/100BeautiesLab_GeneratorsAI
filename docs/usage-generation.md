@@ -241,6 +241,25 @@ i2i 用フラグ (`--iterate-from` / `--revisions`) は [`usage-iterate.md`](usa
 - 充填軸を画像で過剰にブロックしないため、`10-alt` のような制作途中キャラは警告付きで生成継続する。
 - ロールプレイプロンプト消費 (`src.roleplay.export`) は [`usage-roleplay.md`](usage-roleplay.md) を参照。
 
+### 1-2. ガイドラインの禁止事項 (内容面の制限)
+
+`_creations-ai/ai-dataset/policy.json` に `content_policy`（原著作者の二次創作ガイドラインの「違反行為」と「OK/NG リスト」の
+機械可読版。CreationsAI が上流の `ai_content_policy.json` から出力）があれば、キャラクターの作品について次の 4 か所で使う。
+線引きは上流の宣言をそのまま使い、src では持たない（`src/utils/content_policy.py`）。`content_policy` が無い版では何もしない。
+
+| 使う場所 | 内容 |
+| --- | --- |
+| 生成前の判定 | パイプライン（単体・合同・軽い加筆）で、依頼の内容（場面〈自動生成も含む〉・画風・構図・背景・衣装・曖昧フィールドの指定・修正指示・入力画像の説明）が制限に当たるかを、画像を生成する前に LLM へ 1 回判定させる。当たる、または判定できなければ `status: failed` で止める |
+| プロンプト | `gemini.generate_image` / `openai.generate_image_dalle` のプロンプトに `[原著作者のガイドライン]`（共通の違反行為と、その作品で描かない表現）を足す。パイプラインの全段がここを通る |
+| 検査 | Stage 4 の検査で、違反行為や描かない表現に当たる描写を `禁止事項: 〜` として違反に数えさせる |
+| 記録 | `pipeline_summary.json` の `content_screening`、各生成の `run_meta.json` の `content_restrictions`、dry_run の `characters[].content_restrictions` |
+
+- 禁止（`prohibited`）は常に描かない。許可が必要（`permit_required`）と、注釈で条件が決まる項目（`see_notes`）は既定で禁止と同じに扱う。
+- 原著作者の許可を得た項目だけ `--permit 項目名`（日本語か英語の項目名。繰り返して指定。MCP は `permits`）で外す。
+  禁止の項目や、描く作品に無い項目はエラー。作品をまたぐ合同では、その項目が要許可の作品にだけ効く。
+- 単体プロバイダの CLI（`src.gemini.generate` など）とバッチは、プロンプトへの追加と記録だけ行う（生成前の判定と `--permit` はパイプラインだけ）。
+  `adobe` / `sdxl` とテキスト生成（`text_pipeline`）は未対応。
+
 ---
 
 ## 2. Gemini (Imagen 3 / 4) — `src.gemini.generate`

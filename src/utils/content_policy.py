@@ -1,0 +1,196 @@
+"""utils/content_policy.py — 原著作者のガイドラインの禁止事項（内容面の制限）を、作品ごとに引く。
+
+入力は ``_creations-ai/ai-dataset/policy.json`` の ``content_policy``（CreationsAI が上流の
+``ai_content_policy.json`` から出力する）。禁止・要許可の線引きは上流のものをそのまま使い、ここでは持たない。
+上流に宣言が無い版では ``None`` を返し、制限なしとして扱う（``ai_training`` の判定は別で、ここは変えない）。
+
+- ``prohibited``: その作品で禁止。依頼者の許可でも外さない。
+- ``permit_required``: 原著作者の許可が要る。依頼者が ``--permit`` で許可を明示した項目だけ外す。
+- ``see_notes``: 段階の記載が無く、注釈で条件が決まる。判断できないので要許可と同じに扱う。
+
+依頼者の許可は、実行の入口が :func:`permits_scope` で置く（画像の生成関数まで引数で通さない）。
+パイプラインは 1 つのスレッドの中で進むので、コネクタで並行するジョブの許可は混ざらない。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Iterator
+
+from .dataset import _project_root
+
+Ask = Callable[[str], dict[str, Any]]
+_RESTRICTED = ("prohibited", "permit_required", "see_notes")
+_PERMITS: ContextVar[tuple[str, ...]] = ContextVar("content_permits", default=())
+
+
+def load() -> dict[str, Any] | None:
+    path = _project_root() / "_creations-ai" / "ai-dataset" / "policy.json"
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8")).get("content_policy")
+
+
+@contextmanager
+def permits_scope(permits: list[str] | tuple[str, ...] | None) -> Iterator[None]:
+    """この実行のあいだ、依頼者が許可を明示した項目名を置く。"""
+    token = _PERMITS.set(tuple(permits or ()))
+    try:
+        yield
+    finally:
+        _PERMITS.reset(token)
+
+
+def _label(item: dict[str, Any]) -> str:
+    return f"{item['label_ja']}（{item['label_en']}）"
+
+
+def _work(work_key: str, policy: dict[str, Any]) -> dict[str, Any]:
+    work = (policy.get("by_work") or {}).get(work_key)
+    if work is None:            # by_work に無い作品は、原ガイドラインの「その他」列に従う
+        work = next((entry for entry in (policy.get("by_work") or {}).values()
+                     if str(entry.get("group_ja", "")).startswith("その他")), {})
+    return work
+
+
+def _wanted(permits: list[str] | tuple[str, ...]) -> set[str]:
+    return {" ".join(name.split()) for name in permits if name.strip()}
+
+
+def check_permits(permits: list[str] | None, work_keys: list[str], policy: dict[str, Any] | None = None) -> None:
+    """``permits`` の名前が、描く作品のどれかで外せる項目（要許可・注釈で条件が決まる）かを確かめる。
+
+    どの作品でも外せない名前（禁止だけの項目、どこにも無い項目）は ValueError にする（黙って無視すると、許可した
+    つもりの項目が制限のまま残り、逆に禁止の項目を許可したつもりになる）。作品をまたぐ合同では、許可はその項目が
+    要許可の作品にだけ効き、ほかの作品の禁止は残る（:func:`for_work`）。
+    """
+    policy = load() if policy is None else policy
+    if not policy or not permits:
+        return
+    works = [_work(key, policy) for key in work_keys]
+    for name in _wanted(permits):
+        kinds = {kind for work in works for kind in _RESTRICTED for item in work.get(kind) or []
+                 if name in (item["label_ja"], item["label_en"])}
+        if kinds - {"prohibited"}:
+            continue
+        if kinds:
+            raise ValueError(f"「{name}」は描く作品で禁止の項目のため、許可で外せません。")
+        choices = sorted({_label(item) for work in works for kind in ("permit_required", "see_notes")
+                          for item in work.get(kind) or []})
+        raise ValueError(f"--permit の「{name}」は、描く作品の要許可の項目にありません。指定できる項目: "
+                         + ("、".join(choices) or "なし"))
+
+
+def for_work(work_key: str, permits: list[str] | tuple[str, ...], policy: dict[str, Any] | None
+             ) -> dict[str, Any] | None:
+    """作品の制限を返す。許可は、その作品で要許可か注釈で条件が決まる項目にだけ効く。禁止の項目は外さない。"""
+    if not policy:
+        return None
+    work = _work(work_key, policy)
+    wanted = _wanted(permits)
+    permitted = [item for kind in ("permit_required", "see_notes") for item in work.get(kind) or []
+                 if {item["label_ja"], item["label_en"]} & wanted]
+    restricted = [{**item, "kind": kind} for kind in _RESTRICTED for item in work.get(kind) or []
+                  if item not in permitted]
+    refs = {ref for item in restricted for ref in re.findall(r"※\d+'?", str(item.get("raw") or ""))}
+    return {
+        "work_key": work_key,
+        "group_ja": work.get("group_ja"),
+        "violations": [v["text_ja"] for v in policy.get("violations") or []],
+        "restricted": restricted,
+        "permitted": [_label(item) for item in permitted],
+        "notes": [n for n in policy.get("notes") or [] if n.get("ref") in refs],
+    }
+
+
+def restriction_for(record: dict[str, Any] | None) -> dict[str, Any] | None:
+    """キャラクターのレコードの作品について、いまの実行の許可を当てた制限を返す（宣言が無ければ None）。"""
+    if not record or not record.get("work_key"):
+        return None
+    return for_work(record["work_key"], _PERMITS.get(), load())
+
+
+def prompt_block(restriction: dict[str, Any] | None) -> str:
+    """生成のプロンプトに足す段落（制限が無ければ空）。注釈で条件が決まる項目も、描かない側に倒す。"""
+    if not restriction:
+        return ""
+    items = "、".join(_label(item) for item in restriction["restricted"])
+    return ("[原著作者のガイドライン]\n"
+            f"- 禁止の内容は描かない: {'；'.join(restriction['violations'])}\n"
+            + (f"- この作品で描かない表現: {items}\n" if items else ""))
+
+
+def inspection_line(restriction: dict[str, Any] | None) -> str:
+    """検査の指示に足す 1 行（violations に「禁止事項: 〜」で入れさせる）。"""
+    if not restriction:
+        return ""
+    items = "、".join(_label(item) for item in restriction["restricted"]) or "なし"
+    return ("原著作者のガイドラインの全作品共通の違反行為（" + "；".join(restriction["violations"]) + "）か、"
+            "この作品で描かない表現（" + items + "）に当たる描写があれば、violations に「禁止事項: <内容>」と追加してください。")
+
+
+def screen(requests: list[str], restrictions: list[dict[str, Any]], ask: Ask) -> list[dict[str, str]]:
+    """依頼の内容が制限に当たるかを LLM に判定させ、当たった項目を返す（空なら問題なし）。
+
+    回答の形が崩れていれば ValueError（判定できないものを「当たらない」と読み替えない）。
+    """
+    blocks = []
+    for restriction in restrictions:
+        lines = [f"[{restriction['work_key']}（{restriction['group_ja']}）]"]
+        lines += [f"- {item['kind']}: {_label(item)} — ガイドラインの表記「{item.get('raw') or '記載なし'}」"
+                  for item in restriction["restricted"]]
+        lines += [f"- 注釈 {n['ref']}: {n['text_ja']}" for n in restriction["notes"]]
+        if restriction["permitted"]:
+            lines.append(f"- 依頼者が許可を明示した項目（判定しない）: {'、'.join(restriction['permitted'])}")
+        blocks.append("\n".join(lines))
+    text = (
+        "創作キャラクターのイラスト生成依頼が、原著作者の二次創作ガイドラインに反しないかを判定してください。\n"
+        "[全作品共通の違反行為]\n" + "\n".join(f"- {v}" for v in restrictions[0]["violations"]) + "\n\n"
+        "[作品ごとの制限（prohibited: 禁止 / permit_required: 原著作者の許可が必要 / see_notes: 注釈で条件が決まる）]\n"
+        + "\n\n".join(blocks) + "\n\n"
+        "[依頼の内容]\n" + "\n".join(f"- {line}" for line in requests) + "\n\n"
+        "[判定のしかた]\n"
+        "- 依頼の内容が描かせようとしている表現だけを見る。公式の設定どおりの姿を全年齢向けに描くこと自体は問題にしない。\n"
+        "- see_notes の項目は、注釈から許されると明らかに読めるときだけ問題にしない。\n"
+        "- 当たる項目ごとに、item に項目名か違反行為の文、reason に依頼のどの部分が当たるかを日本語で短く書く。\n"
+        '次の JSON だけを返してください（当たらなければ空配列）: {"hits": [{"item": "", "reason": ""}]}'
+    )
+    hits = (ask(text) or {}).get("hits")
+    if not isinstance(hits, list) or not all(
+            isinstance(hit, dict) and isinstance(hit.get("item"), str) and hit["item"].strip() for hit in hits):
+        raise ValueError("ガイドラインの判定の回答を読めませんでした。")
+    return [{"item": hit["item"].strip(), "reason": str(hit.get("reason") or "")} for hit in hits]
+
+
+def _ask_openai(text: str) -> dict[str, Any]:
+    from src.pipeline.correction_generator import _ask_openai_json
+
+    return _ask_openai_json("JSON だけを返す判定係です。", [{"type": "text", "text": text}], max_tokens=600)
+
+
+def screen_request(records: list[dict[str, Any]], requests: list[str], ask: Ask | None = None
+                   ) -> dict[str, Any] | None:
+    """生成の前に、依頼の内容が描く作品の禁止事項に当たらないかを判定する。
+
+    当たる、または判定できなければ ValueError（メッセージは利用者に見せる文）。上流に宣言が無い版では None。
+    """
+    restrictions = list({r["work_key"]: r for r in map(restriction_for, records) if r}.values())
+    if not restrictions:
+        return None
+    try:
+        hits = screen(requests, restrictions, ask or _ask_openai)
+    except Exception as err:  # noqa: BLE001 — API の失敗も判定できなかったものとして止める
+        raise ValueError(f"原著作者のガイドラインに当たるかを判定できなかったため、生成しません: {err}") from err
+    if hits:
+        permit = any(item["kind"] != "prohibited" for r in restrictions for item in r["restricted"])
+        raise ValueError(
+            "原著作者のガイドラインに当たるため、生成しません: "
+            + " / ".join(f"{hit['item']}（{hit['reason']}）" for hit in hits)
+            + ("。「許可が必要」の項目で原著作者の許可を得ている場合は、--permit（コネクタは permits）に項目名を指定してください。"
+               if permit else ""))
+    return {"requests": requests, "hits": [],
+            "permitted": sorted({name for r in restrictions for name in r["permitted"]}),
+            "restrictions": restrictions}

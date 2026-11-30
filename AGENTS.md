@@ -403,6 +403,7 @@ git -C _creations-ai submodule update --remote creations-db
 
 ## エージェント実務ルール
 
+- 原著作者のガイドラインの禁止事項（`_creations-ai/ai-dataset/policy.json` の `content_policy`）は、パイプラインの生成前の判定・プロンプト・Stage 4 の検査に使う（`src/utils/content_policy.py`）。「許可が必要」の項目は既定で禁止と同じに扱い、先輩が原著作者の許可を得たと明言した項目だけ `--permit`（MCP は `permits`）で外す。推測で外さない（[docs/usage-generation.md の 1-2](docs/usage-generation.md)）。
 - プロンプト提案時は `_creations-ai/ai-dataset/manifest.jsonl` を使用し、`ai_training.allowed=true` のキャラクターレコードのみを列挙対象とする（`get_characters()`。`data/References/` 由来の参照資料レコード＝種族・地域・派閥・用語・社会は「キャラクターではない」として型で除外する。旧 `has_ai_hints` フィルタは AIHints 未収録の SemiPrimary / SelfSecondary を落とすため使わない）。生成可否は **manifest の `ai_training.{allowed, reason}` を「読むだけ」の軸判別 fail-closed ゲート**（`src/utils/dataset.py` の `generation_permitted` / `apply_generation_gate`）が担う。**権利軸**（`AI_Optout` / `DB_Hidden` / `Works_Hidden` / `isPrivate` 等）は拒否、**充填軸**（`AI_Unready` = 制作途中。例: `10-alt`）は画像/テキストでは警告のみ許可、ロールプレイは最厳格に拒否。判定の正典は上流 `_creations-ai/scripts/lib/policy.js` にあり src では再実装しない。ゲートは既定 ON（デバッグ用 kill スイッチ env `AI_OPTOUT_ENFORCE=0`）。※かつて記載していた `AI_Output` フラグは全 DB/manifest に実在せず、記述を実機構へ訂正済み（2026-07-19）。
 - 新規の提案テキストや作業メモは `_ideas/` に集約する。
 - API キーやシークレットはコードに直接埋め込まず `.env` を使用する。

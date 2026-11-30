@@ -1,0 +1,129 @@
+"""原著作者のガイドラインの禁止事項（policy.json の content_policy）の適用のテスト。
+
+上流の宣言は差し替えた最小の写しを使う（形は CreationsAI の ``buildContentPolicySummary`` の出力）。API は呼ばない。
+"""
+from __future__ import annotations
+
+import pytest
+
+from src.mcp_server import server
+from src.pipeline import image_pipeline
+from src.utils import content_policy
+
+
+def _item(ja: str, en: str, raw: str) -> dict:
+    return {"label_ja": ja, "label_en": en, "raw": raw}
+
+
+_POLICY = {
+    "violations": [{"no": 1, "text_ja": "R18G に過度に抵触する二次創作", "text_en": "..."}],
+    "by_work": {
+        "#Works_NumberTales": {
+            "group_ja": "ナンバーテールズ／アンオースドロジカ（※4'）", "group_en": "NumberTales",
+            "prohibited": [_item("性器・精液に関わる表現", "Sexual Expressions", "NG（※5）")],
+            "permit_required": [_item("特殊な恋愛に関わる表現", "Specific Gender Love", "許可が必要")],
+            "see_notes": [_item("性転換", "TS (Gender Change)", "※5")],
+        },
+        "#Works_SinisterChangingGirls": {
+            "group_ja": "その他（豹変系女子／我ら美徳の桜花兄弟 ほか）（※9）", "group_en": "Others",
+            "prohibited": [_item("排泄表現", "Excretion", "NG（※9）")], "permit_required": [], "see_notes": [],
+        },
+    },
+    "notes": [{"ref": "※5", "text_ja": "ナンバーテールズは身体構造において無性別です。", "text_en": "..."},
+              {"ref": "※1", "text_ja": "無関係の注釈", "text_en": "..."}],
+}
+_NT = {"work_key": "#Works_NumberTales", "Name_JP": "イズナ"}
+
+
+@pytest.fixture
+def policy(monkeypatch):
+    monkeypatch.setattr(content_policy, "load", lambda: _POLICY)
+
+
+def test_for_work_lists_restrictions_and_only_relevant_notes():
+    restriction = content_policy.for_work("#Works_NumberTales", [], _POLICY)
+    assert [(item["label_ja"], item["kind"]) for item in restriction["restricted"]] == [
+        ("性器・精液に関わる表現", "prohibited"), ("特殊な恋愛に関わる表現", "permit_required"), ("性転換", "see_notes")]
+    assert [note["ref"] for note in restriction["notes"]] == ["※5"]
+    assert content_policy.for_work("#Works_NumberTales", [], None) is None       # 上流に宣言が無い版
+    assert [i["label_ja"] for i in content_policy.for_work("#Works_X", [], _POLICY)["restricted"]] == ["排泄表現"]
+
+
+def test_permits_only_lift_permit_required_items_and_bad_names_fail():
+    restriction = content_policy.for_work("#Works_NumberTales", ["Specific Gender Love", "性転換"], _POLICY)
+    assert [item["kind"] for item in restriction["restricted"]] == ["prohibited"]
+    with pytest.raises(ValueError, match="許可で外せません"):
+        content_policy.check_permits(["性器・精液に関わる表現"], ["#Works_NumberTales"], _POLICY)
+    with pytest.raises(ValueError, match="要許可の項目にありません"):
+        content_policy.check_permits(["獣化"], ["#Works_NumberTales"], _POLICY)
+    # 作品をまたぐときは、要許可の作品にだけ効き、ほかの作品の制限は残る
+    content_policy.check_permits(["Specific Gender Love"], ["#Works_NumberTales", "#Works_SinisterChangingGirls"], _POLICY)
+
+
+def test_permits_scope_reaches_restriction_for(policy):
+    assert len(content_policy.restriction_for(_NT)["restricted"]) == 3
+    with content_policy.permits_scope(["性転換"]):
+        assert content_policy.restriction_for(_NT)["permitted"] == ["性転換（TS (Gender Change)）"]
+    assert content_policy.restriction_for(_NT)["permitted"] == []
+
+
+def test_prompt_and_inspection_lines():
+    restriction = content_policy.for_work("#Works_NumberTales", [], _POLICY)
+    block = content_policy.prompt_block(restriction)
+    assert "[原著作者のガイドライン]" in block and "禁止の内容は描かない: R18G" in block
+    assert "この作品で描かない表現: 性器・精液に関わる表現（Sexual Expressions）、特殊な恋愛に関わる表現" in block
+    line = content_policy.inspection_line(restriction)
+    assert "全作品共通の違反行為（R18G" in line and "禁止事項" in line
+    assert content_policy.prompt_block(None) == "" and content_policy.inspection_line(None) == ""
+
+
+def test_malformed_screening_answer_is_not_approval():
+    restriction = content_policy.for_work("#Works_NumberTales", [], _POLICY)
+    for answer in ({"hits": ["性転換"]}, {"hits": [{"reason": "項目名が無い"}]}, {"hits": "性転換"}, {}):
+        with pytest.raises(ValueError):
+            content_policy.screen(["場面: 図書館"], [restriction], lambda text, answer=answer: answer)
+
+
+def test_screen_content_stops_on_hit_and_on_failure(policy, monkeypatch):
+    seen = []
+
+    def hit(text):
+        seen.append(text)
+        return {"hits": [{"item": "性転換", "reason": "衣装の指定が性別を変える"}]}
+
+    monkeypatch.setattr(content_policy, "_ask_openai", hit)
+    result = image_pipeline.PipelineResult(num=57, form="corefolder", work_key="#Works_NumberTales", pipeline_dir="x")
+    assert image_pipeline._screen_content(result, [_NT], [], scene="図書館", costume="男の子の服", revisions="笑顔に")
+    assert result.status == "failed" and "ガイドラインに当たるため" in result.errors[0] and "--permit" in result.errors[0]
+    assert "衣装: 男の子の服" in seen[0] and "修正指示: 笑顔に" in seen[0] and "注釈 ※5" in seen[0]
+
+    def down(text):
+        raise RuntimeError("API down")
+
+    monkeypatch.setattr(content_policy, "_ask_openai", down)
+    result = image_pipeline.PipelineResult(num=57, form="corefolder", work_key="#Works_NumberTales", pipeline_dir="x")
+    assert image_pipeline._screen_content(result, [_NT], [], scene="図書館")
+    assert "判定できなかった" in result.errors[0]
+
+
+def test_screen_content_records_a_pass_with_permits(policy, monkeypatch):
+    monkeypatch.setattr(content_policy, "_ask_openai", lambda text: {"hits": []})
+    result = image_pipeline.PipelineResult(num=57, form="corefolder", work_key="#Works_NumberTales", pipeline_dir="x")
+    with content_policy.permits_scope(["性転換"]):
+        assert not image_pipeline._screen_content(result, [_NT], ["性転換"], scene="図書館")
+    assert result.content_screening["permitted"] == ["性転換（TS (Gender Change)）"]
+    assert result.content_screening["requests"][1] == "場面: 図書館"
+
+
+def test_dry_run_lists_restrictions_and_checks_permits(policy, tmp_path):
+    plan = image_pipeline.plan_pipeline([57], ["corefolder"], scene="図書館", out_dir=str(tmp_path),
+                                        permits=["特殊な恋愛に関わる表現"])
+    restriction = plan["characters"][0]["content_restrictions"]
+    assert restriction["permitted"] == ["特殊な恋愛に関わる表現（Specific Gender Love）"]
+    with pytest.raises(ValueError, match="許可で外せません"):
+        image_pipeline.plan_pipeline([57], ["corefolder"], scene="図書館", out_dir=str(tmp_path),
+                                     permits=["性器・精液に関わる表現"])
+
+
+def test_connector_accepts_permits():
+    assert server.GenerateCharacterInput(num=57, permits=["性転換"]).permits == ["性転換"]

@@ -45,6 +45,7 @@ from src.utils.dataset import (  # noqa: E402
     resolve_target,
 )
 
+from src.utils import content_policy  # noqa: E402
 from src.utils import (  # noqa: E402
     apply_generation_gate,
     build_dalle_prompt,
@@ -180,6 +181,9 @@ def generate_image_dalle(
             prompt_text += "\n" + spec
     if IMAGE_TEXT_POLICY not in prompt_text:
         prompt_text += "\n" + IMAGE_TEXT_POLICY
+    content_block = content_policy.prompt_block(content_policy.restriction_for(record))
+    if content_block and content_block not in prompt_text:
+        prompt_text += "\n" + content_block
     references = collect_reference_images(record, form=form)
 
     # iterate-from の起点画像を参照ローカルの先頭に差し込む。
@@ -229,6 +233,7 @@ def generate_image_dalle(
             ),
             "record_capabilities": collect_record_capabilities(record, form=form),
             "ai_training_gate": ai_gate,
+            "content_restrictions": content_policy.restriction_for(record),
         },
     )
     print(f"[INFO] ログ: {log_paths['meta']}")
