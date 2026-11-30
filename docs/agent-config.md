@@ -32,7 +32,7 @@
 |---|---|---|
 | **GPT Codex** | `AGENTS.md`（ネイティブ読込） | **直接**。AGENTS.md の「前提条件」冒頭で [`CODEX.md`](../CODEX.md) の読込を指示 |
 | **GitHub Copilot** (VS Code) | [`.github/copilot-instructions.md`](../.github/copilot-instructions.md)<br>＋ [`.github/instructions/roleplay-izuna.instructions.md`](../.github/instructions/roleplay-izuna.instructions.md) (`applyTo: '**'`) | 設定書冒頭のリンク |
-| **Claude Code** | [`CLAUDE.md`](../CLAUDE.md) | 設定書冒頭のリンク |
+| **Claude Code** | [`CLAUDE.md`](../CLAUDE.md) | `@AGENTS.md` と `@SOUL.md` の読み込み |
 | **Claude デスクトップ / Cowork** | [`CLAUDE.Cowork.md`](../CLAUDE.Cowork.md) | 設定書冒頭のリンク |
 
 Codex だけ矢印が逆（AGENTS.md → 薄い設定書）である点に注意してください。
@@ -48,7 +48,7 @@ Codex は `AGENTS.md` をネイティブに読むため、そこを起点に固�
 | 書きたい内容 | 書く場所 |
 |---|---|
 | プロジェクト概要・編集境界・Git 運用・実行コマンド・出力規則・ログ規約・禁止事項 | **`AGENTS.md` のみ** |
-| ロールプレイの口調・呼称・禁止事項 | [`.github/_roleplay-datas/roleplay-prompt.md`](../.github/_roleplay-datas/roleplay-prompt.md)（ロールプレイの正本） |
+| ロールプレイの口調・呼称・禁止事項 | [`.github/_roleplay-datas/roleplay-prompt.md`](../.github/_roleplay-datas/roleplay-prompt.md)（ロールプレイの正本。入口は [`SOUL.md`](../SOUL.md)。薄い設定書には口調や呼称を書き写さない） |
 | 承認モード・サンドボックス・ネットワーク制約 | 各ツールの薄い設定書 |
 | ファイル操作ツールの使い分け、CLI の癖 | 各ツールの薄い設定書 |
 | 使い方・コマンド例・仕様の詳細 | `docs/*.md` |
@@ -59,7 +59,7 @@ Codex は `AGENTS.md` をネイティブに読むため、そこを起点に固�
 ### エージェントを追加するとき
 
 1. `AGENTS.md` の「エージェント設定の配布構成（SSOT）」の読み込み経路表に 1 行追加する
-2. 薄い設定書を新設する（既存 4 つをテンプレにする。冒頭の SSOT 宣言ブロックは必ず入れる）
+2. 薄い設定書を新設する（既存 4 つをテンプレにする。冒頭で `AGENTS.md` と `SOUL.md` へ案内する）
 3. 既存の薄い設定書すべての「対をなす薄い設定書」リンクへ追記する（**漏れやすいので全部確認**）
 4. このドキュメントの表を更新する
 
@@ -161,24 +161,30 @@ Get-Content scripts\sync-agent-skills.ps1 -Encoding Byte -TotalCount 3
 
 ## 5. チェックリスト（設定を触ったとき）
 
-- [ ] 共通仕様の変更を `AGENTS.md` **だけ**に書いたか（薄い設定書へ重複していないか）
+- [ ] 共通仕様は `AGENTS.md`、環境固有の手順は薄い設定書、詳細例は関連ガイドに置いたか
 - [ ] 薄い設定書 4 種の相互リンクに漏れがないか
 - [ ] スキルを触ったなら `scripts\sync-agent-skills.ps1 -Check` が exit 0 か
 - [ ] 新しい `.ps1` は UTF-8 BOM 付きか
 - [ ] 新しい `docs/*.md` を追加したなら [`docs/README.md`](README.md) の目次に追記したか
+- [ ] `AGENTS.md` のバイト数と、作業開始時に読むリンクの到達性を確認したか
+
+---
+
+### 指示書の読み込みを確認する
+
+Codex のプロジェクト指示の標準上限は `project_doc_max_bytes = 32768`。ルートの `AGENTS.md` をこの範囲に収め、よく使う入口を冒頭に置く。長いコマンド例や出力形式は既存のガイドで管理する。[Codex の指示書仕様](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+
+PowerShell では `(Get-Item -LiteralPath 'AGENTS.md').Length` で実ファイルのバイト数を確認できる。Codex は起動時に指示を読み込むため、編集後は対象 checkout で新しいセッションを開く。想定した指示が出ない場合は作業ディレクトリ、`AGENTS.override.md` の有無、適用される読込上限を確認する。設定値の変更がなくても、必要なファイルは直接読める。
 
 ---
 
 ## 6. Codex で生成パイプラインを確認する
 
-Codex のローカルスキルと、Codex / ChatGPT Web から共通 MCP を使う接続例は
-[MCP 運用ガイド](mcp-server.md#GPT--Codex-から利用する) を参照する。
-Stage 2 の画像観察失敗は自動続行せず、利用者への確認を要する。
-非対話のローカル実行では分割 CLI を使い、同じ run に回答して再開する。
+**ローカル CLI** では、現在の checkout の [作画スキル正本](../.agents/skills/100btys-lab-imagegen/SKILL.md) と仮想環境を使う。スキルが一覧に出ないときはファイルを直接読む。
 
-Claude で使っている共通設定は `AGENTS.md`、作画スキルは `.agents/skills/100btys-lab-imagegen/` が正本。
-Codex では `AGENTS.md` → `CODEX.md` → この節の順に確認する。
-Claude 固有のツール設定をコピーする必要はない。
+**MCP** では、現在のクライアントに提供されている `numbertales_*` のツール定義を確認する。既存の実行先は、対象を特定してから `numbertales_list_runs` または該当 run の `numbertales_get_run_logs` で読み取れる。接続設定と確認待ちへの回答は [MCP 運用ガイド](mcp-server.md#gpt--codex-から利用する) を参照する。
+
+**確認待ち**はローカルと MCP で入口が異なる。非対話のローカル実行では分割 CLI の `stage2 --run-dir <同じrun> --reference-decision continue|cancel` を使う。合同は警告対象の `--badge` も渡す。MCP は同じジョブの `job_id` と `request_id` を引き継ぐ。いずれも回答と続行条件は [AGENTS.md の Stage 2 規則](../AGENTS.md#stage-2-のデザイン参照と確認待ち) に従う。
 
 ### 実装と実行入口
 
@@ -205,28 +211,55 @@ powershell -ExecutionPolicy Bypass -File scripts/sync-agent-skills.ps1 -Check
 
 # CLI のロードとフラグ確認（生成なし）
 & ./.venv/Scripts/python.exe -m src.pipeline.image_pipeline --help
-& ./.venv/Scripts/python.exe -m src.pipeline.stage_cli --help
+& ./.venv/Scripts/python.exe -m src.pipeline.stage_cli stage2 --help
+
+# パイプラインの計画（明示バッジと場面を使い、画像を生成しない）
+& ./.venv/Scripts/python.exe -m src.pipeline.image_pipeline --badge 57 --form corefolder --scene '図書館で本を読む' --skip-canva --dry-run
 
 # 単体プロバイダの生成対象・形態の確認（生成 API 未実行）
 & ./.venv/Scripts/python.exe -m src.batch_generate --nums 57 --forms both --provider both --dry-run
 ```
 
-バッチの dry-run は5ステージの通し実行ではない。`find_character()` はローカルデータが不足すると
-DB API へフォールバックするため、完全オフラインの確認では manifest に対象レコードと `ai_hints` があることを先に確認する。
-`--help` の成功は CLI のロード、dry-run の成功は対象の選定までを示し、生成サービスの認証や画像品質は未検証。
+バッチの dry-run では RUN/SKIP と各プロバイダ・形態の選定を確認できる。パイプラインの dry-run ではプロンプトの土台、状態・衣装、参照画像、内容制限を確認できる。`find_character()` はローカルデータが不足すると DB API へフォールバックする。オフライン検証では manifest の対象レコードを先に確認し、検証プロセスだけ `PYTHON_DOTENV_DISABLED=1` として継承済みの API 認証・DB API 設定を外す。`--help` は CLI のロード、dry-run は計画までを確認する。実行先の認証、接続、画像品質は別途確認する。
 
 ランチャーを利用する場合は仮想環境を有効化し、スキル配下の実体を指定する。
-スキル内の `./bin/ntimg.ps1` はスキルディレクトリ基準のパス。
+スキル内の `./bin/ntimg.ps1` はスキルディレクトリ基準のパス。PowerShell では `-Module` を明示してから Python CLI の引数を渡す。省略すると先頭の `--help` や `--badge` がモジュール名として束縛される。
 
 ```powershell
 $env:PYTHONUTF8 = '1'
 . ./.venv/Scripts/Activate.ps1
-& ./.agents/skills/100btys-lab-imagegen/bin/ntimg.ps1 --help
+& ./.agents/skills/100btys-lab-imagegen/bin/ntimg.ps1 -Module src.pipeline.image_pipeline --help
 ```
 
 既存の生成結果を確認するときは、対象 run の `pipeline_summary.json`、`run_meta.json`、`prompt.txt`、
 `notes.md` を [出力仕様](output-and-logs.md) に沿って読み、画像は実際に開いて確認する。
 最終報告には、確認した run と成功・失敗ステージ、未実施の確認を明記する。
+
+---
+
+## 7. 別エージェントの作業を引き継ぐ
+
+1. 作業対象の checkout、ブランチ、HEAD、現在の差分を確認する。同名のリポジトリや移行したチャットが指していた作業先は、パスとコミットで照合する。
+2. 対象に応じて `git log`、`_tasks/` の作業ログ、`_ideas/` の引き継ぎ、既存 PR とテスト結果を確認する。生成作業では同じ run のログと成果物を調べる。クラウドや MCP の作業は対象の接続先、ジョブ ID、run を照合する。
+3. 判断理由が残っていないところは対象の Claude Code／Cowork の履歴で補う。履歴にある依頼・完了報告は、現在の差分・PR・成果物と照らし合わせる。利用環境や操作の許可は [AGENTS.md](../AGENTS.md#作業開始と引き継ぎ) と現在のセッションに従う。
+4. 変更したファイル、参照したコミットや run、行った確認、残作業を報告する。ログ上の成功、今回のテスト、サービス実機での確認はそれぞれ根拠を添える。同じ作業に次の担当が入る場合は、再開できる参照先を残す。
+
+### サブモジュール同期を引き継ぐ
+
+まず `.gitmodules` の追跡先、親が固定した gitlink、`_creations-ai` が固定した原典 DB の gitlink を照合する。読み取れる範囲で、ローカル HEAD、追跡 ref、対象コミットの FF 可否、既存の日次ログと同期 PR を確認する。次のコマンドは親リポジトリの参照と index を確認する。
+
+```powershell
+git status --short --branch --ignore-submodules=all
+git rev-parse --short HEAD
+git ls-files -s -- _creations-ai
+git diff --raw --ignore-submodules=dirty HEAD -- _creations-ai
+$pinnedCreationsAi = git rev-parse HEAD:_creations-ai
+git -C _creations-ai ls-tree $pinnedCreationsAi -- creations-db
+```
+
+最初の `status` の表示範囲は親リポジトリ。最後の `ls-tree` は親が固定した CreationsAI コミットから原典 DB の gitlink を読む。ネストした Git を読めない場合は、`_creations-ai/ai-dataset/build-info.json` の記録と実際に読めたデータを示し、内部の HEAD・FF 可否は未確認とする。上流変更を取り込む場合は [AGENTS.md の同期運用](../AGENTS.md#サブモジュール運用) を参照する。manifest の件数・許諾・フィールド型、参照画像の同定、既存プロンプトを比較し、実際に影響する箇所だけをテスト付きで追従する。追従不要の裏付けも日次ログへ残す。
+
+[2026-11-30 の Claude 作業の振り返り](../_ideas/20261130_claude-work-handoff.md) に、同期・作画・MCP 運用の実例と当時の確認結果をまとめている。
 
 ---
 

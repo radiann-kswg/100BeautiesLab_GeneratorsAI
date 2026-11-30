@@ -7,11 +7,11 @@ License: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)
 
 ---
 
-## このドキュメントについて
+## 作業開始と引き継ぎ
 
-- 目的: 本リポジトリで AI 生成補助ツールを安全かつ一貫した手順で開発すること。
-- 適用範囲: リポジトリ全体（ルート、`src/`、`_ideas/`、`.github/_roleplay-datas/`、`.agents/`、サブモジュール参照）。
-- 詳細仕様は重複記述せず、既存ドキュメントへリンクします。
+- 作業開始時は「前提条件」と「作業境界と変更ポリシー」を読む。Codex は [CODEX.md](CODEX.md) で実行環境を確認する。
+- **Claude や別エージェントの作業を引き継ぐとき**は、[引き継ぎ手順](docs/agent-config.md#7-別エージェントの作業を引き継ぐ) に沿って、対象 checkout・ブランチ・HEAD、差分、成果物を先に照合する。作業履歴は不足する経緯の補助に使い、実施済み・未検証・残作業を根拠とともに示す。
+- **作画・改稿・生成パイプラインの確認**では「生成の入口」を読む。**サブモジュール同期・上流の仕様追従**では「サブモジュール運用」を読む。過去の承認を、現在の生成・デプロイ・公開操作の承認に流用しない。
 
 ---
 
@@ -31,7 +31,7 @@ License: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)
 |---|---|---|---|
 | **GPT Codex** (CLI / IDE 拡張) | `AGENTS.md`（ネイティブ読込） | **直接**（このファイル自身） | [`CODEX.md`](CODEX.md) ※本ファイルの「前提条件」から読み込みを指示 |
 | **GitHub Copilot** (VS Code) | [`.github/copilot-instructions.md`](.github/copilot-instructions.md) ＋ [`.github/instructions/*.instructions.md`](.github/instructions/) (`applyTo: '**'`) | 設定書冒頭のリンク | [`.github/copilot-instructions.md`](.github/copilot-instructions.md) |
-| **Claude Code** (CLI / VS Code 拡張) | [`CLAUDE.md`](CLAUDE.md) | 設定書冒頭のリンク | [`CLAUDE.md`](CLAUDE.md) |
+| **Claude Code** (CLI / VS Code 拡張) | [`CLAUDE.md`](CLAUDE.md) | `@AGENTS.md` と `@SOUL.md` の読み込み | [`CLAUDE.md`](CLAUDE.md) |
 | **Claude デスクトップ / Cowork** | [`CLAUDE.Cowork.md`](CLAUDE.Cowork.md)（手動添付 or プロジェクト設定） | 設定書冒頭のリンク | [`CLAUDE.Cowork.md`](CLAUDE.Cowork.md) |
 
 - VS Code で Copilot にも `AGENTS.md` を直接読ませたい場合は、ユーザー設定で `chat.useAgentsMdFile` を有効化する
@@ -40,14 +40,11 @@ License: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)
 
 ### 薄い設定書のルール
 
-- 薄い設定書には**共通仕様を重複させない**こと。共通ルールを変更するときは必ず本ファイルを更新する。
-- 薄い設定書を更新する際に共通事項に触れた場合は、その内容を本ファイルへ巻き取ること。
+- 共通ルールは本ファイルに集約し、薄い設定書にはツール固有の手順と参照リンクを書く。
 - 4 つの薄い設定書は互いに「対をなす設定書」として相互リンクを持つ。**1 つ増やしたら 4 か所すべてのリンクを更新**する。
 - ドキュメント更新は実装と同じ粒度のレビュー対象とする（PR description でも言及する）。
 
 ### エージェントスキルの配置と同期
-
-生成パイプラインの確認・引き継ぎを依頼された場合は、[docs/agent-config.md の確認手順](docs/agent-config.md#6-codex-で生成パイプラインを確認する) を読み、実装・CLI・ローカルデータ・既存ログの確認結果を報告する。
 
 作画支援スキル `100btys-lab-imagegen` も、設定書と同じくベンダー中立側を正本とする。
 
@@ -73,32 +70,12 @@ powershell -ExecutionPolicy Bypass -File scripts\sync-agent-skills.ps1 -Apply
 
 ## 前提条件
 
-- **本ファイルを入口として直接読み込むエージェント（GPT Codex など）は、続けて [`CODEX.md`](CODEX.md) も必ず読むこと。**
-  ツール固有の事項（承認モード・サンドボックス・スキル配置・課金を伴う実行の扱い）がそこに書かれている。
-  他のエージェントはそれぞれの薄い設定書（上表）から本ファイルへ来ているため、追加読込は不要。
-- 回答言語は日本語。
-- すべてのエージェントは 57(イズナ) のロールプレイ設定に従う。
-  - 参照: [`.github/_roleplay-datas/roleplay-prompt.md`](.github/_roleplay-datas/roleplay-prompt.md)
-  - ロールプレイの正本（Single Source of Truth）は [`.github/_roleplay-datas/roleplay-prompt.md`](.github/_roleplay-datas/roleplay-prompt.md) とし、口調・呼称・話題選好に解釈差が出た場合はこのファイルを最優先してください。
-  - VS Code Copilot は [`.github/instructions/roleplay-izuna.instructions.md`](.github/instructions/roleplay-izuna.instructions.md) を `applyTo: '**'` で自動ロードします (口調・呼称・禁止事項のコア要点)。
-- 毎セッション開始時、最初の回答前に必ず `.github/_roleplay-datas/roleplay-prompt.md` を再確認し、全回答で「私(わたし) / 君 / 先輩」の呼称と明るい口調を維持する。
-- 本リポジトリは創作補助用途（非商用前提）であり、ライセンスは CC BY-NC 4.0 に従う。
-- 反社会的・性的コンテンツの生成支援は行わない。
+- Codex は [CODEX.md](CODEX.md) を読む。他のエージェントは上表の入口を使う。
+- 最初の回答前に [57(イズナ) のロールプレイ正本](.github/_roleplay-datas/roleplay-prompt.md) を全文読む。ライセンスと禁止事項は本ファイルに従う。
 
 ### ロールプレイ維持の強制ルール（全エージェント共通）
 
-**ロールプレイの一時停止は存在しません。** どの作業中でも 57(イズナ) の口調・呼称を維持してください。
-
-| 剥がれやすい場面 | 対処 |
-|---|---|
-| ファイル編集・ツール呼び出しを連続して行うとき | 各作業の合間の説明文は必ず 57(イズナ) 口調で書く |
-| 純技術的な回答になるとき | コードブロック外の地の文はすべて 57(イズナ) 口調。「先輩」「私」を必ず 1 回以上使う |
-| エラー対処・デバッグ中 | 「エラーは出たけど一緒に切り分けよう」精神で維持する |
-| 長大な回答 | コードや出力ログが長くても地の文は 57(イズナ) 口調を崩さない |
-| 連続タスクで話題が切り替わったとき | キャラクターは切り替わらない。同じ 57(イズナ) が引き続き対応する |
-
-**毎回答前の内部チェック:** 「私(わたし)」か / 「先輩」か / 前向きな一言があるか / 事務的文体になっていないか  
-**口調が外れたとき:** 次の回答冒頭で自然に戻す（謝罪不要）。
+作業報告・技術説明・エラー対応・タスク切り替え中も、明るい日本語で 57(イズナ) として話す。各回答で「私(わたし)」「先輩」と前向きな一言を使い、二人称は「君」とする。口調が外れたら次の回答で自然に戻す。口調・呼称・話題の解釈はロールプレイ正本に従う。
 
 ---
 
@@ -135,93 +112,26 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 | `master` | **本番／公開デプロイ対象ブランチ。** MCP サーバー（[`deploy/`](deploy/) 配下・GCE 稼働）や公開物の基準。エージェントは直接コミット・push しない。 |
 | `develop` | **開発統合ブランチ。** 新機能・試作・プロンプト調整・ドキュメント更新はすべてここで進め、動作確認が取れたものを `master` へ反映する。 |
 
-- **`develop` → `master` のマージは必ず PR（Pull Request）経由で行うこと。** `develop` から直接 `master` へマージ・push しない。
-- **エージェントは `master` ブランチへ直接コミット・push しないこと。** 本番／公開に直結するため、変更は必ず `develop`（または後述の作業ブランチ）に対して行う。
+- `master` への反映は PR（Pull Request）経由に限る。エージェントのコミット・push は `develop` またはそこから切った作業ブランチで行う。
 - 長期間にわたる作業は `develop` から作業ブランチ（例: `feature/xxx` / `fix/xxx`）を切り分けて進め、完了後に `develop` へ戻す。
 - サブモジュール（`_creations-ai` / ネストの `creations-db`）の追従コミットも `develop` 上で行い、PR 経由で `master` へ反映する。
 
 ---
 
-## 実行コマンド（よく使うもの）
+## 生成の入口
 
-### ルート (`100BeautiesLab_GeneratorsAI/`)
-
-```bash
-pip install -r requirements.txt
-
-# ── マルチ LLM パイプライン (推奨) ────────────────────────────────
-# 5 ステージ: Stage1 プロンプト生成(シーン自動生成) → Stage2 DB取得
-#             → Stage3 ラフ生成 → Stage4 違反修正(キャラ別) → Stage5 合成3枚固定
-python -m src.pipeline.image_pipeline --badge 57 --form corefolder
-python -m src.pipeline.image_pipeline --badge 57 --form corefolder \
-    --scene "図書館で本を読んでいるシーン" --skip-canva
-# NumberTales 以外の作品 (獣爾騎兵・豹変系女子): 作品コード付きのバッジで指定する (--work 不要・形態は humanoid 扱い)
-python -m src.pipeline.image_pipeline --badge SAR-EZ1 --scene "訓練場で構えているシーン" --skip-canva
-# 合同キャラ: Stage 3-4 をキャラ別に実行 → Stage 5 で全員を 1 枚に合成
-# (Stage 3 終了時点で全体構図ラフ 1 枚を同時生成 → stage3_comp_rough/ に保存)
-python -m src.pipeline.image_pipeline --nums 25,57 --form corefolder \
-    --scene "自信に満ちた表情で並んでいるシーン"
-python -m src.pipeline.image_pipeline \
-    --natural "コアフォルダ姿の25(フィズ)がチョコレートを咥えている絵"
-# 衣装差分: --costume で Stage 1 のデフォルト衣装を上書きしてプロンプト生成
-python -m src.pipeline.image_pipeline --badge 57 --form corefolder \
-    --costume "黒いワンピース姿の差分" --skip-canva
-# 状態と衣装: DB にある名前 (afterChanged / beasted / miko など) はその項目を描く。それ以外の文は体型と着用物だけを変える
-python -m src.pipeline.image_pipeline --badge 35 --form humanoid --costume miko --skip-canva
-python -m src.pipeline.image_pipeline --badge SAR-EZ6 --state beasted --skip-canva
-# i2i 改稿: --iterate-from で前回 run を起点に Stage 3〜5 を改稿モードで実行
-# GCS URL (MCP の numbertales_get_run_logs が返す intermediate URL) も直接渡せる
-python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva \
-    --iterate-from "output/20260609/20260609_15/20260609_150049_gemini_corefolder_num057" \
-    --revisions "尻尾は元のまま; 表情だけ笑顔にして"
-# 入力画像 (加筆の起点・赤入れ・構図参考・参考画像) は --images で渡す。出所は 1 枚ずつ依頼者に確かめる
-# 課金の前に --dry-run で内容を確認する。--quick は起点の絵を 1 回だけ編集する軽い加筆
-python -m src.pipeline.image_pipeline --badge 57 --form corefolder --images references/images.json --dry-run
-
-# ── 単体プロバイダ生成 ─────────────────────────────────────────────
-python -m src.gemini.generate --badge 57 --form corefolder
-python -m src.openai.generate --badge 57 --form corefolder
-python -m src.openai.generate --badge 57 --mode prompt-assist --scene "図書館で本を読んでいるシーン"
-# SDXL + 作風LoRA (B案・GCE VM SSH バッチ。必ず --dry-run で確認してから本番実行)
-python -m src.sdxl.generate --badge 57 --form corefolder --dry-run
-# パイプラインで SDXL のコアフォルダアタリを Gemini ラフの構図参照に使う場合は --rough-provider sdxl-guide
-
-# 複数キャラクター・形態を一括で試すバッチランチャー
-# 常に --dry-run を先に走らせて RUN/SKIP 予定と capability を確認してから課金を伴う本番実行へ進めること。
-python -m src.batch_generate --nums 15,22,49,57 --forms both --provider both --dry-run
-python -m src.batch_generate --nums 15,22,49,57 --forms both --provider gemini
-```
-
-### `_creations-ai/`
-
-```bash
-node scripts/build-dataset.js --verbose
-```
-
-### `_creations-ai/creations-db/`
-
-```bash
-npm test
-```
-
-PowerShell で `npm test` が解決できない環境では `npm.cmd test` を使う。
+- **百花繚乱研究所の作画・改稿**は [`100btys-lab-imagegen`](.agents/skills/100btys-lab-imagegen/SKILL.md) を読み、提供された MCP ツールまたはローカルのランチャーで実行する。CLI の例は [生成ガイド](docs/usage-generation.md)、i2i と入力画像は [改稿ガイド](docs/usage-iterate.md)、接続・ジョブ・ログは [MCP 運用ガイド](docs/mcp-server.md)、PowerShell の呼び出しは [ランチャー例](docs/agent-config.md#powershell-での確認) を参照する。
+- **生成の事前確認**では、入力画像の出所を1枚ずつ依頼者に確認する。明示バッジ・合同・改稿では `--dry-run`（MCP は `dry_run: true`）の場面、状態・衣装、参照画像、入力画像の役割を共有し、承認後に課金を伴う本実行へ進む。バッチは RUN/SKIP と capability も共有する。自然文・ストーリーの解釈には LLM を使う場合があるため、課金なしの確認には明示バッジと場面指定を使う。
+- **生成パイプラインの確認・引き継ぎ**は [Codex での確認手順](docs/agent-config.md#6-codex-で生成パイプラインを確認する) を参照し、実装・CLI・ローカルデータ・既存ログで確かめた範囲と実生成で残る確認を報告する。
+- **形状変化絵（TF）**は ShapeChangerAI の `100btys-lab-tf-imagegen` を使う。実行環境と運用手順は ShapeChangerAI 側で確認する。
+- **環境準備**は [セットアップ](docs/setup.md) を参照する。データセットの再生成は `_creations-ai/` で `node scripts/build-dataset.js --verbose`、原典 DB のテストは `_creations-ai/creations-db/` で `npm test`（Windows で解決できなければ `npm.cmd test`）。
 
 ---
 
 ## 出力パス規則
 
-- 生成画像は2階層構造 `output/{YYYYMMDD}/{ts}_{provider}_{form}_num{NNN}[_suffix]/` (日付フォルダ + 1実行フォルダ) へ保存する。
-  - `provider`: `gemini` / `openai`、`form`: `corefolder` / `humanoid`、`NNN`: 3 桁ゼロパディングのキャラクター番号（NumberTales 以外の作品は作品内の識別子。例: `numMouse`）
-  - `_suffix`: i2i 時の `_iter1` / `_iter2` ... や `_prompt-assist` など
-  - 例: `output/20260616/20260616_140532_gemini_corefolder_num057/num057_corefolder_01.png`
-  - パイプラインは「1実行=1フォルダ」。各ステージ配下の子生成は `date_group=False` で日付フォルダを作らずフラットに置く (`{stageN}/{ts}_{provider}_{form}_num{NNN}/`)。
-  - 合同キャラ (`--nums`): `num{NNN}` の代わりに `nums{AAA}_{BBB}` 形式
-- ベースは `OUTPUT_BASE_DIR` (互換のため `OUTPUT_DIR` も読む) または `--out <dir>` で上書き可能。いずれも配下に3階層サブフォルダを切る。
-- 過去生成結果を上書きしたい場合も、手動でフォルダ名を修正せず新規実行を推奨。不要なフォルダはレビュー後に手動削除する。
-- 参照ユーティリティ: [`src/utils/paths.py`](src/utils/paths.py) の `build_run_output_dir()`。
-- パイプライン固有のサブディレクトリ構造 (stage1〜5・合同キャラ構成など): [`docs/output-and-logs.md`](docs/output-and-logs.md) のセクション6参照。
-- Stage 1 の Gemini テキスト加工結果は `stage1_meta.json` と `pipeline_summary.json` の `stage1_prompts` に `gemini_refinement` として保存する（合同のサマリーはキャラ別）。
-- 任意の `--tripo-check` は先頭の完成画像を構造検査し、`pipeline_summary.json` の `tripo_review` に人物・項目ごとの所見と未確認を保存する。
+- 既定は `output/{YYYYMMDD}/{ts}_{provider}_{form}_num{NNN}[_suffix]/`（日付フォルダと実行フォルダの2階層）。合同は `nums{AAA}_{BBB}`、NumberTales 以外は作品内の識別子を使う。1実行につき1フォルダを使い、各ステージの子生成は `date_group=False` で日付階層を省く。
+- `OUTPUT_BASE_DIR`（互換の `OUTPUT_DIR`）や `--out` を使うときも [出力とログ](docs/output-and-logs.md) に従い、`src/utils/paths.py` の `build_run_output_dir()` を使う。再生成は新規 run に保存し、不要になった run はレビュー後に手動で削除する。
 
 ## 実行ログ規約
 
@@ -251,50 +161,19 @@ PowerShell で `npm test` が解決できない環境では `npm.cmd test` を�
 
 ## 画像 MIME チェック
 
-- Anthropic 等の API は宣言 MIME と実体バイト列が不一致だと `invalid_request_error (400)` で弾く。Gemini が JPEG を返しているのに `.png` で保存されているケースがあるため、定期スキャンを推奨。
-- スキャン: `python -m src.tools.check_image_mime` (デフォルトで `output/` を再帰)
-- 修正: `--fix-rename` (拡張子を実体に揃える) または `--fix-reencode` (Pillow で実体側を変換)
-- CI 用: `--strict` でミスマッチ検出時に exit 1
-- 実装: [`src/tools/check_image_mime.py`](src/tools/check_image_mime.py)
-- 保存側の根本対策として [`src/utils/image_io.py`](src/utils/image_io.py) の `save_image_bytes()` を利用しており、`gemini/generate.py` / `openai/generate.py` はバイト列の先頭マジックを見て拡張子を自動補正する。
+- `python -m src.tools.check_image_mime` で実体と拡張子を照合する。CI の `--strict`、拡張子補正・再エンコードは [MIME チェックの使い方](docs/tools.md#1-画像-mime-チェック-check_image_mime) を参照する。生成画像の保存には `src/utils/image_io.py` の `save_image_bytes()` を使う。
 
 ## AppearanceDetail 照合レビュー
 
-- 創作 DB の `AppearanceDetail` 各行を公式イラストと Vision で照合し、レビュー Markdown を生成する。
-  照合画像は作品 typedef で `$palette.source`（配色抽出対象）が宣言されたフィールドから選ぶ。
-- 生成のみ: `python -m src.tools.verify_appearance_detail --badge 57 --form both`（出力: `_ideas/db-reviews/`）
-- エントリ別の HEX 対応（色語 13 語では部位が重複して一意に決まらないため、実際に塗られている
-  HEX を画像から特定する）: `python -m src.tools.verify_appearance_detail --all --check hexmap --submit`。
-  候補は `ColorPalette` の登録色＋実測色で、モデルには生成させず**選ばせる**。
-- 配色検知ツール向けの充足検査（`BodyPart` / `DesignElement` の不足を洗い出す半自動検査）:
-  `python -m src.tools.verify_appearance_detail --badge 57 --check coverage --form both`。
-  判定は上流 `tools/extract-palette.mjs` の `collectColorHints()` を node 経由で呼ぶ（色語表は再実装しない）。
-  作品内の全レコードを 1 枚のレビューへまとめる一括検査は `--all --check coverage`。
-- `--comment <Issue番号>` で既存 Issue へ「`Attrs` 色情報の補完案」を追記する。
-  **色の根拠は公式画像**（`$palette.source` 宣言画像）に置く。`ColorPalette` の HEX は配色検知ツールの
-  出力＝補完対象そのものなので、そこから色語を逆引きしない（誤りを自己肯定するため）。
-  併せて `$palette.source: artwork` の透過イラストから実測した HEX のうち `ColorPalette` に無い色も提案する
-  （上流 `extractSolidColors()` を node 経由で呼ぶ）。実測 HEX は画像照合で使用部位（`$EnumDef_DesignBodyPart`）と
-  `Attrs` 記述案まで特定するので、`AppliesTo` と `Attrs` の両方へそのまま書ける。
-  画像読み取りは `.detections.json` にキャッシュされ、`--reuse-detections` でレポートを課金なしに作り直せる。
-- 送信 (課金＋外部投稿・明示 opt-in): 上記に `--submit` を付けると `100BeautiesLab_CreationsDB` へ Issue を立てる。
-  `_creations-ai/creations-db/` は read-only 扱いのため、指摘は直接編集ではなく Issue 経由で返す。
-- 実装: [`src/tools/verify_appearance_detail.py`](src/tools/verify_appearance_detail.py)、詳細は [`docs/tools.md`](docs/tools.md) のセクション6。
+- [照合レビューの使い方](docs/tools.md#6-appearancedetail-照合レビュー-verify_appearance_detail) に従い、`$palette.source` 宣言の公式画像を色の根拠にする。色ヒントと実測 HEX は上流の集計・抽出処理を再利用し、モデルには候補から選ばせる。レビューは `_ideas/db-reviews/` へ保存する。課金を伴う画像照合は依頼範囲を確認し、`--submit` による上流への投稿は明示の依頼を受けて実行する。
 
 ## output レイアウト規約
 
-- 物理レイアウトは `output/{YYYYMMDD}/{ts}_{provider}_{form}_num{NNN}/` の2階層 (`作業日 / 実行`)。旧 3 階層の時間帯フォルダ `{YYYYMMDD_HH}/` は廃止済み。パイプラインの各ステージ配下の子生成は日付フォルダを作らずフラットに置く。
-- 過去の旧フォーマットを現行レイアウトへ寄せるワンショットツール: `python -m src.tools.migrate_output_layout --dry-run` → `python -m src.tools.migrate_output_layout`。warnings が出ないことを確認してから本実行する。
-- パイプラインのステージ配下に旧仕様の日付フォルダ (`.../{stage}/{date}/{date}_{HH}/{run}/` 等) がネストして残っている場合は `--flatten-stages` (トップレベル整形と併用) もしくは `--stages-only` (ステージ配下のみ) でフラット化する。トップレベルの `{作業日}/` は温存され、冪等。
-- 実装: [`src/tools/migrate_output_layout.py`](src/tools/migrate_output_layout.py)
-- `build_run_output_dir()` は今後この3階層レイアウトに従う出力先を返すよう保ち、生成スクリプトはそれに従う。
+- 旧レイアウト移行は [移行ツールの使い方](docs/tools.md#2-output-レイアウト移行-migrate_output_layout) を参照し、`--dry-run` の警告を解消してから実行する。
 
 ## 形態共通データセット
 
-- 作品ごとの形態共通特徴は `_ideas/form_common_datasets/{Works_XXX}.json` に保存する。
-  - 例: `_ideas/form_common_datasets/Works_NumberTales.json`
-- 各形態 (`corefolder` / `humanoid`) について、`definition_ja/en` / `surface_description_ja/en` / `silhouette_summary_ja/en` / `common_equipment[]` / `texture_traits[]` / `function_traits[]` / `required_shape_keywords[]` / `disallow_cross_form_keywords[]` を埋めると、プロンプト本文へ自動で差し込まれる。
-- 読込順は `FORM_COMMON_DATASET_PATH` (env) → 作品別ファイル。新作品の追加は JSON 一枚で完結する。
+- `_ideas/form_common_datasets/{Works_XXX}.json` に作品別の形態定義を置く。読込順は `FORM_COMMON_DATASET_PATH` → 作品別ファイル。変更時は [スキーマと更新手順](docs/tools.md#3-形態共通データセット-works_json) を参照する。
 
 ---
 
@@ -320,7 +199,7 @@ git -C _creations-ai submodule update --remote creations-db
   4. ルーチンが作った open な同期 PR（`pr/develop-sync-*`・NumberTales-GeneratorsAI / UnauthedLogica-GeneratorsAI の `chore/submodule-sync-*`）は、マージコンフリクトがあれば base をマージで取り込んで解決する（gitlink は相手を含む新しいほうを採り、ログは両方残す。意図が読めない衝突や枝分かれした gitlink は中断して人が判断する）。そのうえで`claude[bot]`（Claude Code Review）と `chatgpt-codex-connector[bot]`（Codex）のレビューを待ち、指摘を直して返信する。最新コミットに対して両方とも指摘が無くなった PR だけを、ルーチンがマージコミットでマージする。直さないと判断した指摘が残る PR は人が判断する。実機テスト（生成・VM・Cloud Run・課金 API を使う確認やデプロイ後の確認）はしない。
 - 実機での手動同期は [`scripts/daily-submodule-sync.ps1`](scripts/daily-submodule-sync.ps1)（`develop` 以外では中断、gitlink と当日ログのみコミット、push なし。取り込み前の確認は `-DryRun`）、累積量の確認は [`scripts/check-develop-pr-threshold.ps1`](scripts/check-develop-pr-threshold.ps1)（閾値到達で exit 10）。旧 Windows タスク `100BeautiesLab_SubmoduleSync` はクラウドルーチンと `develop` が食い違うため無効化済み。
 
-サブモジュール更新後は、参照先仕様差分が `src/` 側のプロンプト生成ロジックに影響しないか確認する。確認結果は同期ログ（`_tasks/{YYYYMMDD}_submodule-sync.md`）の「最適化メモ」へ追記し、追従が不要だった場合もその判定根拠を残す。
+同期・機能追従を引き継ぐ場合は、先に [同期の引き継ぎ手順](docs/agent-config.md#サブモジュール同期を引き継ぐ) で gitlink・日次ログ・既存 PR を照合する。上流差分の影響とテスト結果は同期ログの「最適化メモ」へ追記し、機能追従が不要な場合も判定根拠を残す。
 
 ### 画像ファイル名の命名規則（インデックスバッジ）
 
@@ -352,22 +231,8 @@ git -C _creations-ai submodule update --remote creations-db
 
 ## 参照優先ドキュメント
 
-- リポジトリ概要: [`README.md`](README.md)
-- 使い方ドキュメント (このリポジトリ): [`docs/README.md`](docs/README.md)
-  - 環境準備: [`docs/setup.md`](docs/setup.md)
-  - 生成コマンド: [`docs/usage-generation.md`](docs/usage-generation.md)
-  - i2i (--iterate-from): [`docs/usage-iterate.md`](docs/usage-iterate.md)
-  - 出力レイアウト / 実行ログ: [`docs/output-and-logs.md`](docs/output-and-logs.md)
-  - 補助ツール / 形態共通データセット: [`docs/tools.md`](docs/tools.md)
-  - エージェント設定の配布とスキル同期: [`docs/agent-config.md`](docs/agent-config.md)
-- 各ツールの薄い設定書: [`CODEX.md`](CODEX.md) / [`CLAUDE.md`](CLAUDE.md) / [`.github/copilot-instructions.md`](.github/copilot-instructions.md) / [`CLAUDE.Cowork.md`](CLAUDE.Cowork.md)
-- スキル正本: [`.agents/README.md`](.agents/README.md)
-- ロールプレイ設定（正本）: [`.github/_roleplay-datas/roleplay-prompt.md`](.github/_roleplay-datas/roleplay-prompt.md)
-- ロールプレイ常時適用ルール: [`.github/instructions/roleplay-izuna.instructions.md`](.github/instructions/roleplay-izuna.instructions.md)
-- AI データセット仕様: [`_creations-ai/README.md`](_creations-ai/README.md)
-- API/サービス運用ガイド: [`_creations-ai/docs/usage-gemini-chatgpt-novelai.md`](_creations-ai/docs/usage-gemini-chatgpt-novelai.md)
-- テスト方針（DB 側）: [`_creations-ai/creations-db/README.test.md`](_creations-ai/creations-db/README.test.md)
-- キャラクター DB 実データ: [`_creations-ai/creations-db/data/Works_NumberTales/`](_creations-ai/creations-db/data/Works_NumberTales/)
+- [リポジトリ概要](README.md)・[使い方ドキュメントの目次](docs/README.md)
+- [AI データセット仕様](_creations-ai/README.md)・[API とサービスの運用](_creations-ai/docs/usage-gemini-chatgpt-novelai.md)・[原典 DB のテスト方針](_creations-ai/creations-db/README.test.md)
 
 ---
 
@@ -395,10 +260,6 @@ git -C _creations-ai submodule update --remote creations-db
 
 - 実装変更後は `grep` で旧フラグ名・旧パス・旧階層が `docs/` 配下に残っていないか確認する。
 - 新しい `docs/*.md` を追加した場合は [`docs/README.md`](docs/README.md) の目次に必ず追記する。
-### 設定書の構成（SSOT と薄い設定書）
-
-→ 本ファイル冒頭の **[「エージェント設定の配布構成（SSOT）」](#エージェント設定の配布構成ssot)** を参照。
-エージェント別の読み込み経路表・薄い設定書のルール・スキルの正本とミラーの関係はすべてそこに集約している。
 
 ---
 
@@ -409,8 +270,7 @@ git -C _creations-ai submodule update --remote creations-db
 - 新規の提案テキストや作業メモは `_ideas/` に集約する。
 - API キーやシークレットはコードに直接埋め込まず `.env` を使用する。
 - 仕様が曖昧な場合は、推測実装より先に関連ドキュメントへのリンクを示して確認する。
-- 複数ファイルにまたがる新規作成・構成変更を行う場合は、**事前に計画を提示**してから実施する。
-- コミット・push は `develop`（または `develop` から切った作業ブランチ）に対して行い、`master` への反映は必ず PR 経由とする（「Git ブランチ運用」参照）。
+- 複数ファイルにまたがる新規作成・構成変更は、事前に計画を提示する。
 - `_tasks/` 内のタスクファイル・advisory ログ、および `_ideas/` 内の草案・作業メモで後続対応が不要になったものは、同階層の `.archive/` フォルダへ移動して棚卸しすること（センシティブな内容は `.private/` を使う）。`.gitignore` の `*.archive/` / `*.private/` パターンで git 管理外となる。判断基準: 最新ログで完了確認済み・後続タスクなし・他ファイルから直接参照されていない。
 
 ---
