@@ -72,7 +72,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from src.utils import build_run_output_dir, extract_char_name  # noqa: E402
+from src.utils import build_run_output_dir, content_policy, extract_char_name  # noqa: E402
 from src.pipeline.prompt_refiner import refine_prompt_dual, generate_random_scene  # noqa: E402
 from src.pipeline.tripo_review import DESCRIPTION as TRIPO_DESCRIPTION, check_first_final
 from src.pipeline.db_collector import collect_character_data  # noqa: E402
@@ -123,6 +123,7 @@ class MultiCharPipelineResult:
     stage5_checks: dict[str, list[str]] = field(default_factory=dict)   # 完成画像ごとの、体数・識別要素の取り違え・配色の指摘
     stage5_unverified: dict[str, str] = field(default_factory=dict)  # 合同の完成画像ごとの検査未完理由
     input_images: list[dict] = field(default_factory=list)   # 依頼者が渡した入力画像の記録 (役割・出所・渡したステージ)
+    content_screening: dict | None = None   # 原著作者のガイドラインの禁止事項の判定 (src/utils/content_policy.py)
     status: str = "pending"
     errors: list[str] = field(default_factory=list)
     elapsed_seconds: float = 0.0
@@ -142,6 +143,7 @@ class PipelineResult:
     stage4_paths: dict[str, list[str]] = field(default_factory=dict)
     stage5_paths: dict[str, list[str]] = field(default_factory=dict)
     input_images: list[dict] = field(default_factory=list)   # 依頼者が渡した入力画像の記録 (役割・出所・渡したステージ)
+    content_screening: dict | None = None   # 原著作者のガイドラインの禁止事項の判定 (src/utils/content_policy.py)
     status: str = "pending"
     errors: list[str] = field(default_factory=list)
     elapsed_seconds: float = 0.0
@@ -247,6 +249,7 @@ def plan_pipeline(
     skip_canva: bool = False,
     tripo_check: bool = True,
     field_overrides: dict[str, str] | None = None,
+    permits: "list[str] | None" = None,
 ) -> dict:
     """生成せずに、実行される内容（プロンプトの土台と、役割の付いた画像の一覧）を返す。dry_run が使う。
 
@@ -314,6 +317,7 @@ def plan_pipeline(
             character = {
                 "num": num, "form": form, "name": extract_char_name(record, fallback=f"#{_fmt_num(num)}"),
                 "ai_training_gate": gate, "state": state, "state_names": state_names(record),
+                "content_restrictions": _plan_restriction(work_key, permits),
                 "costume": costume, "costume_names": costume_names(num, work_key),
                 "free_costume_note": "" if costume in costume_names(num, work_key) else costume,
                 "base_prompt": prompt, "field_overrides": overrides,
@@ -358,6 +362,7 @@ def plan_pipeline(
             characters.append({
                 "num": num, "form": form, "name": extract_char_name(record, fallback=f"#{_fmt_num(num)}"),
                 "ai_training_gate": gate,
+                "content_restrictions": _plan_restriction(work_key, permits),
                 "state": state, "state_names": state_names(record),
                 "costume": costume, "costume_names": costume_names(num, work_key),
                 "free_costume_note": free_costume,
@@ -435,6 +440,52 @@ def _quick_edit_prompt(
     return "\n\n".join(block for block in blocks if block)
 
 
+def _plan_restriction(work_key: str, permits: "list[str] | None") -> dict | None:
+    """dry_run に出す、作品の制限（許可の名前もここで確かめる。外せない名前は ValueError）。"""
+    content_policy.check_permits(permits, [work_key])
+    return content_policy.for_work(work_key, permits or [], content_policy.load())
+
+
+def _screen_content(result: Any, records: list[dict], permits: "list[str] | None", *, scene: str = "",
+                    style: str = "", composition: str = "", background: str = "", costume: str = "",
+                    revisions: "str | list[str] | None" = None, inputs: "list[dict] | None" = None,
+                    field_overrides: "dict[str, str] | None" = None) -> bool:
+    """画像を生成する前に、依頼の内容が原著作者のガイドラインの禁止事項に当たらないかを判定する。
+
+    当たる、または判定できなければ ``result`` を failed にして True を返す（呼び出し側は記録して終える）。
+    上流に宣言が無い版では何もしない。
+    """
+    from src.utils.iterate import parse_revisions
+
+    names = "、".join(f"{extract_char_name(r, fallback='?')}（{r.get('work_key')}）" for r in records)
+    requests = [f"描くキャラクター: {names}"]
+    for label, value in (("場面", scene), ("画風", style), ("構図", composition), ("背景", background),
+                         ("衣装", costume)):
+        if value:
+            requests.append(f"{label}: {value}")
+    # キャラクターごとの状態・衣装の指定（合同の states、軽い加筆の state など。レコードの _selection に入る）
+    for record in records:
+        selection = record.get("_selection") or {}
+        name = extract_char_name(record, fallback="?")
+        for label, value in (("状態", selection.get("state_note") or selection.get("state")),
+                             ("衣装", selection.get("costume_note") or selection.get("costume"))):
+            if value:
+                requests.append(f"{name} の{label}: {value}")
+    requests += [f"{key} の指定: {value}" for key, value in (field_overrides or {}).items() if value]
+    items = parse_revisions(revisions) if isinstance(revisions, str) else list(revisions or [])
+    requests += [f"修正指示: {item}" for item in items]
+    requests += [f"入力画像の説明: {image['note']}" for image in inputs or [] if image.get("note")]
+    try:
+        content_policy.check_permits(permits, [r.get("work_key") for r in records])
+        result.content_screening = content_policy.screen_request(records, requests)
+    except ValueError as err:
+        result.status = "failed"
+        result.errors.append(str(err))
+        print(f"[ERROR] {err}")
+        return True
+    return False
+
+
 def run_quick_edit(
     num: int | str,
     form: str = "corefolder",
@@ -447,6 +498,7 @@ def run_quick_edit(
     state: str = "",
     field_overrides: dict[str, str] | None = None,
     tripo_check: bool = True,
+    permits: "list[str] | None" = None,
 ) -> "PipelineResult":
     """軽い加筆: 起点の絵を 1 回だけ編集し、完成画像 1 枚を新しい実行フォルダー (``_iterN``) に保存する。
 
@@ -478,7 +530,8 @@ def run_quick_edit(
         _save_summary(pipeline_dir, result, start_time)
         return result
 
-    with character_selection({(work_key, num): {"state": state, "costume": costume}}):
+    with character_selection({(work_key, num): {"state": state, "costume": costume}}), \
+            content_policy.permits_scope(permits):
         record = find_character(num, work_key)
         if record is None:
             return _fail(f"キャラクター #{num} ({work_key}) が見つかりません。")
@@ -503,6 +556,10 @@ def run_quick_edit(
         revision_items = parse_revisions(revisions) if isinstance(revisions, str) else list(revisions or [])
         reused = _previous_base_prompt(source) if source else ""
         overrides = field_overrides or {}
+        if _screen_content(result, [record], permits, costume=costume, revisions=revision_items, inputs=inputs,
+                           field_overrides=overrides):
+            _save_summary(pipeline_dir, result, start_time)
+            return result
         prompt = reused or build_gemini_prompt(
             record, form, scene=_KEEP_SCENE, field_overrides=overrides,
         )["prompt"]
@@ -555,7 +612,8 @@ def run_image_pipeline(*args: Any, state: str = "", **kwargs: Any) -> "PipelineR
     params = bound.arguments
     # 指定は、本体が検索に使うのと同じ（作品コード付きのバッジを解決した）番号と作品キーに結び付ける
     num, _, work_key = resolve_target(params["num"], params["form"], params["work_key"])
-    with character_selection({(work_key, num): {"state": state, "costume": params["costume"]}}):
+    with character_selection({(work_key, num): {"state": state, "costume": params["costume"]}}), \
+            content_policy.permits_scope(params.get("permits")):
         if params["costume"] in costume_names(num, work_key):
             params["costume"] = ""      # DB にある衣装は部位別仕様で描く。自由な衣装差分として LLM へ渡さない
         note = ((find_character(num, work_key) or {}).get("_selection") or {}).get("state_note")
@@ -584,6 +642,7 @@ def _run_image_pipeline(
     reference_confirmation: "Callable[[dict], bool | None] | None" = None,
     images: "list[dict] | str | None" = None,
     tripo_check: bool = True,
+    permits: "list[str] | None" = None,
 ) -> PipelineResult:
     """画像生成パイプライン全体 (Stage 1→2→3→4→5) を実行する。
 
@@ -682,6 +741,12 @@ def _run_image_pipeline(
         scene = generate_random_scene(_pre_record, form) or ""
         if scene:
             print(f"[Stage1] シーン: {scene} (自動生成)")
+    # 自動の場面も含めて、画像を生成する前にガイドラインの禁止事項に当たらないかを判定する
+    if _screen_content(result, [_pre_record], permits, scene=scene, style=style, composition=composition,
+                       background=background, costume=costume, revisions=revisions, inputs=inputs,
+                       field_overrides=field_overrides):
+        _save_summary(pipeline_dir, result, start_time)
+        return result
 
     prompts = refine_prompt_dual(
         _pre_record, form,
@@ -1135,7 +1200,7 @@ def run_combined_pipeline(*args: Any, states: "list[str] | None" = None, **kwarg
         raise ValueError("states の件数が nums のキャラクター数より多くなっています。")
     chosen += [""] * (len(nums) - len(chosen))
     selection = {(work_key, num): {"state": state, "costume": params["costume"]} for num, state in zip(nums, chosen)}
-    with character_selection(selection):
+    with character_selection(selection), content_policy.permits_scope(params.get("permits")):
         if any(params["costume"] in costume_names(num, work_key) for num in nums):
             params["costume"] = ""      # DB にある衣装は部位別仕様で描く。自由な衣装差分として LLM へ渡さない
         return _run_combined_pipeline(*bound.args, **bound.kwargs)
@@ -1161,6 +1226,7 @@ def _run_combined_pipeline(
     reference_confirmation: "Callable[[dict], bool | None] | None" = None,
     images: "list[dict] | str | None" = None,
     tripo_check: bool = True,
+    permits: "list[str] | None" = None,
 ) -> MultiCharPipelineResult:
     """複数キャラクターを 1 枚に合同生成するパイプライン (Stage 1→2→3→4→5)。
 
@@ -1288,6 +1354,11 @@ def _run_combined_pipeline(
         scene = generate_random_scene(records[0], forms_map[nums[0]]) or ""
         if scene:
             print(f"[Stage1] シーン: {scene} (先頭キャラから自動生成)")
+    if _screen_content(result, records, permits, scene=scene, style=style, composition=composition,
+                       background=background, costume=costume, revisions=revisions, inputs=inputs,
+                       field_overrides=field_overrides):
+        _save_summary(pipeline_dir, result, start_time)
+        return result
 
     per_char_prompts: dict[int | str, dict] = {}
     for rec in records:
@@ -1925,6 +1996,13 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--permit", action="append", default=[], metavar="項目",
+        help=(
+            "原著作者のガイドラインで「許可が必要」な項目のうち、原著作者の許可を得たもの（項目名。繰り返して指定）。\n"
+            "生成前の判定とプロンプトの禁止事項から外す。禁止の項目は外せない。"
+        ),
+    )
+    parser.add_argument(
         "--images", default=None, metavar="JSON|FILE",
         help=(
             "依頼者が渡す入力画像。JSON の配列か、それを書いた .json ファイル。\n"
@@ -2086,6 +2164,7 @@ def main() -> None:
                 states=[cp.get("state", args.state) for cp in char_params],
                 iterate_from=args.iterate_from, revisions=args.revisions, images=args.images, out_dir=args.out,
                 quick=args.quick, skip_canva=args.skip_canva, tripo_check=args.tripo_check, field_overrides=first.get("field_overrides") or field_override,
+                permits=args.permit,
             )
         except ValueError as err:
             print(f"[ERROR] {err}")
@@ -2105,6 +2184,7 @@ def main() -> None:
             out_dir=args.out, iterate_from=args.iterate_from, revisions=args.revisions, images=args.images,
             costume=cp.get("costume", args.costume), state=cp.get("state", args.state),
             field_overrides=cp.get("field_overrides") or field_override, tripo_check=args.tripo_check,
+            permits=args.permit,
         )
         print(f"\n[完了] ステータス: {result.status}")
         for err in result.errors:
@@ -2134,6 +2214,7 @@ def main() -> None:
             revisions=args.revisions,
             rough_provider=args.rough_provider,
             images=args.images,
+            permits=args.permit,
         )
         print(f"\n[完了] ステータス: {result.status}")
         if result.scene_used:
@@ -2180,6 +2261,7 @@ def main() -> None:
             iterate_from=args.iterate_from,
             revisions=args.revisions,
             images=args.images,
+            permits=args.permit,
         )
         nums_label = "+".join(f"#{_fmt_num(n)}" for n in res.nums)
         scene_preview = (res.scene_used[:24] + "...") if len(res.scene_used) > 24 else res.scene_used

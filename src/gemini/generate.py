@@ -37,6 +37,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
+from src.utils import content_policy  # noqa: E402
 from src.utils import (  # noqa: E402
     apply_generation_gate,
     build_gemini_prompt,
@@ -380,6 +381,10 @@ def generate_image(
                 prompt_text += "\n" + spec
     if _no_text_suffix not in prompt_text:
         prompt_text = prompt_text + _no_text_suffix
+    # 原著作者のガイドラインの禁止事項 (prompt_override でも維持)
+    content_block = content_policy.prompt_block(content_policy.restriction_for(record))
+    if content_block and content_block not in prompt_text:
+        prompt_text += "\n" + content_block
     ref_url = data["reference_image_url"]
     ref_urls = data.get("reference_image_urls") or []
     ref_locals = data.get("reference_local_paths") or []
@@ -470,6 +475,7 @@ def generate_image(
             ),
             "record_capabilities": collect_record_capabilities(record, form=form),
             "ai_training_gate": ai_gate,
+            "content_restrictions": content_policy.restriction_for(record),
         },
     )
     print(f"[INFO] ログ: {log_paths['meta']}")

@@ -21,7 +21,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from src.utils import find_character  # noqa: E402
+from src.utils import content_policy, find_character  # noqa: E402
 from src.utils.dataset import (  # noqa: E402
     collect_reference_images,
     extract_char_name,
@@ -155,6 +155,7 @@ def _build_character_spec(record: dict, form: str) -> dict:
         "char_name": extract_char_name(record),
         "work_title": work_title(record),
         "char_num": record_num(record),
+        "content_policy_line": content_policy.inspection_line(content_policy.restriction_for(record)),
     }
 
 
