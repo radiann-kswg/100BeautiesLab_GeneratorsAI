@@ -118,6 +118,8 @@ NumberTales 以外の作品は `num{NNN}` の位置に作品内の識別子が�
 | `reference_urls`        | プロンプトに含めた参照画像 URL リスト                                                  |
 | `reference_local_paths` | 実バイトを添付したローカル画像パスリスト (Gemini Part.from_bytes / OpenAI images.edit) |
 | `record_capabilities`   | キャラ/形態の AI ヒント有無、衣装語フィルタ前後件数、DB 画像存在チェック等             |
+| `ai_training_gate`      | AI 学習/生成オプトアウト・ゲートの判定 ([`usage-generation.md`](usage-generation.md) の 1-1) |
+| `content_restrictions`  | プロンプトに足した、原著作者のガイドラインの禁止事項 ([`usage-generation.md`](usage-generation.md) の 1-2)。`work_key` / `group_ja`（ガイドラインの列）/ `violations`（全作品共通の違反行為）/ `restricted[]`（`label_ja` / `label_en` / `raw` / `kind`: `prohibited` / `permit_required` / `see_notes`）/ `permitted`（依頼者が `--permit` で外した項目）/ `notes`（関係する注釈）。上流に宣言が無い版では `null`。2026-11-30 以前のログには無い |
 | ↳ `character_badge`     | 参照画像の同定に使ったインデックスバッジ。`Num` と一致しないキャラがある (`2-alt` → `2B`) |
 | `status`                | `"ok"` / `"failed"` / `"partial"`                                                      |
 | `results[]`             | 各生成ファイルの結果。失敗時は `status: "failed"` + 簡易メッセージ                     |
@@ -248,6 +250,7 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_nums{AAA}_{BBB}/
 | `stage5_unverified` | 合同清書の検査が未完了、または人物の配色比較に必要な検査済み単体画像がない場合に、完成画像のパスごとに理由を記録。画像は保存し、実行は `partial`。MCP の実行ログでは `stages.stage5.unverified` |
 | `stage5_checks`    | 合同のみ。実行フォルダーからの相対パスごとの、体数の誤り、識別要素 (番号・ラベル・タグなど) が持ち主以外のキャラクターに描かれていた指摘、単体レンダーと色相が明らかに違う部位 (「配色: 〜」) の指摘。問題が無ければ空。直しは行わない |
 | `stage1_prompts`   | シーン / キャラ名 / `iterate_from` + `revisions` (i2i 時)。通常生成の `gemini_refinement` は Gemini テキスト加工の結果（合同は DB の Num ごとの辞書）。軽い加筆は `quick: true` と `prompt_source` |
+| `content_screening` | 生成前の、原著作者のガイドラインの禁止事項の判定 ([`usage-generation.md`](usage-generation.md) の 1-2)。通ったときは `requests`（判定に渡した依頼の内容）/ `hits`（空）/ `permitted`（`--permit` で外した項目）/ `restrictions`（作品ごとの制限。形は `run_meta.json` の `content_restrictions` と同じ）。上流に宣言が無い版では `null`。当たった・判定できなかったときは生成せず、`status: "failed"` と `errors` に理由（当たった項目、または判定の失敗）を残し、`content_screening` は `null` のまま。2026-11-30 以前のログには無い |
 | `input_images`     | 依頼者が渡した入力画像の記録 (`role` / `note` / `provenance` / `source` / `bytes` / `width` / `height` / `sha256` / `stages` / `grayscale` / `file`) |
 | `status`           | `"ok"` / `"failed"` / `"partial"`                                                           |
 | `errors`           | 各 Stage のエラー要旨                                                                        |

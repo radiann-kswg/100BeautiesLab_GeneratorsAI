@@ -227,6 +227,7 @@ PowerShell で `npm test` が解決できない環境では `npm.cmd test` を�
 
 - Stage 4 の初回検査・修正後再検査が未完了のラフは `stage4_paths.unverified` に記録する。清書候補と分割 CLI の再開方法は [出力とログ](docs/output-and-logs.md) を参照。
 - 合同清書の検査・人物別の配色比較が完了しなかった場合は、完成画像ごとに `stage5_unverified` へ理由を記録する。
+- 原著作者のガイドラインの禁止事項は、生成ごとの `run_meta.json` の `content_restrictions`（プロンプトに足した制限）と、`pipeline_summary.json` の `content_screening`（生成前の判定）に残す。上流に宣言が無い版ではどちらも `null`。判定で当たった・判定できなかった実行は生成せず `status: "failed"` と `errors` に理由を残す（[出力とログ](docs/output-and-logs.md)）。
 
 ### Stage 2 のデザイン参照と確認待ち
 
