@@ -1,6 +1,6 @@
 # 生成画像と創作DBの照合（2026年11月21日）
 
-11月19〜20日（JST）に共有の出力フォルダーへ保存された完成画像18枚を目視した。GeneratorsAI は3実行8枚、ShapeChangerAI は10実行10枚。照合先は11月21日版の CreationsAI データセット（創作DB `09b475e4`）の形態別 AIHints、AppearanceDetail、TailsUnit と、対象の公式設定画。番号は文字・装着部位・個数まで比較し、隠れた尾や瞳は判定を保留した。日付の後の6桁は画像を特定するファイル名の値。[Drive の出力フォルダー](https://drive.google.com/drive/folders/16IcZF93OXnp9qRrFLBxw2yGuOilijClf)・[照合したDB版](../_creations-ai/ai-dataset/build-info.json)
+11月19〜20日（JST）に共有の出力フォルダーへ保存された完成画像18枚を目視した。GeneratorsAI は3実行8枚、ShapeChangerAI は10実行10枚。照合先は11月21日版の CreationsAI データセット（創作DB `09b475e4`）の形態別 AIHints、AppearanceDetail、TailsUnit と、対象の公式設定画。番号は文字・装着部位・個数まで比較し、隠れた尾や瞳は判定を保留した。日付の後の6桁は画像を特定するファイル名の値。Drive の出力フォルダー（URL はリポジトリに書かない）・[照合したDB版](../_creations-ai/ai-dataset/build-info.json)
 
 ## GeneratorsAI
 
