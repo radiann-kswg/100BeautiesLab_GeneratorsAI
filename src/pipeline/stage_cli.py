@@ -618,16 +618,23 @@ def cmd_stage5(args: argparse.Namespace) -> None:
                 " 先に各キャラの stage3/stage4 を実行してください。"
             )
 
-        composition_prompt = _build_multi_char_composition_prompt(
-            records, {n: state["form"] for n in state["nums"]}, state.get("scene", "")
-        )
         from src.pipeline.design_reference import design_reference_block
-        for ch in state["chars"].values():
-            if ch.get("spec", {}).get("design_reference"):
-                composition_prompt += "\n" + design_reference_block(ch["spec"]["design_reference"])
+
+        def joint_prompt(has_guide: bool) -> str:
+            text = _build_multi_char_composition_prompt(
+                records, {n: state["form"] for n in state["nums"]}, state.get("scene", ""),
+                has_comp_rough=has_guide,
+            )
+            for ch in state["chars"].values():
+                if ch.get("spec", {}).get("design_reference"):
+                    text += "\n" + design_reference_block(ch["spec"]["design_reference"])
+            return text
+
         findings = {path: issues for ch in state["chars"].values()
                     for path, issues in ch.get("stage4", {}).get("findings", {}).items()}
-        composition_prompt += final_review.rough_findings(bests, findings)
+        composition_prompt = joint_prompt(False) + final_review.rough_findings(bests, findings)
+        # 描き直しは修正する清書を参照1（構図ガイド）に、各キャラクターを参照2以降に添付する
+        retry_prompt = joint_prompt(True) + final_review.rough_findings(bests, findings, start=2)
         synth_dir = run_dir / "stage5_final" / "synth"
         synth = _compose_multi_char(
             records[0], state["form"],
@@ -650,7 +657,7 @@ def cmd_stage5(args: argparse.Namespace) -> None:
                    for ch in characters]
         renders = [next(iter(_as_paths(ch.get("stage4", {}).get("inspected_passed"))), None) for ch in characters]
         synth = _review_joint_finals(
-            synth, members, renders, bests, run_dir, state["work_key"], composition_prompt, s5,
+            synth, members, renders, bests, run_dir, state["work_key"], retry_prompt, s5,
             scene=state.get("scene", ""),
         )
         finished = finish_canva(synth, cast, run_dir / "stage5_final", state["work_key"], skip_canva)

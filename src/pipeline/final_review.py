@@ -9,7 +9,7 @@ from beauty_review.final import FinalReview
 from beauty_review.measure import joint_tail_counts, measure
 
 from src.pipeline import correction_generator as correction
-from src.utils.dataset import extract_char_name, number_only_on_other_form, record_num
+from src.utils.dataset import extract_char_name, form_number_marks, number_only_on_other_form, record_num
 
 
 @dataclass
@@ -20,8 +20,8 @@ class Member:
     prompts: dict
 
 
-def rough_findings(roughs: list[Path], findings: dict[str, list[str]]) -> str:
-    lines = [f"- 参照{index}: {issue}" for index, path in enumerate(roughs, 1)
+def rough_findings(roughs: list[Path], findings: dict[str, list[str]], start: int = 1) -> str:
+    lines = [f"- 参照{index}: {issue}" for index, path in enumerate(roughs, start)
              for issue in findings.get(str(path), [])]
     return "\n\n[参照ラフに残った指摘 — 清書で直す部位]\n" + "\n".join(lines) if lines else ""
 
@@ -67,7 +67,9 @@ def _inspect(image, members, renders, scene, markup):
                              if isinstance(item, dict) and str(item.get("text", "")).strip() == marking]
                 if positions and number_only_on_other_form(member.record, member.form):
                     analysis["violations"].append(f"番号: この形態では隠れている番号 {marking} が見える")
-                elif len(positions) > 1:
+                # 原典が表示箇所を指定するキャラクター（666 の光輪・ブローチ・翼など）は複数箇所がありうるので、
+                # 数え上げでは重複を判定せず、原典の指定を受け取る人物別の検査に任せる
+                elif len(positions) > 1 and not form_number_marks(member.record, member.form):
                     analysis["violations"].append(f"番号: {marking} が {'、'.join(positions)} に重複")
         for field in ("violations", "missing", "composition_issues"):
             for issue in analysis.get(field, []):

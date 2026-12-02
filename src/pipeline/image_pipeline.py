@@ -1189,8 +1189,9 @@ def _compose_multi_char(
 
 def _review_joint_finals(
     images: list[Path], members: list[final_review.Member], renders: list[Path | None],
-    roughs: list[Path], run_dir: Path, work_key: str, composition_prompt: str, log: dict, *, scene: str = "",
+    roughs: list[Path], run_dir: Path, work_key: str, retry_prompt: str, log: dict, *, scene: str = "",
 ) -> list[Path]:
+    """清書を検査し、描き直す。retry_prompt は、修正する清書を参照1・``roughs`` を参照2以降とした合成指示。"""
     records = [member.record for member in members]
     details = [member.spec.get("detail_reference_paths", []) for member in members]
 
@@ -1204,7 +1205,7 @@ def _review_joint_finals(
         labels[str(original)] = "修正する清書（構図・人物の配置を維持する基準）"
         official_refs = [str(path) for member in members for path in inspection_references(member.prompts)]
         detail_refs = official_refs + [path for group in details for path in group]
-        prompt = instructions if method == "side_edit" else instructions + "\n\n" + composition_prompt
+        prompt = instructions if method == "side_edit" else instructions + "\n\n" + retry_prompt
         return _compose_multi_char(
             records[0], members[0].form, references, prompt, run_dir / "stage5_final" / "retry",
             work_key, count=1, detail_refs=detail_refs, ref_labels=labels,
@@ -1681,16 +1682,23 @@ def _run_combined_pipeline(
     for plan_index, (guide, synth_count) in enumerate(plans):
         if plan_index:
             time.sleep(float(os.environ.get("GEMINI_IMAGE_SLEEP", "6")))   # レートリミット対策 (同じガイドの中は合成側で待つ)
-        composition_prompt = _build_multi_char_composition_prompt(
-            records, forms_map, scene, has_comp_rough=guide is not None,
-            ref_offset=sum(1 for image in _input_images.for_stage(inputs, 5) if image["kind"] != "reference"),
+        def joint_prompt(has_guide: bool, ref_offset: int = 0) -> str:
+            text = _build_multi_char_composition_prompt(
+                records, forms_map, scene, has_comp_rough=has_guide, ref_offset=ref_offset,
+            )
+            text += "\n".join(
+                design_reference_block(char_data_map[n]["spec"]["design_reference"]) for n in nums
+            )
+            return _append_revision_instructions(text, revisions)
+
+        composition_prompt = joint_prompt(
+            guide is not None,
+            sum(1 for image in _input_images.for_stage(inputs, 5) if image["kind"] != "reference"),
         )
-        composition_prompt += "\n".join(
-            design_reference_block(char_data_map[n]["spec"]["design_reference"]) for n in nums
-        )
-        composition_prompt = _append_revision_instructions(composition_prompt, revisions)
         roughs = ([guide] if guide else []) + per_char_best
         composition_prompt += final_review.rough_findings(roughs, stage4_findings)
+        # 描き直しは修正する清書を参照1（構図ガイド）に、各キャラクターを参照2以降に添付する
+        retry_prompt = joint_prompt(True) + final_review.rough_findings(per_char_best, stage4_findings, start=2)
         rendered = _compose_multi_char(
             records[0], primary_form,
             char_renders=roughs,
@@ -1708,7 +1716,7 @@ def _run_combined_pipeline(
         )
         synth_images += _review_joint_finals(
             rendered, members, per_char_inspected, per_char_best, pipeline_dir,
-            work_key, composition_prompt, stage5_log, scene=scene,
+            work_key, retry_prompt, stage5_log, scene=scene,
         )
     _record_final_review(result, stage5_log)
     print(f"[Stage5] done - {len(synth_images)} 枚合成完了")

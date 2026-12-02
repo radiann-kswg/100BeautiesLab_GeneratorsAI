@@ -1,4 +1,6 @@
 import pytest
+import json
+from argparse import Namespace
 
 from src.mcp_server import server
 from src.pipeline import correction_generator as correction, final_generator, final_review, image_pipeline
@@ -98,3 +100,47 @@ def test_mcp_reports_joint_stage4_and_stage5_details(tmp_path, monkeypatch):
     assert response["stage_summary"]["stage4"]["count"] == 2
     assert response["stage5_inspection"] == result.stage5_inspection
     assert response["stage5_retries"] == result.stage5_retries
+
+
+@pytest.mark.parametrize("official_marks", [[], [{"MarkPosition_EN": "halo, brooch, and wings"}]])
+def test_counted_duplicate_numbers_respect_official_locations(tmp_path, monkeypatch, official_marks):
+    original = tmp_path / "first.png"
+    member = final_review.Member({"data": {"Num": 666}}, "corefolder", {}, {})
+    counted = dict(_COUNTED, numbers=[{"text": "666", "position": "光輪"}, {"text": "666", "position": "翼"}])
+    monkeypatch.setattr(correction, "_analyze_rough_with_openai", lambda *_, **_kw: dict(_CLEAN))
+    monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: counted)
+    monkeypatch.setattr(final_review, "form_number_marks", lambda *_: official_marks)
+    log = {}
+    final_review.review_images([original], [member], tmp_path, log, lambda *_: [])
+    # 原典が複数箇所を指定するなら重複とせず、描き直しも走らせない
+    assert bool(log.get("stage5_retries")) is not official_marks
+
+
+def test_joint_redraw_puts_the_final_first_and_uses_the_matching_prompt(tmp_path, monkeypatch):
+    from src.pipeline import stage_cli
+    original, render = tmp_path / "joint.png", tmp_path / "render.png"
+    members = [final_review.Member({"data": {"Num": n}}, "corefolder", {}, {}) for n in (25, 52)]
+    calls = []
+    monkeypatch.setattr(image_pipeline, "_compose_multi_char",
+                        lambda _rec, _form, refs, prompt, *_a, **_kw: calls.append((refs, prompt)) or [])
+    monkeypatch.setattr(final_review, "review_images",
+                        lambda images, _m, _d, _log, redraw, **_kw: redraw(images[0], "redraw", "直す") and [])
+    image_pipeline._review_joint_finals([original], members, [None, None], [render], tmp_path,
+                                        "#Works_NumberTales", "RETRY", {})
+    (refs, prompt), = calls
+    assert refs == [original, render] and prompt.endswith("RETRY")
+
+    # 分割 CLI は構図ガイド無しで合成するが、描き直しには清書を参照1にしたプロンプトを渡す
+    chars = {str(n): {"record": {"data": {"Num": n}}, "best": [str(render)], "spec": {}} for n in (25, 52)}
+    state = {"mode": "combined", "nums": [25, 52], "form": "corefolder",
+             "work_key": "#Works_NumberTales", "chars": chars, "stages_done": []}
+    (tmp_path / "pipeline_state.json").write_text(json.dumps(state), encoding="utf-8")
+    seen = {}
+    monkeypatch.setattr(stage_cli, "_compose_multi_char",
+                        lambda *_a, **kw: seen.update(first=kw["composition_prompt"]) or [original])
+    monkeypatch.setattr(stage_cli, "_review_joint_finals",
+                        lambda synth, *args, **_kw: seen.update(retry=args[5]) or [])
+    monkeypatch.setattr(stage_cli, "finish_canva", lambda *_a, **_kw: {})
+    stage_cli.cmd_stage5(Namespace(run_dir=str(tmp_path), count=1))
+    assert "構図ガイド" not in seen["first"]
+    assert "参照1 (構図ガイド)" in seen["retry"] and "- 参照2: #025 " in seen["retry"]
