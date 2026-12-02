@@ -1103,7 +1103,7 @@ def _comp_rough_variant_note(index: int, composition: str = "") -> str:
 
 def _checked_guides(comp_rough_paths: list[Path | tuple[Path, int]], joint_cast: list[tuple[dict, str]],
                     renders: list[Path], redraw=None) -> list[Path]:
-    """構図ラフのうち、体数と識別要素の持ち主が合っているものを、合成のガイドとして返す。
+    """構図ラフのうち、体数と識別要素の持ち主と、片側の特徴の左右が合っているものを、合成のガイドとして返す。
 
     2026-11-20 の合同では、顔が 3 つある構図ラフや、札の付け先を取り違えた構図ラフがあった。
     ``redraw`` (構図ラフの番号と指摘を受け、描き直した画像を返す関数) を渡すと、指摘のあった構図ラフを
@@ -1115,7 +1115,8 @@ def _checked_guides(comp_rough_paths: list[Path | tuple[Path, int]], joint_cast:
             candidate, variant = entry
         else:
             candidate, variant = entry, index
-        mixing = check_joint_identity_mixing(candidate, joint_cast, renders=renders)
+        # 左右も見る。反転した構図ガイドを清書がそのまま写した（2026-12-02 の 25・52 の合同）
+        mixing = check_joint_identity_mixing(candidate, joint_cast, renders=renders, laterality=True)
         found = mixing["mixed"]
         if not mixing["skipped"] and not found:
             guides.append(Path(candidate))
@@ -1130,7 +1131,7 @@ def _checked_guides(comp_rough_paths: list[Path | tuple[Path, int]], joint_cast:
             print(f"  [WARN] Stage5: 構図ラフ {Path(candidate).name} の描き直しに失敗: {type(err).__name__}: {err}")
             continue
         for retry in redrawn:
-            again = check_joint_identity_mixing(retry, joint_cast, renders=renders)
+            again = check_joint_identity_mixing(retry, joint_cast, renders=renders, laterality=True)
             if not again["skipped"] and not again["mixed"]:
                 guides.append(Path(retry))
                 print(f"  [Stage5] 描き直した構図ラフ {Path(retry).name} をガイドに使います")

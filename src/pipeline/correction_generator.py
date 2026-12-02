@@ -104,9 +104,18 @@ def _ask_openai_json(system: str, content: list[dict], *, max_tokens: int = 400)
     return json.loads(choice.message.content or "null")
 
 
+def _one_sided_lines(record: dict, form: str) -> list[str]:
+    """部位の仕様のうち、本人の片側だけにある特徴（番号・腕章など）の行。"""
+    from src.utils.dataset import _format_appearance_detail_entry, appearance_details_for_form
+
+    return [_format_appearance_detail_entry(entry) for entry in appearance_details_for_form(record, form)
+            if str(entry.get("Laterality") or "").endswith(("Left", "Right"))]
+
+
 def check_joint_identity_mixing(image_path: "Path | str", characters: "list[tuple[dict, str]]", ask=None,
                                 renders: "list[Path | str | None] | None" = None,
-                                *, official_basis: "list[Path | None] | None" = None) -> dict:
+                                *, official_basis: "list[Path | None] | None" = None,
+                                laterality: bool = False) -> dict:
     """合同の絵 (構図ラフ・完成画像) で、体数が合っているか、識別要素が持ち主以外のキャラクターに
     描かれていないかを OpenAI Vision で見る。
 
@@ -114,9 +123,11 @@ def check_joint_identity_mixing(image_path: "Path | str", characters: "list[tupl
     ``renders`` は characters と同じ順の、検査を通った単体レンダー。渡すと配色の基準として添付し、
     髪・尾・首輪などの色相が明らかに違う部位も指摘させる (合成で尾や首輪の色が変わることがある)。
     ``official_basis`` は、検査済みレンダーが読めない人物の公式設定画。使用したファイル名を記録する。
+    ``laterality=True`` は、片側だけの特徴が本人の正しい側にあるかも見て「左右反転: 〜」を挙げさせる（構図ガイド用。
+    清書の左右は人物別の検査が見る）。2026-12-02 の合同では、25 だけが反転した構図ガイドを清書がそのまま写した。
     ``ask`` はテスト用の差し替え口 (system と content を受け、JSON の dict を返す)。
     """
-    from src.utils.dataset import extract_char_name
+    from src.utils.dataset import LATERALITY_RULE, extract_char_name
 
     loaded = load_reference_bytes(Path(image_path)) if Path(image_path).is_file() else None
     if loaded is None or (ask is None and not os.environ.get("OPENAI_API_KEY")):
@@ -156,6 +167,13 @@ def check_joint_identity_mixing(image_path: "Path | str", characters: "list[tupl
     user = mixing_prompt(listed, len(characters), has_colour_basis=bool(basis))
     if used_official:
         user += "\n公式設定画を配色の基準にするときは、同じ設定画に別形態が描かれていても、ラベルに示す対象形態だけを比較する。"
+    sided = [f"- {extract_char_name(record)}: {line[2:]}" for record, form in characters
+             for line in _one_sided_lines(record, form)] if laterality else []
+    if sided:
+        user += ("\n\n[片側の特徴の左右]\n" + LATERALITY_RULE + "\n".join(sided)
+                 + "\n各キャラクターの片側の特徴が本人の正しい側にあるかも見る。逆なら mixed に「左右反転: <名前> の <部位>、"
+                 "本人の正しい側、この絵での向き、現在の画面位置→正しい画面位置」を入れる。"
+                 "向きが判別できないもの、隠れて見えないものは挙げない。")
     content = [{"type": "text", "text": user}, {"type": "image_url", "image_url": {
         "url": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"}}]
     for label, (render_raw, render_mime) in basis:
