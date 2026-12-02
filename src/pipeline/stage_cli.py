@@ -85,7 +85,7 @@ from src.pipeline.design_reference import (  # noqa: E402
     add_design_reference, ReferenceConfirmationRequired, ReferenceCancelled,
 )
 from src.pipeline.rough_generator import generate_rough_images  # noqa: E402
-from src.pipeline.correction_generator import correct_rough_images  # noqa: E402
+from src.pipeline.correction_generator import correct_rough_images, rough_order  # noqa: E402
 from src.pipeline.final_generator import finish_canva, generate_final_images  # noqa: E402
 from src.pipeline.image_pipeline import (  # noqa: E402
     _append_revision_instructions,
@@ -490,7 +490,8 @@ def _record_stage4_batch(s4: dict, corrected: dict, selected: list[str]) -> None
                 bucket.append(p)
     findings = s4.setdefault("findings", {})
     findings.update(corrected.get("findings", {}))
-    s4["all"] = sorted(dict.fromkeys([*s4["passed"], *s4["corrected"]]), key=lambda p: len(findings.get(p, ())))
+    # 通しの実行と同じ並べ方（左右の反転が残るラフを後ろへ）。先頭が合同の清書の参照になる
+    s4["all"] = sorted(dict.fromkeys([*s4["passed"], *s4["corrected"]]), key=rough_order(findings))
     inspected = s4.setdefault("inspected_passed", [])
     inspected.extend(p for p in _as_strs(corrected.get("inspected_passed")) if p not in inspected)
     processed = [p for p in s4.get("_processed_rough", []) if p not in selected]

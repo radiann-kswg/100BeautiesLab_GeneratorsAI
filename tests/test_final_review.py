@@ -144,3 +144,42 @@ def test_joint_redraw_puts_the_final_first_and_uses_the_matching_prompt(tmp_path
     stage_cli.cmd_stage5(Namespace(run_dir=str(tmp_path), count=1))
     assert "構図ガイド" not in seen["first"]
     assert "参照1 (構図ガイド)" in seen["retry"] and "- 参照2: #025 " in seen["retry"]
+
+
+def test_side_edit_follows_a_rejected_redraw_when_laterality_remains(tmp_path, monkeypatch):
+    # 2026-12-02: 25 の番号の左右反転が配色などと一緒に出ると描き直しだけで終わり、反転が残り続けた
+    original, redrawn, fixed = tmp_path / "first.png", tmp_path / "retry.png", tmp_path / "side.png"
+    member = final_review.Member({}, "corefolder", {}, {})
+    mixed = dict(_CLEAN, violations=["左右反転: 番号「25」、本人の左胸、画面左→画面右", "配色: 耳の内側"])
+    verdicts = {original: mixed, redrawn: dict(mixed, missing=["耳: 狐耳"]), fixed: dict(_CLEAN, violations=["配色: 耳の内側"])}
+    monkeypatch.setattr(correction, "_analyze_rough_with_openai", lambda image, *_, **_kw: verdicts[image])
+    monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: _COUNTED)
+    monkeypatch.setattr(correction, "check_side_edit", lambda *_: {"accepted": True})
+    calls = []
+
+    def redraw(image, method, text):
+        calls.append((image, method))
+        return [redrawn if method == "redraw" else fixed]
+
+    log = {}
+    assert final_review.review_images([original], [member], tmp_path, log, redraw) == [fixed]
+    assert calls == [(original, "redraw"), (original, "side_edit")]       # 描き直しは悪化して棄却、元の清書を部分修正
+    redo, side = log["stage5_retries"]
+    assert not redo["accepted"] and side["accepted"]
+    assert len(side["reason"]) == 1 and side["reason"][0].endswith(mixed["violations"][0])   # 左右の指摘だけを渡す
+
+
+def test_rough_order_puts_laterality_findings_last():
+    order = correction.rough_order({"a": ["左右反転: 番号"], "b": ["配色: 袖", "番号: 大きい"], "c": []})
+    assert sorted(["a", "b", "c"], key=order) == ["c", "b", "a"]
+
+
+def test_split_cli_stage4_batch_puts_laterality_findings_last():
+    # 分割 CLI も通しの実行と同じ並べ方にする。先頭が合同の清書の参照（best）になる（PR #66 のレビュー）
+    from src.pipeline import stage_cli
+    s4 = {}
+    stage_cli._record_stage4_batch(s4, {
+        "passed": [], "corrected": ["flip.png", "two.png"],
+        "findings": {"flip.png": ["左右反転: 番号"], "two.png": ["配色: 袖", "番号: 大きい"]},
+    }, ["flip.png", "two.png"])
+    assert s4["all"] == ["two.png", "flip.png"]
