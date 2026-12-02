@@ -172,3 +172,14 @@ def test_side_edit_follows_a_rejected_redraw_when_laterality_remains(tmp_path, m
 def test_rough_order_puts_laterality_findings_last():
     order = correction.rough_order({"a": ["左右反転: 番号"], "b": ["配色: 袖", "番号: 大きい"], "c": []})
     assert sorted(["a", "b", "c"], key=order) == ["c", "b", "a"]
+
+
+def test_split_cli_stage4_batch_puts_laterality_findings_last():
+    # 分割 CLI も通しの実行と同じ並べ方にする。先頭が合同の清書の参照（best）になる（PR #66 のレビュー）
+    from src.pipeline import stage_cli
+    s4 = {}
+    stage_cli._record_stage4_batch(s4, {
+        "passed": [], "corrected": ["flip.png", "two.png"],
+        "findings": {"flip.png": ["左右反転: 番号"], "two.png": ["配色: 袖", "番号: 大きい"]},
+    }, ["flip.png", "two.png"])
+    assert s4["all"] == ["two.png", "flip.png"]
