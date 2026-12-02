@@ -184,6 +184,29 @@ def _grayscale(data: bytes) -> bytes:
         return buffer.getvalue()
 
 
+def grayscale_copies(paths: list[str], out_dir: Path) -> list[str]:
+    """清書（Stage 5）に渡すラフやレンダーを、色を抜いた複製にして返す（形・構図だけを渡すため）。
+
+    2026-12-02 の本番を GPT で見比べたところ、清書は公式画像ではなく参照のラフの線と塗りを写していた。
+    画像として開けないものは元のまま返す（清書を止めるより、作風の差が残るほうを選ぶ）。
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    copies: list[str] = []
+    for raw in paths:
+        source = Path(raw)
+        try:
+            data = _grayscale(source.read_bytes())
+        except Exception:  # noqa: BLE001 — Pillow が開けない画像は種類を問わず元のまま使う
+            copies.append(raw)
+            continue
+        target = out_dir / f"{source.stem}_gray.png"
+        if str(target) in copies:
+            target = out_dir / f"{source.parent.name}_{source.stem}_gray.png"
+        target.write_bytes(data)
+        copies.append(str(target))
+    return copies
+
+
 def locate_local(raw: str, output_base: Path | str | None = None) -> Path:
     """CLI の ``path`` を検証する。受け付けるのは、出力フォルダーか ``references/`` の中のファイルだけ。"""
     from src.utils.paths import default_output_base

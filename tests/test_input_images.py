@@ -177,7 +177,9 @@ def test_each_stage_gets_only_the_images_for_its_role(tmp_path, monkeypatch, pai
         prompts=prompts, count=1, inputs=inputs)
     stage5 = painter.calls[-1]
     # 合成には、加筆の起点も赤入れも添えない（どちらにも消したい物が写っていて、描き戻すため）
-    assert final["all"] and _names(stage5["extra_ref_locals"]) == ["num057_corefolder_01.png"]
+    # ラフ案は色を抜いて公式参照の後ろへ回し、参考画像はさらにその後ろ（2026-12-02: 清書がラフの作風を写すため）
+    assert final["all"] and stage5["extra_ref_locals"] is None
+    assert _names(stage5["trailing_ref_locals"]) == ["num057_corefolder_01_gray.png", "reference_01.png"]
 
     # 赤入れ付きの検査に通ったラフ案があれば、未検査の修正や再生成は合成に使わない（赤入れの要件が抜けないように）
     unchecked = tmp_path / "unchecked_regen.png"
@@ -185,14 +187,13 @@ def test_each_stage_gets_only_the_images_for_its_role(tmp_path, monkeypatch, pai
     final_generator.generate_final_images(
         record, "corefolder", corrected_results={**corrected, "corrected": [unchecked]}, pipeline_dir=tmp_path,
         skip_canva=True, prompts=prompts, count=1, inputs=inputs)
-    assert _names(painter.calls[-1]["extra_ref_locals"]) == ["num057_corefolder_01.png"]
+    assert _names(painter.calls[-1]["trailing_ref_locals"]) == ["num057_corefolder_01_gray.png", "reference_01.png"]
     no_markup = [image for image in inputs if image["kind"] != "markup"]
     final_generator.generate_final_images(
         record, "corefolder", corrected_results={**corrected, "corrected": [unchecked]}, pipeline_dir=tmp_path,
         skip_canva=True, prompts=prompts, count=1, inputs=no_markup)
-    assert "unchecked_regen.png" in _names(painter.calls[-1]["extra_ref_locals"])     # 赤入れが無ければ、これまでどおり
-    assert _names(stage5["trailing_ref_locals"]) == ["reference_01.png"]
-    assert sorted(_names(stage5["ref_label_overrides"])) == ["reference_01.png"]
+    assert "unchecked_regen_gray.png" in _names(painter.calls[-1]["trailing_ref_locals"])     # 赤入れが無ければ、これまでどおり
+    assert sorted(_names(stage5["ref_label_overrides"])) == ["num057_corefolder_01_gray.png", "reference_01.png"]
     assert stage5["prompt_override"].startswith("[入力画像の扱い]")
     assert "- 赤入れ:" not in stage5["prompt_override"] and "- 加筆の起点:" not in stage5["prompt_override"]
 
@@ -420,3 +421,45 @@ def test_connector_takes_images_dry_run_and_quick():
     refused = json.loads(asyncio.run(server.numbertales_generate_character(
         server.GenerateCharacterInput(num=61, form="humanoid", costume="idol", dry_run=True))))
     assert refused["status"] == "error" and "AI 向けの利用から外している" in refused["message"]
+
+
+def test_joint_final_uses_grayscale_renders_and_official_art_for_style(tmp_path, painter):
+    # 2026-12-02: 合同の清書は公式の全体図を持たず、レンダーの線と塗りを写していた。清書では
+    # レンダーを白黒にして形だけを渡し、各キャラクターの公式画像を作風・配色の基準として後ろに添える
+    records = [find_character(25), find_character(52)]
+    renders = [tmp_path / "num25.png", tmp_path / "num52.png"]
+    for render in renders:
+        render.write_bytes(_image())
+    officials = [[str(tmp_path / f"official{n}.png")] for n in (25, 52)]
+    labels = image_pipeline._joint_ref_labels(records, renders, [[], []], officials=officials,
+                                              forms=["corefolder", "corefolder"])
+    image_pipeline._compose_multi_char(
+        records[0], "corefolder", char_renders=renders, composition_prompt="COMPOSE", synth_dir=tmp_path / "synth",
+        work_key="#Works_NumberTales", count=1, ref_labels=labels,
+        official_refs=[path for group in officials for path in group], shape_only=True)
+    call = painter.calls[-1]
+    assert _names(call["extra_ref_locals"]) == ["num25_gray.png", "num52_gray.png", "official25.png", "official52.png"]
+    with Image.open(call["extra_ref_locals"][0]) as gray:
+        assert gray.mode == "L"
+    overrides = call["ref_label_overrides"]
+    assert "白黒" in overrides[call["extra_ref_locals"][0]]
+    assert "作風・線・塗り・配色の正典" in overrides[officials[1][0]] and "corefolder の姿だけ" in overrides[officials[1][0]]
+
+    prompt = image_pipeline._build_multi_char_composition_prompt(
+        records, {25: "corefolder", 52: "corefolder"}, "", has_comp_rough=True, shape_only=True)
+    assert "色を抜いた白黒" in prompt and "各キャラクターの公式画像に揃える" in prompt
+
+    # Stage 3 の構図ラフ（shape_only なし）は、これまでどおり色付きのレンダーを渡す
+    image_pipeline._compose_multi_char(
+        records[0], "corefolder", char_renders=renders, composition_prompt="COMPOSE", synth_dir=tmp_path / "comp",
+        work_key="#Works_NumberTales", count=1)
+    assert _names(painter.calls[-1]["extra_ref_locals"]) == ["num25.png", "num52.png"]
+
+
+def test_official_style_refs_skip_part_diagrams(tmp_path):
+    whole, part = tmp_path / "concept" / "cnsp_imgNTS-25.png", tmp_path / "attr" / "attr_numberMarkNTS-25.png"
+    for path in (whole, part):
+        path.parent.mkdir()
+        path.write_bytes(_image())
+    refs = image_pipeline.official_style_refs({"ref_locals": [str(part), str(whole), str(tmp_path / "missing.png")]})
+    assert _names(refs) == ["cnsp_imgNTS-25.png"]

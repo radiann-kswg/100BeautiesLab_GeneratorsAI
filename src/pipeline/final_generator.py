@@ -34,6 +34,9 @@ _FINAL_IMAGE_COUNT = 3  # 完成画像枚数 (固定)
 # Stage 5a: Gemini マルチ参照合成
 # ──────────────────────────────────────────
 
+_GUIDE_LABEL = "白黒のラフ案: 構図・ポーズ・採用要素だけを借りる。線・塗り・配色は写さず、公式参照に合わせる。"
+
+
 def _build_synthesis_prompt(base_prompt: str, rough_count: int) -> str:
     """全ラフを俯瞰して完成画像を合成するための指示ヘッダーを base_prompt に付加する。"""
     header = (
@@ -41,8 +44,9 @@ def _build_synthesis_prompt(base_prompt: str, rough_count: int) -> str:
         "- 添付した全ラフ案を参照し、各案の優れた点を組み合わせた完成画像を 1 枚生成する\n"
         "- 形態・番号・固有アクセサリなど全案に共通する識別要素を最優先で維持する\n"
         "- 構図・ポーズ・表情は全案の中で最もキャラクターらしいバリエーションを採用する\n"
-        "- 先頭のラフ案は構図・採用要素の参照に限定し、その作風には引きずられないこと\n"
-        "- 作風・線画・塗りのスタイルは後続の DB 公式参照画像（作者の設定画・公式イラスト）に合わせること\n"
+        "- ラフ案は公式参照の後ろに添付した、色を抜いた白黒の画像。構図・ポーズ・採用要素だけを借り、"
+        "線・塗り・配色は写さないこと\n"
+        "- 作風・線画・塗りのスタイルと配色は、先頭の DB 公式参照画像（作者の設定画・公式イラスト）に合わせること\n"
         "- ラフ段階の粗さ・補助線・説明文は除去し、公式番号の字形・模様を保持して完成させる\n\n"
     )
     return header + base_prompt
@@ -80,8 +84,13 @@ def _synthesize_with_gemini(
     input_block = input_images.prompt_block(inputs, 5, synthesis=True)
     if input_block:
         synth_prompt = input_block + "\n\n" + synth_prompt
+    guides: list[str] = []
+    if not edit_from:
+        # ラフは色を抜いて公式参照の後ろへ回す。先頭のラフの線と塗りを清書が写していた（2026-12-02 の GPT 比較）
+        guides, extra_locals = input_images.grayscale_copies(extra_locals, synth_dir / "rough_guides"), []
     if front:                             # 加筆の起点・赤入れはラフ案の前に添付する
         extra_locals = [str(image["path"]) for image in front] + extra_locals
+    guide_labels = {path: _GUIDE_LABEL for path in guides}
     inter_sleep = float(os.environ.get("GEMINI_IMAGE_SLEEP", "6"))
 
     results: list[Path] = []
@@ -89,7 +98,7 @@ def _synthesize_with_gemini(
         if i > 0:
             print(f"[Stage5-Synth] レートリミット対策: {inter_sleep:.0f}秒待機 ({i + 1}/{count})...")
             time.sleep(inter_sleep)
-        print(f"[Stage5-Synth] ({i + 1}/{count}) ラフ {len(extra_locals)} 枚から合成中...")
+        print(f"[Stage5-Synth] ({i + 1}/{count}) ラフ {len(guides or extra_locals)} 枚から合成中...")
         try:
             paths = generate_image(
                 num=record_num(record),
@@ -99,9 +108,9 @@ def _synthesize_with_gemini(
                 count=1,
                 prompt_override=synth_prompt,
                 **({"iterate_from": str(edit_from)} if edit_from else {}),
-                extra_ref_locals=extra_locals,
-                trailing_ref_locals=[str(image["path"]) for image in trailing] or None,
-                ref_label_overrides=input_images.labels([*front, *trailing]) or None,
+                extra_ref_locals=extra_locals or None,
+                trailing_ref_locals=[*guides, *(str(image["path"]) for image in trailing)] or None,
+                ref_label_overrides={**guide_labels, **input_images.labels([*front, *trailing])} or None,
             )
             results.extend(paths)
         except SystemExit as err:
@@ -204,7 +213,7 @@ def generate_final_images(
     stage_dir.mkdir(parents=True, exist_ok=True)
 
     # Stage 4 全出力を収集。
-    # passed（違反なし素案）を先頭に置きスタイルアンカーとして重視させる。
+    # passed（違反なし素案）を先頭に置き、清書の形と構図の参照として優先する（作風は公式参照から取る）。
     # corrected（i2i 修正済み）は後続に置き、識別要素の補完として使う。
     all_stage4: list[Path] = []
     for p in (corrected_results.get("passed") or []):
