@@ -93,6 +93,7 @@ from src.pipeline.image_pipeline import (  # noqa: E402
     _build_multi_char_composition_prompt,
     _compose_multi_char,
     _joint_ref_labels,
+    official_style_refs,
     _review_joint_finals,
     final_review,
     _fmt_num,
@@ -623,7 +624,7 @@ def cmd_stage5(args: argparse.Namespace) -> None:
         def joint_prompt(has_guide: bool) -> str:
             text = _build_multi_char_composition_prompt(
                 records, {n: state["form"] for n in state["nums"]}, state.get("scene", ""),
-                has_comp_rough=has_guide,
+                has_comp_rough=has_guide, shape_only=True,
             )
             for ch in state["chars"].values():
                 if ch.get("spec", {}).get("design_reference"):
@@ -636,6 +637,7 @@ def cmd_stage5(args: argparse.Namespace) -> None:
         # 描き直しは修正する清書を参照1（構図ガイド）に、各キャラクターを参照2以降に添付する
         retry_prompt = joint_prompt(True) + final_review.rough_findings(bests, findings, start=2)
         synth_dir = run_dir / "stage5_final" / "synth"
+        officials = [official_style_refs(state["chars"][_char_key(n)].get("prompts", {})) for n in state["nums"]]
         synth = _compose_multi_char(
             records[0], state["form"],
             char_renders=bests,
@@ -648,7 +650,10 @@ def cmd_stage5(args: argparse.Namespace) -> None:
             ref_labels=_joint_ref_labels(
                 records, bests,
                 [state["chars"][_char_key(n)].get("spec", {}).get("detail_reference_paths", [])
-                 for n in state["nums"]]),
+                 for n in state["nums"]],
+                officials=officials, forms=[state["form"]] * len(records)),
+            official_refs=[path for group in officials for path in group],
+            shape_only=True,
         )
         s5 = state.setdefault("stage5", {"synth": [], "canva": [], "all": []})
         cast = [(rec, state["form"]) for rec in records]

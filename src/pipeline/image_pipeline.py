@@ -77,11 +77,12 @@ from src.pipeline.prompt_refiner import refine_prompt_dual, generate_random_scen
 from src.pipeline.tripo_review import DESCRIPTION as TRIPO_DESCRIPTION, check_first_final
 from src.pipeline.db_collector import collect_character_data  # noqa: E402
 from src.utils.dataset import (  # noqa: E402
-    IMAGE_TEXT_POLICY, build_appearance_detail_block, normalize_form, record_num, resolve_target,
+    IMAGE_TEXT_POLICY, build_appearance_detail_block, is_detail_reference, normalize_form, record_num,
+    resolve_target,
 )
 from src.pipeline.design_reference import add_design_reference  # noqa: E402
 from src.pipeline.rough_generator import generate_rough_images  # noqa: E402
-from src.pipeline.correction_generator import check_joint_identity_mixing, correct_rough_images, inspection_references  # noqa: E402
+from src.pipeline.correction_generator import check_joint_identity_mixing, correct_rough_images  # noqa: E402
 from src.pipeline.final_generator import finish_canva, generate_final_images  # noqa: E402
 from src.pipeline import final_review  # noqa: E402
 
@@ -907,8 +908,11 @@ def _build_multi_char_composition_prompt(
     scene: str,
     has_comp_rough: bool = False,
     ref_offset: int = 0,
+    shape_only: bool = False,
 ) -> str:
     """Stage 3 comp rough / Stage 5 合成用: キャラクター単体レンダーをもとに1枚に合成するプロンプトを生成する。
+    shape_only=True（Stage 5）は、構図ガイドとレンダーを色を抜いた白黒で渡し、作風と配色は後ろに添付する
+    各キャラクターの公式画像から取る、と指示する。
     skip_db_refs=True と組み合わせ、全体はレンダー、部位は明示した公式部位図を参照する。
     forms_map は {キャラ番号: "corefolder" | "humanoid"} のマッピング。
     has_comp_rough=True のとき、参照1 を構図ガイドとして扱い参照2以降をキャラデザインに割り当てる。
@@ -951,13 +955,17 @@ def _build_multi_char_composition_prompt(
 
     # 入力画像を前に添付するときは、作風の基準を完成イラストに限る（入力画像の画風は写さない）
     style_refs = "キャラクターの完成イラスト" if ref_offset else "全参照画像"
+    render_note = ""
+    if shape_only:
+        style_refs = "各キャラクターの公式画像"
+        render_note = " の単体レンダー（色を抜いた白黒。形・ポーズ・識別要素の配置だけを借りる）"
     guide_no, first_char_no = 1 + ref_offset, (2 if has_comp_rough else 1) + ref_offset
     # 範囲は必ず明示する。「以降」と書くと、後ろに添付する部位図まで全員のデザインとして読まれる
     design_refs = f"参照{first_char_no}〜{first_char_no + len(records) - 1}"
     if has_comp_rough:
         # 参照1=構図ガイド、参照2以降=各キャラデザイン という役割分担を明示
         char_list = "\n".join(
-            f"- 参照{i + first_char_no}: {_char_label(r)} の完成イラスト（キャラクターデザインの正解）"
+            f"- 参照{i + first_char_no}: {_char_label(r)}{render_note or ' の完成イラスト（キャラクターデザインの正解）'}"
             for i, r in enumerate(records)
         )
         lines = [
@@ -971,13 +979,15 @@ def _build_multi_char_composition_prompt(
             "",
             "[合成指示]",
             f"- 参照{guide_no}の構図（各キャラの位置・サイズ比・ポーズ・画角）を忠実に維持する",
-            f"- 各キャラクターの外見・色・識別要素は{design_refs}のデザインに忠実に描く",
+            f"- 各キャラクターの外見・色・識別要素は{design_refs}のデザインに忠実に描く"
+            if not shape_only else
+            f"- 各キャラクターの形・識別要素の配置は{design_refs}のデザインに忠実に描き、色・線・塗りは{style_refs}に合わせる",
             "- 全員が画面内に完全に収まること（頭・胴・下半身のいずれもフレームアウト禁止）",
             f"- 作風・線画・塗りスタイルは{style_refs}に揃えること",
         ]
     else:
         char_list = "\n".join(
-            f"- 参照{i + first_char_no}: {_char_label(r)} の完成イラスト"
+            f"- 参照{i + first_char_no}: {_char_label(r)}{render_note or ' の完成イラスト'}"
             for i, r in enumerate(records)
         )
         lines = [
@@ -991,7 +1001,7 @@ def _build_multi_char_composition_prompt(
             "[合成指示]",
             "- 全員を 1 枚の構図に自然に収める（全員が画面内に完全に収まること）",
             "- 各キャラクターの形態・番号・識別要素を添付参照に忠実に維持する",
-            f"- 作風・線画・塗りスタイルは{'キャラクターの完成イラスト' if ref_offset else '添付参照画像'}に揃えること",
+            f"- 作風・線画・塗りスタイルは{style_refs if shape_only else 'キャラクターの完成イラスト' if ref_offset else '添付参照画像'}に揃えること",
         ]
 
     lines += [
@@ -1027,11 +1037,19 @@ def _solo_rough_note(name: str) -> str:
     )
 
 
+def official_style_refs(prompts: dict, limit: int = 2) -> list[str]:
+    """清書の作風・配色の基準にする公式の全体図（部位図を除く、先頭から ``limit`` 枚）。"""
+    paths = [str(ref) for ref in prompts.get("ref_locals") or [] if Path(ref).is_file() and not is_detail_reference(str(ref))]
+    return list(dict.fromkeys(paths))[:limit]
+
+
 def _joint_ref_labels(
     records: list[dict],
     renders: "list[Path | str]",
     detail_refs: "list[list[str]]",
     guide: "Path | str | None" = None,
+    officials: "list[list[str]] | None" = None,
+    forms: "list[str] | None" = None,
 ) -> dict[str, str]:
     """合同の合成に添付する参照のラベル ({パス: ラベル})。どの参照がどのキャラクターのものかを名前で示す。
 
@@ -1051,6 +1069,13 @@ def _joint_ref_labels(
         who = "・".join(dict.fromkeys(names))
         labels[path] = (f"{who} の公式部位図: {Path(path).name} — {who} だけの部位の字形・形状の拡大資料。"
                         "ほかのキャラクターには描かない。全身・構図は単体レンダーを参照。")
+    for index, (record, paths) in enumerate(zip(records, officials or [])):
+        name = extract_char_name(record, fallback=f"#{_fmt_num(record_num(record))}")
+        form = (forms or [])[index] if forms and index < len(forms) else ""
+        for path in paths:
+            labels[str(path)] = (f"{name} の公式画像: {name} の作風・線・塗り・配色の正典。"
+                                 + (f"{form} の姿だけを見る。" if form else "")
+                                 + "構図・ポーズ・背景・説明文は写さない。ほかのキャラクターには描かない。")
     return labels
 
 
@@ -1137,8 +1162,14 @@ def _compose_multi_char(
     ref_labels: dict[str, str] | None = None,
     *,
     edit_from: Path | None = None,
+    official_refs: list[str] | None = None,
+    shape_only: bool = False,
 ) -> list[Path]:
     """Stage 5: 各キャラクターの単体完成レンダーを Gemini マルチ参照で 1 枚に合成する。
+
+    shape_only=True（Stage 5 の清書）は、char_renders を色を抜いた白黒にして形・配置・ポーズだけを渡し、
+    official_refs（各キャラクターの公式の全体図）を作風・配色の基準としてレンダーの後ろに添付する。
+    2026-12-02 の本番を GPT で見比べたところ、清書は公式ではなくレンダーと構図ラフの線と塗りを写していた。
 
     全体の姿・構図は char_renders、部位の字形・形状は各キャラの公式 detail_refs を参照する。
     inputs は依頼者が渡した入力画像。合同生成ではここでだけ使う（加筆の起点・赤入れ・構図参考は
@@ -1150,9 +1181,20 @@ def _compose_multi_char(
 
     synth_dir.mkdir(parents=True, exist_ok=True)
     render_strs = [str(p) for p in char_renders if p.exists()]
+    labels = dict(ref_labels or {})
+    render_label = "キャラクター単体レンダー: このキャラの姿・作風・配色の正典。"
+    if shape_only and not edit_from:
+        gray = input_images.grayscale_copies(render_strs, synth_dir / "rough_guides")
+        for source, copy in zip(render_strs, gray):
+            if copy != source:
+                text = labels.get(source, "レンダー").replace("姿・作風・配色・識別要素の正典。", "形・ポーズ・識別要素の配置。")
+                labels[copy] = text + "（色を抜いた白黒。線・塗り・配色は公式画像に合わせる）"
+        render_strs = gray
+        render_label = "白黒のレンダー: 形・配置・ポーズだけを借りる。線・塗り・配色は公式画像に合わせる。"
     base, leading, trailing = input_images.split(inputs, 5)
     front = [*([base] if base else []), *leading]
-    reference_paths = [str(image["path"]) for image in front] + render_strs + list(dict.fromkeys(detail_refs or []))
+    reference_paths = ([str(image["path"]) for image in front] + render_strs
+                       + list(dict.fromkeys([*(official_refs or []), *(detail_refs or [])])))
     input_block = input_images.prompt_block(inputs, 5, has_revisions=has_revisions)
     if input_block:
         composition_prompt = input_block + "\n\n" + composition_prompt
@@ -1174,9 +1216,9 @@ def _compose_multi_char(
                 prompt_override=composition_prompt,
                 **({"iterate_from": str(edit_from)} if edit_from else {}),
                 extra_ref_locals=reference_paths,
-                extra_ref_label="キャラクター単体レンダー: このキャラの姿・作風・配色の正典。",
+                extra_ref_label=render_label,
                 trailing_ref_locals=[str(image["path"]) for image in trailing] or None,
-                ref_label_overrides={**(ref_labels or {}), **input_images.labels([*front, *trailing])} or None,
+                ref_label_overrides={**labels, **input_images.labels([*front, *trailing])} or None,
                 skip_db_refs=True,  # 先頭キャラだけの DB 全体図は混ぜず、各キャラの部位図を明示添付
             )
             results.extend(paths)
@@ -1197,19 +1239,16 @@ def _review_joint_finals(
 
     def redraw(original: Path, method: str, instructions: str) -> list[Path]:
         references = [] if method == "side_edit" else [original, *roughs]
-        labels = _joint_ref_labels(records, roughs, details)
-        for member in members:
-            name = extract_char_name(member.record)
-            for official in inspection_references(member.prompts):
-                labels[str(official)] = f"{name} の公式設定画"
+        officials = [official_style_refs(member.prompts) for member in members]
+        labels = _joint_ref_labels(records, roughs, details, officials=officials,
+                                   forms=[member.form for member in members])
         labels[str(original)] = "修正する清書（構図・人物の配置を維持する基準）"
-        official_refs = [str(path) for member in members for path in inspection_references(member.prompts)]
-        detail_refs = official_refs + [path for group in details for path in group]
         prompt = instructions if method == "side_edit" else instructions + "\n\n" + retry_prompt
         return _compose_multi_char(
             records[0], members[0].form, references, prompt, run_dir / "stage5_final" / "retry",
-            work_key, count=1, detail_refs=detail_refs, ref_labels=labels,
+            work_key, count=1, detail_refs=[path for group in details for path in group], ref_labels=labels,
             edit_from=original if method == "side_edit" else None,
+            official_refs=[path for group in officials for path in group], shape_only=method != "side_edit",
         )
 
     return final_review.review_images(images, members, run_dir, log, redraw, renders=renders, scene=scene)
@@ -1684,7 +1723,7 @@ def _run_combined_pipeline(
             time.sleep(float(os.environ.get("GEMINI_IMAGE_SLEEP", "6")))   # レートリミット対策 (同じガイドの中は合成側で待つ)
         def joint_prompt(has_guide: bool, ref_offset: int = 0) -> str:
             text = _build_multi_char_composition_prompt(
-                records, forms_map, scene, has_comp_rough=has_guide, ref_offset=ref_offset,
+                records, forms_map, scene, has_comp_rough=has_guide, ref_offset=ref_offset, shape_only=True,
             )
             text += "\n".join(
                 design_reference_block(char_data_map[n]["spec"]["design_reference"]) for n in nums
@@ -1696,6 +1735,7 @@ def _run_combined_pipeline(
             sum(1 for image in _input_images.for_stage(inputs, 5) if image["kind"] != "reference"),
         )
         roughs = ([guide] if guide else []) + per_char_best
+        officials = [official_style_refs(member.prompts) for member in members]
         composition_prompt += final_review.rough_findings(roughs, stage4_findings)
         # 描き直しは修正する清書を参照1（構図ガイド）に、各キャラクターを参照2以降に添付する
         retry_prompt = joint_prompt(True) + final_review.rough_findings(per_char_best, stage4_findings, start=2)
@@ -1712,7 +1752,9 @@ def _run_combined_pipeline(
             ref_labels=_joint_ref_labels(
                 records, per_char_best,
                 [char_data_map[n]["spec"].get("detail_reference_paths", []) for n in nums],
-                guide=guide),
+                guide=guide, officials=officials, forms=[member.form for member in members]),
+            official_refs=[path for group in officials for path in group],
+            shape_only=True,
         )
         synth_images += _review_joint_finals(
             rendered, members, per_char_inspected, per_char_best, pipeline_dir,
