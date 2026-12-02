@@ -93,6 +93,8 @@ from src.pipeline.image_pipeline import (  # noqa: E402
     _build_multi_char_composition_prompt,
     _compose_multi_char,
     _joint_ref_labels,
+    _review_joint_finals,
+    final_review,
     _fmt_num,
     _ROUGH_COUNT,
     _MULTI_ROUGH_PER_CHAR,
@@ -216,7 +218,7 @@ def _stage1_combined(args: argparse.Namespace) -> None:
         n = record_num(rec)
         prompts = refine_prompt_dual(
             rec, args.form, scene=scene, style=args.style,
-            composition=args.composition, background=args.background,
+            composition=args.composition, background=args.background, refine_gemini=False,
         )
         char_stage1_dir = stage1_dir / f"char_{_fmt_num(n)}"
         char_stage1_dir.mkdir(parents=True, exist_ok=True)
@@ -288,7 +290,7 @@ def cmd_stage1(args: argparse.Namespace) -> None:
     prompts = refine_prompt_dual(
         record, args.form,
         scene=scene, style=args.style,
-        composition=args.composition, background=args.background,
+        composition=args.composition, background=args.background, refine_gemini=False,
     )
     _save_stage1(stage1_dir, prompts)
 
@@ -485,7 +487,11 @@ def _record_stage4_batch(s4: dict, corrected: dict, selected: list[str]) -> None
         for p in _as_strs(corrected.get(key)):
             if p not in bucket:
                 bucket.append(p)
-    s4["all"] = s4["corrected"] + s4["passed"]
+    findings = s4.setdefault("findings", {})
+    findings.update(corrected.get("findings", {}))
+    s4["all"] = sorted(dict.fromkeys([*s4["passed"], *s4["corrected"]]), key=lambda p: len(findings.get(p, ())))
+    inspected = s4.setdefault("inspected_passed", [])
+    inspected.extend(p for p in _as_strs(corrected.get("inspected_passed")) if p not in inspected)
     processed = [p for p in s4.get("_processed_rough", []) if p not in selected]
     s4["_processed_rough"] = processed + [p for p in selected if p not in unverified and p not in s4["needs_regen"]]
 
@@ -520,7 +526,7 @@ def cmd_stage4(args: argparse.Namespace) -> None:
                 ch["record"], state["form"],
                 scene=state.get("scene", ""),
                 rough_results={"gemini": _as_paths(sel)},
-                char_spec=ch["spec"],
+                char_spec={**ch["spec"], "inspection_joint_rough": True},
                 prompts=ch["prompts"],
                 pipeline_dir=run_dir / f"char_{_fmt_num(n)}",
                 work_key=state["work_key"],
@@ -530,7 +536,7 @@ def cmd_stage4(args: argparse.Namespace) -> None:
         else:
             print(f"[Stage4](合同) #{_fmt_num(n)}: 未処理のラフなし。ベスト選定のみ更新します。")
 
-        best = (s4.get("passed") or s4.get("corrected") or [])[:1]
+        best = [p for p in (s4.get("all") or []) if p not in s4.get("needs_regen", [])][:1]
         ch["best"] = best
         _mark_done(state, "stage4")
         _save_state(run_dir, state)
@@ -612,13 +618,23 @@ def cmd_stage5(args: argparse.Namespace) -> None:
                 " 先に各キャラの stage3/stage4 を実行してください。"
             )
 
-        composition_prompt = _build_multi_char_composition_prompt(
-            records, {n: state["form"] for n in state["nums"]}, state.get("scene", "")
-        )
         from src.pipeline.design_reference import design_reference_block
-        for ch in state["chars"].values():
-            if ch.get("spec", {}).get("design_reference"):
-                composition_prompt += "\n" + design_reference_block(ch["spec"]["design_reference"])
+
+        def joint_prompt(has_guide: bool) -> str:
+            text = _build_multi_char_composition_prompt(
+                records, {n: state["form"] for n in state["nums"]}, state.get("scene", ""),
+                has_comp_rough=has_guide,
+            )
+            for ch in state["chars"].values():
+                if ch.get("spec", {}).get("design_reference"):
+                    text += "\n" + design_reference_block(ch["spec"]["design_reference"])
+            return text
+
+        findings = {path: issues for ch in state["chars"].values()
+                    for path, issues in ch.get("stage4", {}).get("findings", {}).items()}
+        composition_prompt = joint_prompt(False) + final_review.rough_findings(bests, findings)
+        # 描き直しは修正する清書を参照1（構図ガイド）に、各キャラクターを参照2以降に添付する
+        retry_prompt = joint_prompt(True) + final_review.rough_findings(bests, findings, start=2)
         synth_dir = run_dir / "stage5_final" / "synth"
         synth = _compose_multi_char(
             records[0], state["form"],
@@ -636,6 +652,14 @@ def cmd_stage5(args: argparse.Namespace) -> None:
         )
         s5 = state.setdefault("stage5", {"synth": [], "canva": [], "all": []})
         cast = [(rec, state["form"]) for rec in records]
+        characters = [state["chars"][_char_key(n)] for n in state["nums"]]
+        members = [final_review.Member(ch["record"], state["form"], ch["spec"], ch.get("prompts", {}))
+                   for ch in characters]
+        renders = [next(iter(_as_paths(ch.get("stage4", {}).get("inspected_passed"))), None) for ch in characters]
+        synth = _review_joint_finals(
+            synth, members, renders, bests, run_dir, state["work_key"], retry_prompt, s5,
+            scene=state.get("scene", ""),
+        )
         finished = finish_canva(synth, cast, run_dir / "stage5_final", state["work_key"], skip_canva)
         for key, paths in finished.items():
             bucket = s5.setdefault(key, [])
@@ -660,7 +684,12 @@ def cmd_stage5(args: argparse.Namespace) -> None:
         "corrected": _as_paths(s4.get("corrected")),
         "passed": _as_paths(s4.get("passed")),
         "all": _as_paths(s4.get("all")),
+        "findings": s4.get("findings", {}),
+        "needs_regen": _as_paths(s4.get("needs_regen")),
+        "unverified": _as_paths(s4.get("unverified")),
+        "inspected_passed": _as_paths(s4.get("inspected_passed")),
     }
+    s5 = state.setdefault("stage5", {"synth": [], "canva": [], "all": []})
     final = generate_final_images(
         state["record"], state["form"],
         corrected_results=corrected_results,
@@ -669,10 +698,12 @@ def cmd_stage5(args: argparse.Namespace) -> None:
         skip_canva=skip_canva,
         prompts=state.get("prompts"),
         count=args.count,
+        char_spec=state.get("spec"),
+        review_log=s5,
+        scene=state.get("scene", ""),
     )
 
     # 呼び出し単位の追記 (1 枚ずつ複数回呼ぶ運用に対応)
-    s5 = state.setdefault("stage5", {"synth": [], "canva": [], "all": []})
     for key in ("synth", "canva"):
         bucket = s5.setdefault(key, [])
         for p in _as_strs(final.get(key)):

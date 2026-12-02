@@ -5,7 +5,7 @@ Copyright © RadianN_kswg — CC BY-NC 4.0
 OpenAI (GPT-4o) と Gemini (Flash) の両方でキャラデータベースに基づきプロンプトを加工する。
 各モデルの強みを活かし、Stage 3 の各プロバイダに最適化されたプロンプトを生成する:
   - OpenAI 加工結果 → Stage 3/4 Adobe + 修正指示用
-  - Gemini 加工結果  → Stage 1 に保存。Stage 3 のラフには公式指定を保つ加工前の本文を優先
+  - 通常の画像パイプラインは公式指定を保つ加工前の本文を使い、Gemini のテキスト加工を省く
 
 シーン未指定時はキャラクターの特徴に合ったランダムシーンを自動生成する。
 """
@@ -249,8 +249,10 @@ def refine_prompt_dual(
     background: str = "",
     costume: str = "",
     field_overrides: dict[str, str] | None = None,
+    *,
+    refine_gemini: bool = True,
 ) -> dict[str, str | list]:
-    """OpenAI + Gemini の両方でプロンプトを加工し、各結果を返す。
+    """公式指定を含む土台と、各サービス向けのプロンプトを返す。
 
     Parameters
     ----------
@@ -259,6 +261,8 @@ def refine_prompt_dual(
     field_overrides: RaceType 等の曖昧フィールド（複数候補から1つ選ぶ必要があるもの）の
              明示上書き指定（例: {"RaceType": "最終的な設計目標"}）。未指定フィールドは
              シーン文脈をもとに LLM が自動判定する。
+
+    refine_gemini: Gemini テキスト加工を記録する。描画に土台を直接使うパイプラインは省略できる。
 
     Returns
     -------
@@ -296,13 +300,15 @@ def refine_prompt_dual(
         costume=costume, field_overrides=field_overrides,
     )
 
-    print("[Stage1] Gemini でプロンプトを加工中...")
-    gemini_prompt, gemini_refinement = _refine_gemini(
-        record, form, scene=scene, style=style,
-        composition=composition, background=background,
-        costume=costume, field_overrides=field_overrides,
-        base_prompt=base_gemini,
-    )
+    gemini_prompt, gemini_refinement = base_gemini, "skipped_base_prompt"
+    if refine_gemini:
+        print("[Stage1] Gemini でプロンプトを加工中...")
+        gemini_prompt, gemini_refinement = _refine_gemini(
+            record, form, scene=scene, style=style,
+            composition=composition, background=background,
+            costume=costume, field_overrides=field_overrides,
+            base_prompt=base_gemini,
+        )
 
     field_resolutions = describe_ambiguous_field_resolutions(
         record, form, scene=scene, field_overrides=field_overrides

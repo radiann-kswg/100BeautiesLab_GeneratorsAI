@@ -11,6 +11,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
+import pytest  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from src.pipeline import correction_generator as cg  # noqa: E402
@@ -195,6 +196,43 @@ def test_composition_roughs_get_different_composition_notes():
     asked = [image_pipeline._comp_rough_variant_note(index, "横並びで正面から") for index in range(2)]
     assert all("依頼の構図: 横並びで正面から。これを守り" in note for note in asked) and asked[0] != asked[1]
     assert "斜め上から見下ろす" not in asked[1]
+
+
+def test_joint_member_rough_does_not_require_the_other_member_or_final_background(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import openai
+
+    seen = {}
+
+    def create(**kwargs):
+        seen.update(kwargs)
+        result = '{"overall_ok": true, "missing": [], "violations": [], "composition_issues": []}'
+        return SimpleNamespace(choices=[SimpleNamespace(
+            finish_reason="stop", message=SimpleNamespace(refusal=None, content=result))])
+
+    monkeypatch.setattr(openai, "OpenAI", lambda **_: SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create))))
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    cg._analyze_rough_with_openai(
+        _png(tmp_path / "rough.png"), {"inspection_joint_rough": True}, scene="25 と 52 が卓を囲む",
+    )
+    text = seen["messages"][1]["content"][0]["text"]
+    assert "25 と 52 が卓を囲む" in text
+    assert "合同の清書で加える背景・小物が描かれていないことは指摘しない" in text
+
+
+@pytest.mark.parametrize("renders", [None, [None]])
+def test_final_mixing_can_use_official_palette_when_a_rough_did_not_pass(tmp_path, renders):
+    record = find_character(20, WORK)
+    official = _png(tmp_path / "official.png")
+
+    def ask(_system, content):
+        assert any("公式設定画。対象形態だけを配色の基準" in part.get("text", "") for part in content)
+        return {"mixed": []}
+
+    assert cg.check_joint_identity_mixing(
+        _png(tmp_path / "joint.png"), [(record, "corefolder")], ask=ask, renders=renders, official_basis=[official],
+    ) == {"mixed": [], "skipped": False, "official_colour_basis": {"20(ハツカ)": "official.png"}}
 
 
 def test_colour_check_is_told_what_not_to_report(tmp_path):

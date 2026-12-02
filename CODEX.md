@@ -4,7 +4,7 @@
 
 ## 作業環境
 
-- 取り込んだ Claude チャットから作業を再開するときは、Codex が現在開いている checkout と [引き継ぎ手順](docs/agent-config.md#7-別エージェントの作業を引き継ぐ) を確認する。読み込み元や内容が古いときは [指示書の読み込み確認](docs/agent-config.md#指示書の読み込みを確認する) を参照する。
+- 取り込んだ Claude チャットから作業を再開するときは、移行元のパスを Codex で開いたローカルフォルダーと照合し、[AGENTS.md の作業開始と引き継ぎ](AGENTS.md#作業開始と引き継ぎ) に従う。読み込み元や内容が古いときは [指示書の読み込み確認](docs/agent-config.md#指示書の読み込みを確認する) を参照する。
 - Windows では、この checkout の仮想環境があれば `& ./.venv/Scripts/python.exe -m ...` を使う。空白を含む絶対パスは引用符で囲み、CLI 出力が Windows の既定文字コードで失敗するときは同じ PowerShell 呼び出しで `$env:PYTHONUTF8 = '1'` を設定する。
 - ネストした Git の権限でルートの `git status` が失敗したら、`git status --short --branch --ignore-submodules=all` と `git ls-files -s -- _creations-ai` で確認範囲を絞る。gitlink の変更を調べるときは [同期の引き継ぎ手順](docs/agent-config.md#サブモジュール同期を引き継ぐ) に進む。サブモジュール内の状態は読み取れた場合にだけ報告する。
 

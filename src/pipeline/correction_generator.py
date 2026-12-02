@@ -4,7 +4,7 @@ Copyright © RadianN_kswg — CC BY-NC 4.0
 
 Stage 3 のラフ5案を入力に、以下の2ステップで修正を行う:
 
-  1. 分析 (OpenAI Vision / GPT-4o):
+  1. 分析 (OpenAI Vision / GENERATORS_VISION_MODEL):
      各ラフ画像をキャラクタースペックと照合し、
      「形態として存在しない特徴」「構図の破綻」を列挙する。
      検査できないラフは未確認として記録し、清書から除外する。
@@ -38,6 +38,9 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
+from beauty_review import laterality
+from beauty_review.mixing import mixed_issues, mixing_prompt
+from src.utils.image_io import load_reference_bytes
 from src.utils.dataset import (  # noqa: E402
     extract_color_palette,
     generation_ai_hints,
@@ -74,11 +77,23 @@ def _identity_tags(record: dict, form: str, limit: int = 8) -> str:
     return ", ".join(list(dict.fromkeys(tag for tag in tags if isinstance(tag, str) and tag.strip()))[:limit])
 
 
+_SIDE_PREFIXES = (*laterality.PREFIXES, "左右:", "左右：")
+_NON_SHAPE_PREFIXES = (*_SIDE_PREFIXES, "左右：", "配色", "重複", "蛇足", "禁止事項", "番号")
+
+
+def inspection_model() -> str:
+    return os.environ.get("GENERATORS_VISION_MODEL") or "gpt-6.2-sol"
+
+
+def inspection_references(prompts: dict) -> list[Path]:
+    return list(dict.fromkeys(Path(ref) for ref in prompts.get("ref_locals") or [] if Path(ref).is_file()))[:2]
+
+
 def _ask_openai_json(system: str, content: list[dict], *, max_tokens: int = 400) -> dict:
     from openai import OpenAI
 
     response = OpenAI(api_key=os.environ["OPENAI_API_KEY"]).chat.completions.create(
-        model=os.environ.get("GPT_MODEL", "gpt-4o"),
+        model=inspection_model(),
         messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
         max_completion_tokens=max_tokens,
         response_format={"type": "json_object"},
@@ -90,17 +105,18 @@ def _ask_openai_json(system: str, content: list[dict], *, max_tokens: int = 400)
 
 
 def check_joint_identity_mixing(image_path: "Path | str", characters: "list[tuple[dict, str]]", ask=None,
-                                renders: "list[Path | str | None] | None" = None) -> dict:
+                                renders: "list[Path | str | None] | None" = None,
+                                *, official_basis: "list[Path | None] | None" = None) -> dict:
     """合同の絵 (構図ラフ・完成画像) で、体数が合っているか、識別要素が持ち主以外のキャラクターに
     描かれていないかを OpenAI Vision で見る。
 
     characters は (レコード, 形態) の並び。``{"mixed": [指摘...], "skipped": bool}`` を返す。直しはしない。
     ``renders`` は characters と同じ順の、検査を通った単体レンダー。渡すと配色の基準として添付し、
     髪・尾・首輪などの色相が明らかに違う部位も指摘させる (合成で尾や首輪の色が変わることがある)。
+    ``official_basis`` は、検査済みレンダーが読めない人物の公式設定画。使用したファイル名を記録する。
     ``ask`` はテスト用の差し替え口 (system と content を受け、JSON の dict を返す)。
     """
     from src.utils.dataset import extract_char_name
-    from src.utils.image_io import load_reference_bytes
 
     loaded = load_reference_bytes(Path(image_path)) if Path(image_path).is_file() else None
     if loaded is None or (ask is None and not os.environ.get("OPENAI_API_KEY")):
@@ -115,54 +131,47 @@ def check_joint_identity_mixing(image_path: "Path | str", characters: "list[tupl
     )
     basis = []
     unchecked_colours = []
-    if renders is not None:
-        for i, (record, _) in enumerate(characters):
+    used_official = {}
+    if renders is not None or official_basis is not None:
+        renders = renders or []
+        for i, (record, form) in enumerate(characters):
             name = extract_char_name(record)
             path = renders[i] if i < len(renders) else None
             render = load_reference_bytes(Path(path)) if path and Path(path).is_file() else None
+            label = f"{name} の単体レンダー (配色の基準。検査対象ではない):"
+            if render is None and official_basis is not None and i < len(official_basis) and official_basis[i]:
+                official = official_basis[i]
+                render = load_reference_bytes(official)
+                if render is not None:
+                    used_official[name] = Path(official).name
+                    label = f"{name} ({form}) の公式設定画。対象形態だけを配色の基準にする:"
             if render is None:
                 unchecked_colours.append(name)
             else:
-                basis.append((name, render))
+                basis.append((label, render))
     system = (
         "あなたは複数のキャラクターが描かれたイラストの検査AIです。**JSONのみ**を返してください: "
         '{"mixed": ["指摘1", ...]}'
     )
-    user = (
-        f"この画像には、次の {len(characters)} 体のキャラクターが 1 体ずつ描かれているはずです。\n"
-        f"[キャラクターと識別要素]\n{listed}\n\n"
-        "[検査のしかた]\n"
-        "- あるキャラクターの番号・名前の表記・ラベル・タグ・首輪・紋章・髪飾りが、別のキャラクターにも描かれていれば、"
-        "mixed に「<描かれている側の名前> に <持ち主の名前> の <要素>」の形で入れる。\n"
-        f"- 描かれているキャラクターが {len(characters)} 体でなければ、mixed に「体数: <何体いるか>。{len(characters)} 体を描く」と入れる。\n"
-        "- 設定のうえで両方が持つ特徴 (同じ種族の耳、同じ色の髪など) は入れない。\n"
-        + ("- 2 枚目以降は、各キャラクターの単体レンダー (配色の基準)。1 枚目の検査対象で、あるキャラクターの"
-           "髪・尾・耳・瞳・首輪・番号が、そのキャラクター自身の単体レンダーとは別の色相 (例: 銀の尾が橙、暗い首輪が明るい色) に"
-           "なっていれば、mixed に「配色: <名前> の <部位> が <検査対象での色> (基準は <色>)」と入れる。\n"
-           "- 配色の指摘に入れないもの: 明るさや彩度だけの差 (銀と銀白、濃淡)、陰影・照明の差、ポーズや構図の違い、"
-           "閉じた目や隠れて見えない部位、そのキャラクターの単体レンダーに無い部位 (ほかのキャラクターの首輪や札)。\n"
-           if basis else "")
-        + "- 問題が無ければ空配列を返す。"
-    )
+    user = mixing_prompt(listed, len(characters), has_colour_basis=bool(basis))
+    if used_official:
+        user += "\n公式設定画を配色の基準にするときは、同じ設定画に別形態が描かれていても、ラベルに示す対象形態だけを比較する。"
     content = [{"type": "text", "text": user}, {"type": "image_url", "image_url": {
         "url": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"}}]
-    for name, (render_raw, render_mime) in basis:
-        content.append({"type": "text", "text": f"{name} の単体レンダー (配色の基準。検査対象ではない):"})
+    for label, (render_raw, render_mime) in basis:
+        content.append({"type": "text", "text": label})
         content.append({"type": "image_url", "image_url": {
             "url": f"data:{render_mime};base64,{base64.b64encode(render_raw).decode('ascii')}"}})
     try:
-        answer = (ask or _ask_openai_json)(system, content)
-        if not isinstance(answer, dict):
-            return {"mixed": [], "skipped": True}
-        found = answer.get("mixed")
+        found = mixed_issues((ask or _ask_openai_json)(system, content))
     except Exception as err:
         print(f"[WARN] Stage5 識別要素の取り違えの検査に失敗: {err}")
         return {"mixed": [], "skipped": True}
-    if not isinstance(found, list) or not all(isinstance(item, str) for item in found):
-        return {"mixed": [], "skipped": True}
-    result = {"mixed": [item for item in found if item], "skipped": False}
+    result = {"mixed": found, "skipped": False}
     if unchecked_colours:
         result["unchecked_colours"] = unchecked_colours
+    if used_official:
+        result["official_colour_basis"] = used_official
     return result
 
 
@@ -191,6 +200,29 @@ def _record_palette_summary(record: dict, form: str, limit: int = 4) -> str:
 # ──────────────────────────────────────────
 # OpenAI Vision による違反分析
 # ──────────────────────────────────────────
+
+def inspection_findings(result: dict) -> list[str]:
+    return [issue for category in ("violations", "missing", "composition_issues") for issue in result.get(category, [])]
+
+
+def _vision(prompt: str, images: list[tuple[str, Path]]) -> dict:
+    content = [{"type": "text", "text": prompt}]
+    for label, path in images:
+        loaded = load_reference_bytes(path)
+        if loaded is None:
+            raise ValueError(f"検査画像を読み込めません: {path.name}")
+        raw, mime = loaded
+        content.extend([
+            {"type": "text", "text": label},
+            {"type": "image_url", "image_url": {
+                "url": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"}},
+        ])
+    return _ask_openai_json("イラストの検査を行い JSON で答えてください。", content, max_tokens=1500)
+
+
+def check_side_edit(original: Path, candidate: Path, issues: list[str]) -> dict:
+    return laterality.check_edit(original, candidate, issues, _vision, allow_mirror=False)
+
 
 def _unverified(reason: str) -> dict:
     return {"violations": [], "missing": [], "composition_issues": [], "overall_ok": False,
@@ -231,7 +263,7 @@ def _analyze_rough_with_openai(
     if not image_path.exists():
         return _unverified("検査画像が見つかりません")
 
-    gpt_model = os.environ.get("GPT_MODEL", "gpt-4o")
+    gpt_model = inspection_model()
     form = spec.get("form", "corefolder")
     violation_list = "\n".join(f"- {v}" for v in spec.get("violation_features", []))
     immutable = ", ".join(spec.get("immutable_traits") or [])
@@ -275,9 +307,24 @@ def _analyze_rough_with_openai(
         '{"violations": ["違反内容1", ...], "missing": ["欠落要素1", ...], '
         '"composition_issues": ["構図問題1", ...], "overall_ok": true}'
     )
+    subject_scope = spec.get("inspection_subject")
+    if subject_scope:
+        figure_rule = ""
+    elif spec.get("inspection_final"):
+        figure_rule = "主役の重複や別人への識別要素の混入を指摘してください。場面に必要な背景人物は許容します。\n"
+    else:
+        figure_rule = (
+            "この絵は対象のキャラクター 1 体だけを描くものです。同じキャラクターが 2 体以上いる、または別のキャラクターが"
+            "一緒に描かれている場合は、composition_issues に「体数: <何体いるか>。1 体だけを描く」と追加してください"
+            "（鏡や水面への映り込みは数えません）。\n"
+        )
     user = (
         f"このイラストを検査してください。\n"
-        f"形態: {form}\n"
+        + (f"検査対象は {subject_scope} の 1 体だけ。ほかの人物・背景の特徴は本人の指摘に含めない。\n"
+           if subject_scope else "")
+        + ("番号、耳、尾、固有の装飾が別人にも写った場合は取り違えとして指摘する。\n"
+           if spec.get("inspection_final") and not subject_scope else "")
+        + f"形態: {form}\n"
         f"不変特徴 (必ず存在するべき・違反扱い禁止): {immutable}\n"
         f"対象形態の特徴 (AIHints ai_tags): {', '.join(spec.get('ai_tags') or [])}\n"
         "上記の不変特徴が画像に無い・数や形が違う場合は missing に追加してください。\n"
@@ -288,9 +335,7 @@ def _analyze_rough_with_openai(
         f"{spec.get('appearance_detail_spec', '')}\n"
         f"{chirality_section}\n"
         "構図として明らかに破綻している点があれば composition_issues に追加してください。\n"
-        "この絵は対象のキャラクター 1 体だけを描くものです。同じキャラクターが 2 体以上いる、または別のキャラクターが"
-        "一緒に描かれている場合は、composition_issues に「体数: <何体いるか>。1 体だけを描く」と追加してください"
-        "（鏡や水面への映り込みは数えません）。\n"
+        f"{figure_rule}"
         "同じ番号・ラベル・タグが 2 か所以上に描かれている場合は、violations に「重複: <要素> が <何か所>」と追加してください"
         "（設定で複数あるものは除きます）。\n"
         "問題がなければ overall_ok: true として violations / missing / composition_issues は空リストにしてください。"
@@ -298,12 +343,16 @@ def _analyze_rough_with_openai(
     if spec.get("content_policy_line"):
         user += "\n" + spec["content_policy_line"]
     if scene:
-        user += f"\n[この絵で指定された場面]\n{scene}\n場面に沿った背景・家具・小物はキャラクターへの描き足しに数えません。"
+        user += f"\n[場面の参考]\n{scene}\n場面に沿った背景・家具・小物はキャラクターへの描き足しに数えません。"
+        if spec.get("inspection_joint_rough"):
+            user += ("このラフで検査するのはキャラクター1体だけ。ほかのキャラクターや、合同の清書で加える"
+                     "背景・小物が描かれていないことは指摘しないでください。")
     user += (
         "\n閉眼で見えない虹彩や、重なりで数えられない尾は欠落に数えません。"
         "見えている部位の色違い、確かに多い・少ないと判別できる本数の違いは指摘してください。"
         "同じ問題は一度だけ、日本語の短い一文で報告してください。"
     )
+    user += "\n" + laterality.INSPECT
 
     has_markup = bool(markup_path and Path(markup_path).is_file())
     if has_markup:
@@ -342,11 +391,24 @@ def _analyze_rough_with_openai(
             {"type": "image_url", "image_url": {"url": f"data:{ref_mime};base64,{ref_b64}"}}
         )
 
+    for official_path in spec.get("inspection_reference_paths") or []:
+        path = Path(official_path)
+        if path == ref_image_path:
+            continue
+        loaded = load_reference_bytes(path)
+        if loaded is None:
+            continue
+        raw, official_mime = loaded
+        content.extend([
+            {"type": "text", "text": "追加の公式設定画（別の向き・部位の照合用）:"},
+            {"type": "image_url", "image_url": {
+                "url": f"data:{official_mime};base64,{base64.b64encode(raw).decode('ascii')}"}},
+        ])
+
     for detail_path in spec.get("detail_reference_paths") or []:
         path = Path(detail_path)
         if not path.is_file() or path == ref_image_path:
             continue
-        from src.utils.image_io import load_reference_bytes
         loaded = load_reference_bytes(path)
         if loaded is None:
             continue
@@ -356,7 +418,6 @@ def _analyze_rough_with_openai(
             "url": f"data:{detail_mime};base64,{base64.b64encode(raw).decode('ascii')}"}})
 
     if has_markup:
-        from src.utils.image_io import load_reference_bytes
         loaded = load_reference_bytes(Path(markup_path))  # type: ignore[arg-type]
         if loaded is not None:
             raw, markup_mime = loaded
@@ -474,6 +535,8 @@ def _apply_correction_gemini(
             f"{_number_block_if_targeted(record, form, fix_lines)}"
         )
         iterate_path = str(rough_path)
+        if any(issue.lstrip().startswith(_SIDE_PREFIXES) for issue in violations):
+            correction_prompt += "\n" + laterality.EDIT
 
     correct_subdir = stage_dir / f"rough_{index:02d}_corrected"
     correct_subdir.mkdir(parents=True, exist_ok=True)
@@ -550,6 +613,8 @@ def _apply_correction_openai(
         f"{IMAGE_TEXT_POLICY}"
         f"{_number_block_if_targeted(record, form, all_fixes)}"
     )
+    if any(issue.lstrip().startswith(_SIDE_PREFIXES) for issue in violations):
+        correction_prompt += "\n" + laterality.EDIT
 
     correct_subdir = stage_dir / f"rough_{index:02d}_corrected"
     correct_subdir.mkdir(parents=True, exist_ok=True)
@@ -640,14 +705,10 @@ def correct_rough_images(
     regenerated: list[Path] = []
     analysis_log: list[dict] = []
 
-    # 左右整合チェック用に、公式 DB 参照画像 (Stage 1 の ref_locals) の先頭 1 枚を分析へ添付する。
-    # i2i 起点画像 (LoRA 参照や前回 run) 由来の左右反転を原典比較で検出するため。
-    ref_image_path: Path | None = None
-    for _ref in (prompts.get("ref_locals") or []):
-        _ref_path = Path(_ref)
-        if _ref_path.exists():
-            ref_image_path = _ref_path
-            break
+    official = inspection_references(prompts)
+    char_spec = {**char_spec, "inspection_reference_paths": official[1:]}
+    ref_image_path = official[0] if official else None
+    findings: dict[Path, list[str]] = {}
     if ref_image_path:
         print(f"[Stage4] 左右整合チェック用の原典参照: {ref_image_path.name}")
 
@@ -679,7 +740,11 @@ def correct_rough_images(
             inspected_passed.append(rough_path)
         else:
             issues = violations + [f"欠落: {m}" for m in missing] + comp_issues
-            is_severe = len(violations) >= _SEVERE_VIOLATION_THRESHOLD
+            shape_violations = [issue for issue in violations if not issue.lstrip().startswith(_NON_SHAPE_PREFIXES)]
+            sides_only = not missing and not comp_issues and all(
+                issue.lstrip().startswith(_SIDE_PREFIXES) for issue in violations
+            ) and bool(violations)
+            is_severe = len(shape_violations) >= _SEVERE_VIOLATION_THRESHOLD
             is_stage3_regen = is_severe and correction_mode == "stage3"
             use_t2i = is_severe and correction_mode == "t2i"
 
@@ -754,7 +819,18 @@ def correct_rough_images(
                     if is_stage3_regen and not recheck_ok:
                         needs_regen.append(rough_path)
                         continue
+                    if sides_only:
+                        comparison = (
+                            check_side_edit(rough_path, corrected_path, issues)
+                            if recheck_ok else {"accepted": False}
+                        )
+                        analysis_log[-1]["side_edit_check"] = comparison
+                        if not comparison["accepted"]:
+                            if rough_path not in needs_regen:
+                                needs_regen.append(rough_path)
+                            continue
                     corrected.append(corrected_path)
+                    findings[corrected_path] = inspection_findings(recheck)
                     if recheck_ok:
                         inspected_passed.append(corrected_path)
                         print(f"[Stage4] {corrected_path.name}: 修正後再検査通過")
@@ -764,8 +840,8 @@ def correct_rough_images(
                 needs_regen.append(rough_path)
                 print(f"[WARN] Stage4 rough_{i:02d}: 差し戻し再生成に失敗。清書候補から除外")
             else:
-                print(f"[WARN] Stage4 rough_{i:02d}: 修正失敗 → 元ラフを pass-through")
-                passed.append(rough_path)
+                needs_regen.append(rough_path)
+                print(f"[WARN] Stage4 rough_{i:02d}: 修正失敗 → 清書候補から除外")
 
         analysis_log.append({
             "rough_index": i,
@@ -782,7 +858,7 @@ def correct_rough_images(
 
     _save_analysis_log(stage_dir, analysis_log)
 
-    all_paths = corrected + passed
+    all_paths = sorted([*passed, *corrected], key=lambda path: len(findings.get(path, ())))
     regen_count = len(needs_regen)
     print(
         f"[Stage4] done - 修正: {len(corrected)} / 通過: {len(passed)}"
@@ -796,6 +872,7 @@ def correct_rough_images(
         "unverified": unverified,
         "needs_regen": needs_regen,
         "regenerated": regenerated,
+        "findings": {str(path): issues for path, issues in findings.items() if issues},
         "all": all_paths,
     }
 

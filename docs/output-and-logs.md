@@ -244,19 +244,23 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_nums{AAA}_{BBB}/
 | `nums`             | 対象キャラ番号リスト                                                                        |
 | `form`             | 形態 (`corefolder` / `humanoid`)                                                            |
 | `stage3_paths`     | Stage 3 生成パス。単体は配列、合同は `char_{NNN}` キーごとの dict + `"all"` キー。合同の `composition_rough` は全体構図ラフ (検査に落ちて描き直した分を含む)、`composition_guide` はそのうち合成のガイドに使ったもの (体数と識別要素の検査を通ったもの。最大 2 枚、無ければ空。完成画像はガイド 1 枚につき 1 枚で、ガイドが無いときはガイドなしで 2 枚) |
-| `stage4_paths`     | Stage 4 補正パス。合同は `char_{NNN}` キーと `"best_per_char"` (Stage 5 参照用) を含む      |
+| `stage4_paths` | Stage 4 の検査済み候補。合同の `all` は人物別の `char_{NNN}` を合算し、`best_per_char` は各人物の清書参照に選んだ 1 枚を記録する。 |
 | `stage5_paths`     | `synth` / `canva` / `all` の3キー                                                           |
 | `tripo_review` | 追加検査の報告。対象画像の相対パス、TripoのタスクID（発行済みの場合）、人物ごとの左右・姿勢・尾数・分岐を記録。MCPログは `stages.stage5.tripo_review`。分割CLIは `pipeline_state.json` の `stage5.tripo_reviews` に実行ごとに追記。 |
-| `stage5_unverified` | 合同清書の検査が未完了、または人物の配色比較に必要な検査済み単体画像がない場合に、完成画像のパスごとに理由を記録。画像は保存し、実行は `partial`。MCP の実行ログでは `stages.stage5.unverified` |
-| `stage5_checks`    | 合同のみ。実行フォルダーからの相対パスごとの、体数の誤り、識別要素 (番号・ラベル・タグなど) が持ち主以外のキャラクターに描かれていた指摘、単体レンダーと色相が明らかに違う部位 (「配色: 〜」) の指摘。問題が無ければ空。直しは行わない |
-| `stage1_prompts`   | シーン / キャラ名 / `iterate_from` + `revisions` (i2i 時)。通常生成の `gemini_refinement` は Gemini テキスト加工の結果（合同は DB の Num ごとの辞書）。軽い加筆は `quick: true` と `prompt_source` |
+| `stage5_unverified` | 単体・合同の検査や数え上げが未完了、または合同の配色基準（検査を通った単体レンダーか対象形態の公式画像）が足りない完成画像の理由。画像は保存し、実行は `partial`。MCP の実行ログでは `stages.stage5.unverified`。 |
+| `stage5_checks` | 採用した清書の残存指摘。合同では人物間の取り違えと配色も含む。指摘付きの実行は `partial`。 |
+| `stage5_inspection` | 清書と試した修正候補の画像パスごとの検査。人物別の指摘、合同の取り違え、設定を渡さず数えた尾の先端・体数・番号を記録する。配色の比較に公式設定画を使った場合は `mixing.official_colour_basis` に人物名と実際に添付したファイル名を記録する。尾の数え上げは目視確認用。 |
+| `stage5_retries` | 画像ごとの修正方法、指摘、候補、採否、採用画像。左右だけの部分修正では構図・文字・位置を比較した結果も残す。 |
+
+MCP の結果と分割 CLI の `pipeline_state.json` の `stage5` にも同じ項目を保持する。MCP のログ照会では `stages.stage5` の `checks`、`inspection`、`retries` を参照する。
+| `stage1_prompts`   | シーン / キャラ名 / `iterate_from` + `revisions` (i2i 時)。通常生成の `gemini_refinement: skipped_base_prompt` は Gemini テキスト加工を省き、公式指定を含む土台を描画に使うことを示す（合同は DB の Num ごとの辞書）。軽い加筆は `quick: true` と `prompt_source` |
 | `content_screening` | 生成前の、原著作者のガイドラインの禁止事項の判定 ([`usage-generation.md`](usage-generation.md) の 1-2)。通ったときは `requests`（判定に渡した依頼の内容）/ `hits`（空）/ `permitted`（`--permit` で外した項目）/ `restrictions`（作品ごとの制限。形は `run_meta.json` の `content_restrictions` と同じ）。上流に宣言が無い版では `null`。当たった・判定できなかったときは生成せず、`status: "failed"` と `errors` に理由（当たった項目、または判定の失敗）を残し、`content_screening` は `null` のまま。2026-11-30 以前のログには無い |
 | `input_images`     | 依頼者が渡した入力画像の記録 (`role` / `note` / `provenance` / `source` / `bytes` / `width` / `height` / `sha256` / `stages` / `grayscale` / `file`) |
 | `status`           | `"ok"` / `"failed"` / `"partial"`                                                           |
 | `errors`           | 各 Stage のエラー要旨                                                                        |
 | `elapsed_seconds`  | パイプライン全体の所要秒数                                                                  |
 
-Stage 1 の `stage1_meta.json` にも各キャラクターの `gemini_refinement` を保存する。
+Stage 1 の `stage1_meta.json` にも各キャラクターの `gemini_refinement` を保存する。テキスト加工を省いた実行では `prompt_gemini.txt` にも同じ土台を保存する。
 `refined` は完了した応答の本文を取得できた場合。`fallback_error`（呼び出し失敗）、
 `fallback_incomplete`（出力上限などで打ち切り）、`fallback_empty`（本文なし）、
 `fallback_missing_key`、`fallback_missing_sdk` の場合は元のプロンプトで続行する。過去ログにはこの項目がない。

@@ -10,7 +10,7 @@ Stage 1 で加工されたプロンプトを使い、Gemini Imagen でラフを�
       シーン雰囲気・構図イメージを乗せた「構図ガイド画像」を作る。
       Firefly での生成は行わない。
   - Gemini Imagen:
-      Gemini 加工プロンプト + DB 参照画像 + 構図ガイドを入力として
+      公式指定を含む Gemini 用プロンプト + DB 参照画像 + 構図ガイドを入力として
       キャラクターの大枠イラストを生成する。
 
 Stage 3 では Gemini T2I/i2i でラフを生成し、Stage 4 で gpt-image-1 外科的修正を行う。

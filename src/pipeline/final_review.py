@@ -1,0 +1,169 @@
+"""Inspect Stage 5 originals and make at most one repair attempt per image."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from beauty_review import laterality
+from beauty_review.final import FinalReview
+from beauty_review.measure import joint_tail_counts, measure
+
+from src.pipeline import correction_generator as correction
+from src.utils.dataset import extract_char_name, form_number_marks, number_only_on_other_form, record_num
+
+
+@dataclass
+class Member:
+    record: dict
+    form: str
+    spec: dict
+    prompts: dict
+
+
+def rough_findings(roughs: list[Path], findings: dict[str, list[str]], start: int = 1) -> str:
+    lines = [f"- 参照{index}: {issue}" for index, path in enumerate(roughs, start)
+             for issue in findings.get(str(path), [])]
+    return "\n\n[参照ラフに残った指摘 — 清書で直す部位]\n" + "\n".join(lines) if lines else ""
+
+
+def _category(field: str, issue: str) -> str:
+    issue = issue.strip()
+    if issue.startswith(correction._SIDE_PREFIXES):
+        return "左右反転"
+    for label in ("番号", "配色", "禁止事項", "蛇足", "重複", "体数", "取り違え"):
+        if issue.startswith(label):
+            return label
+    return field
+
+
+def _inspect(image, members, renders, scene, markup):
+    report = FinalReview()
+    found = {}
+    names = [extract_char_name(member.record, fallback=f"#{record_num(member.record)}") for member in members]
+    joint = len(members) > 1
+    measured = measure(image, correction._vision, joint=joint)
+    for index, (name, member) in enumerate(zip(names, members), 1):
+        label = f"{name}（{index}体目）" if names.count(name) > 1 else name
+        official = correction.inspection_references(member.prompts)
+        spec = {
+            **member.spec,
+            "form": member.form,
+            "inspection_reference_paths": official[1:],
+            "inspection_final": True,
+            "inspection_subject": label if joint else None,
+        }
+        analysis = correction._analyze_rough_with_openai(
+            image, spec, ref_image_path=official[0] if official else None,
+            markup_path=markup if not joint else None, scene=scene,
+        )
+        found[label] = analysis
+        if analysis.get("skipped"):
+            report.complete = False
+            continue
+        if not joint and "error" not in measured:
+            marking = str(record_num(member.record))
+            if marking.isdigit():
+                positions = [str(item.get("position") or "位置不明") for item in measured["numbers"]
+                             if isinstance(item, dict) and str(item.get("text", "")).strip() == marking]
+                if positions and number_only_on_other_form(member.record, member.form):
+                    analysis["violations"].append(f"番号: この形態では隠れている番号 {marking} が見える")
+                # 原典が表示箇所を指定するキャラクター（666 の光輪・ブローチ・翼など）は複数箇所がありうるので、
+                # 数え上げでは重複を判定せず、原典の指定を受け取る人物別の検査に任せる
+                elif len(positions) > 1 and not form_number_marks(member.record, member.form):
+                    analysis["violations"].append(f"番号: {marking} が {'、'.join(positions)} に重複")
+        for field in ("violations", "missing", "composition_issues"):
+            for issue in analysis.get(field, []):
+                report.add(label, _category(field, issue), issue)
+        if analysis.get("overall_ok") is False and not correction.inspection_findings(analysis):
+            report.complete = False
+
+    mixing = {}
+    if joint:
+        official = [next(iter(correction.inspection_references(member.prompts)), None) for member in members]
+        mixing = correction.check_joint_identity_mixing(
+            image, [(m.record, m.form) for m in members], renders=renders, official_basis=official,
+        )
+    for issue in mixing.get("mixed", []):
+        report.add("", _category("取り違え", issue), issue)
+
+    unverified = [f"{name}: {item.get('reason') or '検査が未完了'}" for name, item in found.items() if item.get("skipped")]
+    if mixing.get("skipped"):
+        unverified.append("合同清書の取り違え検査が未完了")
+    if mixing.get("unchecked_colours"):
+        unverified.append("単体レンダーとの配色比較が未確認: " + "、".join(mixing["unchecked_colours"]))
+    if measured.get("error"):
+        unverified.append("数え上げが未確認: " + measured["error"])
+    if unverified:
+        report.complete = False
+    elif not report.complete:
+        unverified.append("検査結果が未完了")
+    if joint:
+        counts = joint_tail_counts(measured)
+    elif "tail_tips" in measured:
+        visible = len(measured["tail_tips"])
+        locations = "、".join(str(tip.get("position") or "不明") for tip in measured["tail_tips"] if isinstance(tip, dict))
+        counts = [f"見える尾の先端 {visible} 本" + (f"（{locations}）" if locations else "")]
+    else:
+        counts = []
+    return report, {"members": found, "mixing": mixing, "measurements": measured,
+                    "tail_counts": counts, "unverified": unverified}
+
+
+def review_images(
+    images: list[Path],
+    members: list[Member],
+    run_dir: Path,
+    log: dict,
+    redraw: Callable[[Path, str, str], list[Path]],
+    *,
+    renders: list[Path | None] | None = None,
+    scene: str = "",
+    markup: Path | None = None,
+) -> list[Path]:
+    def key(path):
+        return path.relative_to(run_dir).as_posix() if path.is_relative_to(run_dir) else str(path)
+
+    selected = []
+    for original in images:
+        report, inspection = _inspect(original, members, renders, scene, markup)
+        kept = original
+        log.setdefault("stage5_inspection", {})[key(original)] = inspection
+        if report.complete and report.reasons:
+            side_edit = len(report.side_reasons) == len(report.reasons)
+            method = "side_edit" if side_edit else "redraw"
+            entry = {"from": key(original), "method": method, "reason": report.reasons,
+                     "accepted": False, "kept": key(original)}
+            log.setdefault("stage5_retries", []).append(entry)
+            rules = laterality.EDIT if side_edit else (
+                "指摘された問題を直し、作画指定を守って清書し直してください。"
+                "元画像の構図と、指摘されていないキャラクターの特徴を維持してください。"
+            )
+            constraints = list(dict.fromkeys(member.spec["content_policy_line"] for member in members
+                                             if member.spec.get("content_policy_line")))
+            prompt = "\n".join([rules, *(f"- {issue}" for issue in report.reasons), *constraints])
+            try:
+                candidates = redraw(original, method, prompt)
+                if candidates:
+                    candidate = candidates[0]
+                    entry["to"] = key(candidate)
+                    updated, updated_inspection = _inspect(candidate, members, renders, scene, markup)
+                    log["stage5_inspection"][key(candidate)] = updated_inspection
+                    accepted = updated.improves(report)
+                    if side_edit:
+                        comparison = (correction.check_side_edit(original, candidate, report.side_reasons)
+                                      if accepted and not updated.side_reasons else {"accepted": False})
+                        entry["side_edit_check"] = comparison
+                        accepted = comparison["accepted"]
+                    if accepted:
+                        kept, report, inspection = candidate, updated, updated_inspection
+                        entry["accepted"], entry["kept"] = True, key(candidate)
+                else:
+                    entry["error"] = "修正候補の画像が返りませんでした"
+            except (Exception, SystemExit) as err:
+                entry["error"] = str(err)
+        if report.reasons:
+            log.setdefault("stage5_checks", {})[key(kept)] = report.reasons
+        if inspection["unverified"]:
+            log.setdefault("stage5_unverified", {})[key(kept)] = " / ".join(inspection["unverified"])
+        selected.append(kept)
+    return selected

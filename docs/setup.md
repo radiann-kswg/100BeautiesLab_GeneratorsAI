@@ -123,7 +123,8 @@ GEMINI_REFERENCE_MODEL=models/gemini-3.1-flash-image
 # OpenAI
 DALLE_MODEL=dall-e-3                   # この環境で dall-e-3 が NotFound なら gpt-image-1 にする
 OPENAI_IMAGE_QUALITY=standard          # gpt-image-1 では medium / high が有効
-GPT_MODEL=gpt-4o                       # prompt-assist モード用
+GPT_MODEL=gpt-4o                       # prompt-assist・自然文解析用
+GENERATORS_VISION_MODEL=gpt-6.2-sol    # Stage 4 / Stage 5 の画像検査・合同の取り違え検査
 
 # Adobe Firefly Services (provider: adobe) — OAuth Server-to-Server 資格情報
 FIREFLY_CLIENT_ID=your_firefly_client_id

@@ -404,7 +404,9 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
     # Stage3/4 中間画像 → GCS のみ（チャット上での照会用 URL）
     stage3_all = list(s3.get("all") or s3.get("gemini") or [])
     stage3_comp_rough = list(s3.get("composition_rough") or [])
-    stage4_all = list(s4.get("all") or [])
+    stage4_all = list(dict.fromkeys(s4.get("all") or [
+        path for key, paths in s4.items() if key.startswith("char_") for path in paths
+    ]))
     inter_stage3 = output_sink.publish_intermediate(stage3_all, run_label=f"{run_label}_s3")
     inter_stage3_comp = (
         output_sink.publish_intermediate(stage3_comp_rough, run_label=f"{run_label}_s3comp")
@@ -429,6 +431,8 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
         "tripo_review": rd.get("tripo_review"),
         "stage5_checks": rd.get("stage5_checks") or {},
         "stage5_unverified": rd.get("stage5_unverified") or {},
+        "stage5_inspection": rd.get("stage5_inspection") or {},
+        "stage5_retries": rd.get("stage5_retries") or [],
         "image_count": image_count,
         "outputs": outputs,
         "sink": output_sink.current_sink(),
@@ -1025,7 +1029,9 @@ async def numbertales_get_run_logs(params: GetRunLogsInput) -> str:
 
     if _want("stage5"):
         s5 = ss.get("stage5") or {}
-        entry = {"count": s5.get("count", 0), "unverified": result.get("stage5_unverified") or {}}
+        entry = {"count": s5.get("count", 0), "unverified": result.get("stage5_unverified") or {},
+                 "checks": result.get("stage5_checks") or {}, "inspection": result.get("stage5_inspection") or {},
+                 "retries": result.get("stage5_retries") or []}
         if result.get("tripo_review"):
             entry["tripo_review"] = result["tripo_review"]
         if params.include_image_urls:

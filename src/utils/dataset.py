@@ -2754,6 +2754,17 @@ def number_only_on_other_form(record: dict[str, Any], form: str) -> bool:
     return not has_marks(form) and any(has_marks(other) for other in _PIPELINE_FORMS if other != form)
 
 
+def form_number_marks(record: dict[str, Any], form: str) -> list[dict]:
+    """原典がこの形態に指定する番号の表示箇所（無ければ空）。1 件が複数部位を記述することがある。"""
+    # NumberMarkLocation (db_record 由来、旧スキーマ) があればキャラ固有の印字位置を使う。
+    # 廃止済み (2026-07-11 DB・API大幅整備 その18) のため、
+    # AppearanceDetail(#Element_NumberMark) からのフォールバックを次点で使う。
+    for entry in (record.get("db_record") or {}).get("NumberMarkLocation") or []:
+        if isinstance(entry, dict) and entry.get("Formation") == form and entry.get("Marks"):
+            return entry["Marks"]
+    return _extract_number_mark_from_appearance_detail(record, form) or []
+
+
 def _build_number_print_block(record: dict[str, Any], form: str) -> str:
     """`[番号印字仕様]` プロンプトブロックを生成する。
 
@@ -2812,19 +2823,8 @@ def _build_number_print_block(record: dict[str, Any], form: str) -> str:
             " stylized motif specified by the DB. Do not substitute another number or a generic font."
         )
     if num_token:
-        # NumberMarkLocation (db_record 由来、旧スキーマ) があればキャラ固有の印字位置を使う。
-        # 廃止済み (2026-07-11 DB・API大幅整備 その18) のため、
-        # AppearanceDetail(#Element_NumberMark) からのフォールバックを次点で使う。
-        # どちらもなければ汎用フォールバックを使用する。
-        db_record = record.get("db_record") or {}
-        nml_entries = db_record.get("NumberMarkLocation") or []
-        form_marks: list[dict] | None = None
-        for nml_entry in nml_entries:
-            if isinstance(nml_entry, dict) and nml_entry.get("Formation") == form:
-                form_marks = nml_entry.get("Marks")
-                break
-        if not form_marks:
-            form_marks = _extract_number_mark_from_appearance_detail(record, form) or None
+        # 原典の指定が無ければ汎用フォールバック（1 か所のみ）を使用する。
+        form_marks = form_number_marks(record, form)
         if form_marks:
             # 1 エントリが複数部位を記述するため、行数を表示箇所数と解釈しない。
             lines.append(

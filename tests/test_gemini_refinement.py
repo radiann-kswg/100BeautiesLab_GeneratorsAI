@@ -51,6 +51,27 @@ def test_stage1_gemini_response_and_saved_status(monkeypatch, tmp_path, response
     assert json.loads((tmp_path / "stage1_meta.json").read_text("utf-8"))["gemini_refinement"] == expected_status
 
 
+def test_pipeline_can_skip_gemini_text_without_changing_the_image_prompt(monkeypatch):
+    refine = Mock(return_value=("diagnostic prompt", "refined"))
+    monkeypatch.setattr(prompt_refiner, "_refine_gemini", refine)
+    monkeypatch.setattr(prompt_refiner, "refine_with_openai", lambda *a, **kw: "OpenAI prompt")
+    monkeypatch.setattr(prompt_refiner, "build_dalle_prompt", lambda *a, **kw: "DALL-E base")
+    monkeypatch.setattr(prompt_refiner, "build_gemini_prompt",
+                        lambda *a, **kw: {"prompt": "official image prompt", "reference_local_paths": ["official.png"]})
+    monkeypatch.setattr(prompt_refiner, "describe_ambiguous_field_resolutions", lambda *a, **kw: {})
+    old = prompt_refiner.refine_prompt_dual({}, "humanoid")
+    refine.reset_mock()
+
+    result = prompt_refiner.refine_prompt_dual({}, "humanoid", refine_gemini=False)
+
+    refine.assert_not_called()
+    assert result["base_gemini"] == old["base_gemini"]
+    assert result["ref_locals"] == old["ref_locals"]
+    assert result["openai"] == old["openai"]
+    assert result["gemini"] == result["base_gemini"]
+    assert result["gemini_refinement"] == "skipped_base_prompt"
+
+
 def test_other_developer_instructions_reach_the_beta_client(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-only")
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
