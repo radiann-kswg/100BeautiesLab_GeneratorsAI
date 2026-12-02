@@ -20,6 +20,10 @@ ASPECTS = ("laterality", "pose", "tail_count", "tail_shape")
 DESCRIPTION = "既定で残高10クレジット以上のとき、完成画像の先頭1枚をTripoに送り4視点を1組生成し、OpenAIで原画と照合（両方に利用料）。"
 
 
+class Incomplete(ValueError):
+    """4視点を照合に使えない理由。利用者向けの文面で、鍵や署名付きURLを含めない。"""
+
+
 def image_data_url(path: Path) -> str:
     loaded = load_reference_bytes(path)
     if not loaded:
@@ -44,11 +48,16 @@ async def _multiview(image: Path, report: dict) -> dict[str, str]:
         task_id = await client.generate_multiview_image(str(image.resolve()))
         report["task_id"] = task_id
         task = await client.wait_for_task(task_id, timeout=180)
-        if task.status != TaskStatus.SUCCESS or not task.output:
-            raise ValueError("Tripoの4視点生成が完了しませんでした")
-        urls = {view: getattr(task.output, f"{view}_view_url") for view in VIEWS}
-        if not all(isinstance(url, str) and url.startswith("https://") for url in urls.values()):
-            raise ValueError("Tripoの4視点が揃っていません")
+        if task.status != TaskStatus.SUCCESS:
+            # expired は生成物の期限切れ（最大7日）。failed などもタスクIDの状態だけを残す
+            raise Incomplete(f"Tripoの4視点生成が {getattr(task.status, 'value', task.status)} で終了")
+        urls = {view: getattr(task.output, f"{view}_view_url", None) for view in VIEWS}
+        missing = [view for view, url in urls.items() if not (isinstance(url, str) and url.startswith("https://"))]
+        if len(missing) == len(VIEWS):
+            raise Incomplete("Tripoの4視点生成は成功扱いだが出力が空（生成物の期限切れを含む）")
+        if missing:
+            # 欠けた視点を確認済みにしないため、残りの視点だけで照合しない
+            raise Incomplete(f"Tripoの4視点のうち {', '.join(missing)} が欠落")
         return urls
 
 
@@ -127,7 +136,12 @@ def check_first_final(paths: Sequence[Path | str], run_dir: Path, cast: list[tup
             return report
         step = "原画と4視点の照合"
         report.update(inspect_views(original, views, cast, scene))
+    except Incomplete as exc:
+        report["reason"] = str(exc)
     except Exception as exc:
-        # SDK errors can contain temporary signed URLs. Store only the stage and exception type.
-        report["reason"] = f"{step}が未完了 ({type(exc).__name__})"
+        # SDK errors can contain temporary signed URLs. Store only the stage, exception type and Tripo's numeric code.
+        code = getattr(exc, "code", None)
+        detail = type(exc).__name__ + (f", code {code}" if isinstance(code, int) else "")
+        hint = "（4視点のURL失効を含む）" if step == "原画と4視点の照合" else ""
+        report["reason"] = f"{step}が未完了{hint} ({detail})"
     return report
