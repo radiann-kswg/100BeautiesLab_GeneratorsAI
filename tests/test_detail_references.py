@@ -216,3 +216,11 @@ def test_lilith_number_motifs_are_not_restricted_to_one_location():
     assert "halo, brooch, and wings" in text
     assert "1 か所" not in text
     assert "指定された複数部位や回転配置を保持" in text
+
+
+def test_appearance_details_spell_out_the_characters_own_side():
+    # 「Left」だけでは画面の左と読まれ、25 の番号が 3 回とも本人の右胸に描かれた（2026-12-02 の合同）
+    from src.utils.dataset import LATERALITY_RULE, build_appearance_detail_block
+    block = build_appearance_detail_block(find_character(25), "corefolder")
+    assert LATERALITY_RULE in block and "本人の左側は画面の右側" in block
+    assert "- Chest / character's Left / NumberMark:" in block

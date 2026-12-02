@@ -73,7 +73,7 @@ def test_other_work_prompts_drop_numbertales_rules_and_keep_story_states():
         assert "Mouse (large and round)" in prompt and "count: 1" in prompt
         assert "共通配色の上書き #408784" in prompt
     runo = build_gemini_prompt(find_character("E", _SCG), "humanoid", scene="x")["prompt"]
-    assert "- Eye / Both / Motif: reddish orange" in runo                      # 豹変前は通常の項目
+    assert "- Eye / character's Both / Motif: reddish orange" in runo                      # 豹変前は通常の項目
     fox = [line for line in runo.splitlines() if "Fox" in line]
     assert fox and all(line.startswith("- [別状態 afterChanged だけの特徴。") for line in fox)
     izuna = build_gemini_prompt(find_character(57), "humanoid", scene="x")["prompt"]

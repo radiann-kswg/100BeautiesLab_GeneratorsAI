@@ -163,10 +163,12 @@ def check_joint_identity_mixing(image_path: "Path | str", characters: "list[tupl
         content.append({"type": "image_url", "image_url": {
             "url": f"data:{render_mime};base64,{base64.b64encode(render_raw).decode('ascii')}"}})
     try:
-        found = mixed_issues((ask or _ask_openai_json)(system, content))
+        # 推論するモデル（gpt-6.2-sol）は考える分も上限に数える。400 では 25・52 の清書で 315 まで使い、
+        # 途中で切れると清書全体が未完了になって、描き直しも左右の部分修正も走らなかった（2026-12-02）
+        found = mixed_issues(ask(system, content) if ask else _ask_openai_json(system, content, max_tokens=1500))
     except Exception as err:
         print(f"[WARN] Stage5 識別要素の取り違えの検査に失敗: {err}")
-        return {"mixed": [], "skipped": True}
+        return {"mixed": [], "skipped": True, "error": f"{type(err).__name__}: {err}"}
     result = {"mixed": found, "skipped": False}
     if unchecked_colours:
         result["unchecked_colours"] = unchecked_colours
