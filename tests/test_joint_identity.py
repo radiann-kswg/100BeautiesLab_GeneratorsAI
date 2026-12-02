@@ -178,7 +178,7 @@ def test_each_checked_composition_rough_gets_one_final(tmp_path, monkeypatch):
                 "comp_1.png": {"mixed": ["体数: 3 体。2 体を描く"], "skipped": False},
                 "comp_2.png": {"mixed": [], "skipped": True}}
     monkeypatch.setattr(image_pipeline, "check_joint_identity_mixing",
-                        lambda image, cast, renders=None: verdicts[Path(image).name])
+                        lambda image, cast, renders=None, laterality=False: verdicts[Path(image).name])
     guides = image_pipeline._checked_guides(roughs, [], [])
     assert guides == [roughs[0]]                                    # 指摘のあるラフと、検査できなかったラフは使わない
     assert image_pipeline._synth_plans(guides) == [(roughs[0], 1)]
@@ -259,7 +259,7 @@ def test_rejected_composition_rough_is_redrawn_once(tmp_path, monkeypatch):
                 "comp_2.png": {"mixed": [], "skipped": True},
                 "redo_0.png": {"mixed": [], "skipped": False}}
     monkeypatch.setattr(image_pipeline, "check_joint_identity_mixing",
-                        lambda image, cast, renders=None: verdicts[Path(image).name])
+                        lambda image, cast, renders=None, laterality=False: verdicts[Path(image).name])
     asked: list[tuple[int, list[str]]] = []
 
     def redraw(index, found):
@@ -288,7 +288,7 @@ def test_empty_first_composition_rough_keeps_second_variant(tmp_path, monkeypatc
         "redo_1.png": {"mixed": [], "skipped": False},
     }
     monkeypatch.setattr(image_pipeline, "check_joint_identity_mixing",
-                        lambda image, cast, renders=None: verdicts[Path(image).name])
+                        lambda image, cast, renders=None, laterality=False: verdicts[Path(image).name])
     asked: list[tuple[int, list[str]]] = []
 
     def redraw(variant, found):
@@ -343,3 +343,27 @@ def test_joint_check_has_room_to_answer_and_records_why_it_failed(tmp_path, monk
     result = cg.check_joint_identity_mixing(image, characters)
     assert limits == [1500]
     assert result["skipped"] and "length" in result["error"]
+
+
+def test_composition_guides_are_checked_for_sides_too(tmp_path, monkeypatch):
+    # 2026-12-02: 25 だけが反転した構図ガイドを、清書がそのまま写した。ガイドの検査で左右も見る
+    image = _png(tmp_path / "guide.png")
+    characters = [(find_character(25, WORK), "corefolder"), (find_character(52, WORK), "corefolder")]
+    seen = {}
+
+    def ask(system, content):
+        seen["text"] = content[0]["text"]
+        return {"mixed": ["左右反転: 25(フィズ) の番号、本人の左胸、正面、画面左→画面右"]}
+
+    result = cg.check_joint_identity_mixing(image, characters, ask=ask, laterality=True)
+    assert result["mixed"][0].startswith("左右反転:")
+    assert "[片側の特徴の左右]" in seen["text"] and "本人の左側は画面の右側" in seen["text"]
+    assert "25(フィズ): Chest / character's Left / NumberMark" in seen["text"]
+    cg.check_joint_identity_mixing(image, characters, ask=ask)
+    assert "[片側の特徴の左右]" not in seen["text"]                  # 清書の左右は人物別の検査が見る
+
+    calls = []
+    monkeypatch.setattr(image_pipeline, "check_joint_identity_mixing",
+                        lambda image, cast, renders=None, laterality=False: calls.append(laterality)
+                        or {"mixed": ["左右反転: 25 の番号"], "skipped": False})
+    assert image_pipeline._checked_guides([image], characters, []) == [] and calls == [True]
