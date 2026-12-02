@@ -108,3 +108,73 @@ def test_joint_canva_title_names_both_characters(monkeypatch, tmp_path):
     title = export.call_args.kwargs["title"]
     assert f"#20 {extract_char_name(cast[0][0])}" in title
     assert f"#2B {extract_char_name(cast[1][0])}" in title
+
+
+def _client(status="success", views=None, output=True):
+    from tripo3d import TaskStatus
+
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.get_balance.return_value.balance = 50
+    client.generate_multiview_image.return_value = "mv-task"
+    task = client.wait_for_task.return_value
+    task.status = TaskStatus(status)
+    task.output = Mock() if output else None
+    for view in tripo.VIEWS if output else ():
+        url = f"https://signed.example/{view}?Signature=secret" if view in (tripo.VIEWS if views is None else views) else None
+        setattr(task.output, f"{view}_view_url", url)
+    return client
+
+
+@pytest.mark.parametrize(("client", "expected"), [
+    (_client(status="expired"), "expired で終了"),
+    (_client(status="failed"), "failed で終了"),
+    (_client(output=False), "出力が空（生成物の期限切れを含む）"),
+    (_client(views=()), "出力が空"),
+    (_client(views=("front", "back", "right")), "left が欠落"),
+])
+def test_unusable_views_stay_unverified_with_a_reason(tmp_path, monkeypatch, client, expected):
+    """#61: 期限切れ・空・欠落の4視点を確認済みにせず、照合へ回さない。キーや署名付きURLを残さない。"""
+    monkeypatch.setenv("TRIPO_API_KEY", "test-only-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only-key")
+    monkeypatch.setattr("tripo3d.TripoClient", lambda: client)
+    ask = Mock()
+    monkeypatch.setattr(tripo, "_ask_openai_json", ask)
+    image = tmp_path / "first.png"
+    Image.new("RGB", (4, 4)).save(image)
+    report = tripo.check_first_final([image], tmp_path, [({}, "humanoid")], "")
+    assert report["status"] == "unverified" and expected in report["reason"]
+    assert report["task_id"] == "mv-task" and image.exists()
+    ask.assert_not_called()
+    text = json.dumps(report, ensure_ascii=False)
+    assert "https://" not in text and "Signature" not in text and "test-only-key" not in text
+
+
+def test_inspector_error_names_the_stage_without_urls(tmp_path, monkeypatch):
+    """#61: 照合側のエラー（URL失効を含む）も段階と例外型だけを残し、尾の判定は出さない。"""
+    monkeypatch.setenv("TRIPO_API_KEY", "test-only-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only-key")
+    monkeypatch.setattr("tripo3d.TripoClient", lambda: _client())
+    monkeypatch.setattr(tripo, "_ask_openai_json",
+                        Mock(side_effect=RuntimeError("cannot fetch https://signed.example/left?Signature=secret")))
+    image = tmp_path / "first.png"
+    Image.new("RGB", (4, 4)).save(image)
+    report = tripo.check_first_final([image], tmp_path, [({}, "humanoid")], "")
+    assert report["status"] == "unverified" and "characters" not in report
+    assert report["reason"] == "原画と4視点の照合が未完了（4視点のURL失効を含む） (RuntimeError)"
+    assert "https://" not in json.dumps(report, ensure_ascii=False)
+
+
+def test_tripo_api_error_keeps_only_the_numeric_code(tmp_path, monkeypatch):
+    from tripo3d.exceptions import TripoAPIError
+
+    monkeypatch.setenv("TRIPO_API_KEY", "test-only-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only-key")
+    client = _client()
+    client.wait_for_task.side_effect = TripoAPIError(2006, "expired https://signed.example/x?Signature=secret")
+    monkeypatch.setattr("tripo3d.TripoClient", lambda: client)
+    image = tmp_path / "first.png"
+    Image.new("RGB", (4, 4)).save(image)
+    report = tripo.check_first_final([image], tmp_path, [({}, "humanoid")], "")
+    assert report["reason"] == "Tripoの4視点生成が未完了 (TripoAPIError, code 2006)"
+    assert "https://" not in json.dumps(report, ensure_ascii=False)
