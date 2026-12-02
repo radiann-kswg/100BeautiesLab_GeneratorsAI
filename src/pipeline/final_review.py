@@ -88,7 +88,7 @@ def _inspect(image, members, renders, scene, markup):
 
     unverified = [f"{name}: {item.get('reason') or '検査が未完了'}" for name, item in found.items() if item.get("skipped")]
     if mixing.get("skipped"):
-        unverified.append("合同清書の取り違え検査が未完了")
+        unverified.append("合同清書の取り違え検査が未完了" + (f"（{mixing['error']}）" if mixing.get("error") else ""))
     if mixing.get("unchecked_colours"):
         unverified.append("単体レンダーとの配色比較が未確認: " + "、".join(mixing["unchecked_colours"]))
     if measured.get("error"):

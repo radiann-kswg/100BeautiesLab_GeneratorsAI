@@ -143,9 +143,11 @@ def _vocab_tail(token: Any) -> str:
 
 def _format_appearance_detail_entry(entry: dict, drawn: tuple[str, ...] = ()) -> str:
     """``drawn`` は名前で選んだ状態。空なら既定の状態（``_DEFAULT_STATES``）を描く。"""
+    side = _vocab_tail(entry.get("Laterality"))
     head = " / ".join(filter(None, (
         ", ".join(_vocab_tail(b) for b in entry.get("BodyPart") or []),
-        _vocab_tail(entry.get("Laterality")),
+        # 「Left」だけだと画面の左と読まれる。本人の左右だと明示する（LATERALITY_RULE）
+        f"character's {side}" if side else "",
         _vocab_tail(entry.get("DesignElement")),
     )))
     values: list[str] = []
@@ -173,6 +175,18 @@ def _format_appearance_detail_entry(entry: dict, drawn: tuple[str, ...] = ()) ->
             + (f" [部位図: {img}]" if img else ""))
 
 
+#: 部位の左右（character's Left など）の読み方。ShapeChangerAI の prompt_builder と同じ文面。書いていなかったため、
+#: 「Left」を画面の左と読んだラフと清書で、25 の番号が 3 回とも本人の右胸に描かれた（2026-12-02 の合同）
+LATERALITY_RULE = (
+    "左右はすべてキャラクター本人の左右。正面や斜め前から見た図では、本人の右側（右腕・右耳など）は画面の左側に、"
+    "本人の左側は画面の右側に来る。背面から見た図では逆になる。片側だけの特徴（腕章・番号・髪の結び目・片耳の模様など）は、"
+    "参照画像と同じ側の体に描く。鏡写しにしない。\n"
+    "Left and right always mean the character's own left and right. In front and three-quarter front views the"
+    " character's right side appears on the LEFT of the image and the left side on the right; in back views it is"
+    " the other way round. Put one-sided features on the same side of the body as in the references; never mirror them.\n"
+)
+
+
 def build_appearance_detail_block(record: dict, form: str) -> str:
     """対象形態の AppearanceDetail を平文で渡す。生 JSON は語彙トークン・null が
     プロンプトを数千字薄めるため、部位/左右/要素/属性値/注記/部位図名だけに圧縮する。"""
@@ -192,6 +206,7 @@ def build_appearance_detail_block(record: dict, form: str) -> str:
         "その物の絵（アイコン・小物・記号）を描き足す指示ではない。\n"
         "Parts with a part diagram copy the diagram's shape and colours; a \"... motif\" in the text names"
         " what the design was inspired by, not an icon or object to draw on it.\n"
+        + LATERALITY_RULE
         + "\n".join(_format_appearance_detail_entry(e, drawn) for e in entries) + "\n\n"
         + _state_block(record, form)
     )

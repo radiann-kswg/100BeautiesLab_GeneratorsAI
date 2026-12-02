@@ -249,7 +249,7 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_nums{AAA}_{BBB}/
 | `tripo_review` | 追加検査の報告。対象画像の相対パス、TripoのタスクID（発行済みの場合）、人物ごとの左右・姿勢・尾数・分岐を記録。MCPログは `stages.stage5.tripo_review`。分割CLIは `pipeline_state.json` の `stage5.tripo_reviews` に実行ごとに追記。 |
 | `stage5_unverified` | 単体・合同の検査や数え上げが未完了、または合同の配色基準（検査を通った単体レンダーか対象形態の公式画像）が足りない完成画像の理由。画像は保存し、実行は `partial`。MCP の実行ログでは `stages.stage5.unverified`。 |
 | `stage5_checks` | 採用した清書の残存指摘。合同では人物間の取り違えと配色も含む。指摘付きの実行は `partial`。 |
-| `stage5_inspection` | 清書と試した修正候補の画像パスごとの検査。人物別の指摘、合同の取り違え、設定を渡さず数えた尾の先端・体数・番号を記録する。配色の比較に公式設定画を使った場合は `mixing.official_colour_basis` に人物名と実際に添付したファイル名を記録する。尾の数え上げは目視確認用。 |
+| `stage5_inspection` | 清書と試した修正候補の画像パスごとの検査。人物別の指摘、合同の取り違え、設定を渡さず数えた尾の先端・体数・番号を記録する。配色の比較に公式設定画を使った場合は `mixing.official_colour_basis` に人物名と実際に添付したファイル名を記録する。合同の取り違え検査が例外で終わった場合（応答が上限で切れた、答えの形が崩れた、API の失敗など）は `mixing.skipped: true` と`mixing.error`（`例外の型: メッセージ` の文字列）を残し、同じ理由を `stage5_unverified` の「合同清書の取り違え検査が未完了（…）」に添える。この画像は検査が未完了として扱い、描き直し・左右の部分修正の対象にしない。尾の数え上げは目視確認用。 |
 | `stage5_retries` | 画像ごとの修正方法、指摘、候補、採否、採用画像。左右だけの部分修正では構図・文字・位置を比較した結果も残す。 |
 
 MCP の結果と分割 CLI の `pipeline_state.json` の `stage5` にも同じ項目を保持する。MCP のログ照会では `stages.stage5` の `checks`、`inspection`、`retries` を参照する。

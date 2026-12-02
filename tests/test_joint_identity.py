@@ -86,14 +86,14 @@ def test_joint_mixing_check_reports_marks_drawn_on_the_wrong_character(tmp_path,
     assert "20(ハツカ) (corefolder): 番号 20" in seen["text"] and "バイナ (corefolder): Fox" in seen["text"]
     assert "試用" in seen["text"] and seen["image"] == "data:image/png;base64,"
     assert "2 体でなければ" in seen["text"]            # 体数も見る (構図ラフに顔が 3 つあった)
-    assert cg.check_joint_identity_mixing(image, characters, ask=lambda *a: {"mixed": "x"}) == {"mixed": [], "skipped": True}
-    assert cg.check_joint_identity_mixing(image, characters, ask=lambda *a: {}) == {"mixed": [], "skipped": True}
-    assert cg.check_joint_identity_mixing(image, characters, ask=lambda *a: {"mixed": ["ok", 123]}) == {"mixed": [], "skipped": True}
+    for answer in ({"mixed": "x"}, {}, {"mixed": ["ok", 123]}):     # 形の崩れた答えは未完了にし、理由を残す
+        failed = cg.check_joint_identity_mixing(image, characters, ask=lambda *a, answer=answer: answer)
+        assert failed["mixed"] == [] and failed["skipped"] is True and failed["error"]
 
     def broken(*_args):
         raise RuntimeError("vision down")
 
-    assert cg.check_joint_identity_mixing(image, characters, ask=broken) == {"mixed": [], "skipped": True}
+    assert cg.check_joint_identity_mixing(image, characters, ask=broken)["error"] == "RuntimeError: vision down"
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)      # キーが無ければ呼ばない
     assert cg.check_joint_identity_mixing(image, characters) == {"mixed": [], "skipped": True}
     assert cg.check_joint_identity_mixing(tmp_path / "missing.png", characters, ask=ask)["skipped"] is True
@@ -327,3 +327,19 @@ def test_stage4_compares_accessory_colours_with_the_official_image(tmp_path, mon
     # 原典の画像が無いときは、色を照らす基準が無いので求めない
     cg._analyze_rough_with_openai(_png(tmp_path / "rough.png"), {"form": "corefolder", "char_name": "20(ハツカ)"})
     assert "原典は <色>" not in seen["messages"][1]["content"][0]["text"]
+
+
+def test_joint_check_has_room_to_answer_and_records_why_it_failed(tmp_path, monkeypatch):
+    # 2026-12-02: 推論するモデルが上限 400 の中で考える分も使い、検査が切れると清書のやり直しが全部止まった
+    image = _png(tmp_path / "final.png")
+    characters = [(find_character(25, WORK), "corefolder"), (find_character(52, WORK), "corefolder")]
+    limits = []
+
+    def ask(system, content, *, max_tokens=400):
+        limits.append(max_tokens)
+        raise ValueError("合同検査の応答が未完了です (length)")
+
+    monkeypatch.setattr(cg, "_ask_openai_json", ask)
+    result = cg.check_joint_identity_mixing(image, characters)
+    assert limits == [1500]
+    assert result["skipped"] and "length" in result["error"]
