@@ -25,6 +25,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 from src.utils.dataset import extract_char_name, record_badge, record_num, work_title  # noqa: E402
 from src.utils.paths import format_num  # noqa: E402
+from src.pipeline import final_review  # noqa: E402
 
 _FINAL_IMAGE_COUNT = 3  # 完成画像枚数 (固定)
 
@@ -56,6 +57,8 @@ def _synthesize_with_gemini(
     work_key: str,
     count: int = _FINAL_IMAGE_COUNT,
     inputs: list[dict] | None = None,
+    *,
+    edit_from: Path | None = None,
 ) -> list[Path]:
     """Stage 4 全ラフをマルチ参照として Gemini で合成完成画像を生成する。
 
@@ -71,7 +74,7 @@ def _synthesize_with_gemini(
     # 参照枠を生成物が食い尽くし、DB 原典参照が 1 枚も添付されず最終画が原典を一度も
     # 見ないまま完成する (作風が原典から乖離する直接原因だった)。
     extra_locals = [str(p) for p in rough_paths if p.exists()][:2]
-    synth_prompt = _build_synthesis_prompt(base_prompt, len(extra_locals))
+    synth_prompt = base_prompt if edit_from else _build_synthesis_prompt(base_prompt, len(extra_locals))
     base, leading, trailing = input_images.split(inputs, 5)
     front = [*([base] if base else []), *leading]    # 赤入れがあれば、起点も赤入れも渡さない（input_images の冒頭）
     input_block = input_images.prompt_block(inputs, 5, synthesis=True)
@@ -95,6 +98,7 @@ def _synthesize_with_gemini(
                 out_dir=str(synth_dir),
                 count=1,
                 prompt_override=synth_prompt,
+                **({"iterate_from": str(edit_from)} if edit_from else {}),
                 extra_ref_locals=extra_locals,
                 trailing_ref_locals=[str(image["path"]) for image in trailing] or None,
                 ref_label_overrides=input_images.labels([*front, *trailing]) or None,
@@ -166,6 +170,10 @@ def generate_final_images(
     prompts: dict | None = None,
     count: int | None = None,
     inputs: list[dict] | None = None,
+    *,
+    char_spec: dict | None = None,
+    review_log: dict | None = None,
+    scene: str = "",
 ) -> dict[str, list[Path]]:
     """Stage 4 修正済み画像を全枚俯瞰して合成し、Canva で仕上げた完成画像を生成する。
 
@@ -206,6 +214,10 @@ def generate_final_images(
         if p.exists() and p not in all_stage4:
             all_stage4.append(p)
 
+    excluded = set(corrected_results.get("needs_regen", ())) | set(corrected_results.get("unverified", ()))
+    findings = corrected_results.get("findings", {})
+    all_stage4 = sorted((p for p in all_stage4 if p not in excluded), key=lambda p: len(findings.get(str(p), ())))
+
     if not all_stage4:
         print("[WARN] Stage5: 入力画像が見つかりません。Stage 5 をスキップします。")
         return {"synth": [], "canva": [], "all": []}
@@ -227,6 +239,7 @@ def generate_final_images(
 
     # Stage 5a: Gemini マルチ参照合成
     base_prompt = (prompts or {}).get("base_gemini", "")
+    base_prompt += final_review.rough_findings(all_stage4[:2], corrected_results.get("findings", {}))
     synth_dir = stage_dir / "synth"
     synth_images = _synthesize_with_gemini(
         record, form,
@@ -246,6 +259,26 @@ def generate_final_images(
         synth_images = all_stage4[:n_final]
 
     print(f"[Stage5-Synth] done - {len(synth_images)} 枚合成完了")
+
+    if char_spec is not None and review_log is not None:
+        member = final_review.Member(record, form, char_spec, prompts or {})
+        markup = next((Path(item["path"]) for item in input_images.for_stage(inputs, 4)
+                       if item["kind"] == "markup"), None)
+
+        def redraw(original: Path, method: str, instructions: str) -> list[Path]:
+            guides = [] if method == "side_edit" else [original, *all_stage4[:1]]
+            retry_prompt = f"{instructions}\n\n{base_prompt}"
+            if method == "side_edit":
+                retry_prompt = instructions
+            return _synthesize_with_gemini(
+                record, form, guides, retry_prompt, stage_dir / "retry",
+                work_key, count=1, inputs=inputs if method == "redraw" else None,
+                edit_from=original if method == "side_edit" else None,
+            )
+
+        synth_images = final_review.review_images(
+            synth_images, [member], pipeline_dir, review_log, redraw, scene=scene, markup=markup,
+        )
 
     return finish_canva(synth_images, [(record, form)], stage_dir, work_key, skip_canva)
 

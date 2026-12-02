@@ -81,8 +81,9 @@ from src.utils.dataset import (  # noqa: E402
 )
 from src.pipeline.design_reference import add_design_reference  # noqa: E402
 from src.pipeline.rough_generator import generate_rough_images  # noqa: E402
-from src.pipeline.correction_generator import check_joint_identity_mixing, correct_rough_images  # noqa: E402
+from src.pipeline.correction_generator import check_joint_identity_mixing, correct_rough_images, inspection_references  # noqa: E402
 from src.pipeline.final_generator import finish_canva, generate_final_images  # noqa: E402
+from src.pipeline import final_review  # noqa: E402
 
 _ROUGH_COUNT = 5               # Stage 3 (単体): ラフ生成枚数
 _MULTI_ROUGH_PER_CHAR = 3     # Stage 3 (合同): キャラクターごとのラフ枚数
@@ -120,8 +121,10 @@ class MultiCharPipelineResult:
     stage3_paths: dict[str, list[str]] = field(default_factory=dict)
     stage4_paths: dict[str, list[str]] = field(default_factory=dict)
     stage5_paths: dict[str, list[str]] = field(default_factory=dict)
-    stage5_checks: dict[str, list[str]] = field(default_factory=dict)   # 完成画像ごとの、体数・識別要素の取り違え・配色の指摘
-    stage5_unverified: dict[str, str] = field(default_factory=dict)  # 合同の完成画像ごとの検査未完理由
+    stage5_checks: dict[str, list[str]] = field(default_factory=dict)
+    stage5_unverified: dict[str, str] = field(default_factory=dict)
+    stage5_inspection: dict[str, dict] = field(default_factory=dict)
+    stage5_retries: list[dict] = field(default_factory=list)
     input_images: list[dict] = field(default_factory=list)   # 依頼者が渡した入力画像の記録 (役割・出所・渡したステージ)
     content_screening: dict | None = None   # 原著作者のガイドラインの禁止事項の判定 (src/utils/content_policy.py)
     status: str = "pending"
@@ -142,6 +145,10 @@ class PipelineResult:
     stage3_paths: dict[str, list[str]] = field(default_factory=dict)
     stage4_paths: dict[str, list[str]] = field(default_factory=dict)
     stage5_paths: dict[str, list[str]] = field(default_factory=dict)
+    stage5_checks: dict[str, list[str]] = field(default_factory=dict)
+    stage5_unverified: dict[str, str] = field(default_factory=dict)
+    stage5_inspection: dict[str, dict] = field(default_factory=dict)
+    stage5_retries: list[dict] = field(default_factory=list)
     input_images: list[dict] = field(default_factory=list)   # 依頼者が渡した入力画像の記録 (役割・出所・渡したステージ)
     content_screening: dict | None = None   # 原著作者のガイドラインの禁止事項の判定 (src/utils/content_policy.py)
     status: str = "pending"
@@ -751,7 +758,7 @@ def _run_image_pipeline(
     prompts = refine_prompt_dual(
         _pre_record, form,
         scene=scene, style=style, composition=composition, background=background,
-        costume=costume, field_overrides=field_overrides,
+        costume=costume, field_overrides=field_overrides, refine_gemini=False,
     )
     result.scene_used = scene
     result.stage1_prompts = {
@@ -865,6 +872,7 @@ def _run_image_pipeline(
     # Stage 5: Canva 作風調整 + 仕上げ (3 枚固定)
     # ──────────────────────────────────────
     print("\n[=] Stage 5: Canva 作風調整 + 完成画像生成 (3 枚固定)")
+    stage5_log: dict = {}
     final_results = generate_final_images(
         record, form,
         corrected_results=corrected_results,
@@ -873,7 +881,11 @@ def _run_image_pipeline(
         skip_canva=skip_canva,
         prompts=prompts,
         inputs=inputs,
+        char_spec=char_spec,
+        review_log=stage5_log,
+        scene=scene,
     )
+    _record_final_review(result, stage5_log)
     result.stage5_paths = {k: [str(p) for p in v] for k, v in final_results.items()}
     if tripo_check:
         result.tripo_review = check_first_final(final_results["all"], pipeline_dir, [(record, form)],
@@ -881,6 +893,7 @@ def _run_image_pipeline(
 
     result.status = (
         "ok" if final_results["all"] and not corrected_results.get("unverified") and not corrected_results.get("needs_regen")
+        and not (result.stage5_checks or result.stage5_unverified)
         else "partial" if corrected_results["all"]
         else "failed"
     )
@@ -1122,6 +1135,8 @@ def _compose_multi_char(
     inputs: list[dict] | None = None,
     has_revisions: bool = False,
     ref_labels: dict[str, str] | None = None,
+    *,
+    edit_from: Path | None = None,
 ) -> list[Path]:
     """Stage 5: 各キャラクターの単体完成レンダーを Gemini マルチ参照で 1 枚に合成する。
 
@@ -1157,6 +1172,7 @@ def _compose_multi_char(
                 out_dir=str(synth_dir),
                 count=1,
                 prompt_override=composition_prompt,
+                **({"iterate_from": str(edit_from)} if edit_from else {}),
                 extra_ref_locals=reference_paths,
                 extra_ref_label="キャラクター単体レンダー: このキャラの姿・作風・配色の正典。",
                 trailing_ref_locals=[str(image["path"]) for image in trailing] or None,
@@ -1169,6 +1185,42 @@ def _compose_multi_char(
         except Exception as err:
             print(f"[WARN] Stage5-Compose ({i + 1}): {type(err).__name__}: {err}")
     return results
+
+
+def _review_joint_finals(
+    images: list[Path], members: list[final_review.Member], renders: list[Path | None],
+    roughs: list[Path], run_dir: Path, work_key: str, composition_prompt: str, log: dict, *, scene: str = "",
+) -> list[Path]:
+    records = [member.record for member in members]
+    details = [member.spec.get("detail_reference_paths", []) for member in members]
+
+    def redraw(original: Path, method: str, instructions: str) -> list[Path]:
+        references = [] if method == "side_edit" else [original, *roughs]
+        labels = _joint_ref_labels(records, roughs, details)
+        for member in members:
+            name = extract_char_name(member.record)
+            for official in inspection_references(member.prompts):
+                labels[str(official)] = f"{name} の公式設定画"
+        labels[str(original)] = "修正する清書（構図・人物の配置を維持する基準）"
+        official_refs = [str(path) for member in members for path in inspection_references(member.prompts)]
+        detail_refs = official_refs + [path for group in details for path in group]
+        prompt = instructions if method == "side_edit" else instructions + "\n\n" + composition_prompt
+        return _compose_multi_char(
+            records[0], members[0].form, references, prompt, run_dir / "stage5_final" / "retry",
+            work_key, count=1, detail_refs=detail_refs, ref_labels=labels,
+            edit_from=original if method == "side_edit" else None,
+        )
+
+    return final_review.review_images(images, members, run_dir, log, redraw, renders=renders, scene=scene)
+
+
+def _record_final_review(result: "PipelineResult | MultiCharPipelineResult", log: dict) -> None:
+    result.stage5_checks = log.get("stage5_checks", {})
+    result.stage5_unverified = log.get("stage5_unverified", {})
+    result.stage5_inspection = log.get("stage5_inspection", {})
+    result.stage5_retries = log.get("stage5_retries", [])
+    for image, reason in result.stage5_unverified.items():
+        result.errors.append(f"Stage 5: {image} — {reason}")
 
 
 def _append_revision_instructions(prompt: str, revisions: "str | list[str] | None") -> str:
@@ -1366,7 +1418,7 @@ def _run_combined_pipeline(
         prompts = refine_prompt_dual(
             rec, forms_map[n], scene=scene, style=style,
             composition=composition, background=background,
-            costume=costume, field_overrides=field_overrides,
+            costume=costume, field_overrides=field_overrides, refine_gemini=False,
         )
         prompts = add_design_reference(prompts, char_data_map[n]["spec"])
         # 場面は全員で共有する (「寄り添って寝る」など)。1 体ずつのラフにそのまま渡すと、ラフに 2 体描かれて
@@ -1528,6 +1580,7 @@ def _run_combined_pipeline(
     per_char_best: list[Path] = []  # Stage 5 に渡す各キャラのベスト 1 枚
     per_char_inspected: list[Path | None] = []  # 配色検査用。キャラクター順に合格画像だけを対応付ける
     all_stage4_paths: dict[str, list[str]] = {}
+    stage4_findings: dict[str, list[str]] = {}
     missing_best = []
 
     for rec in records:
@@ -1545,13 +1598,15 @@ def _run_combined_pipeline(
             rec, forms_map[n],
             scene=scene,
             rough_results=rough_results,
-            char_spec=char_data_map[n]["spec"],
+            char_spec={**char_data_map[n]["spec"], "inspection_joint_rough": True},
             prompts=per_char_prompts[n],
             pipeline_dir=char_dir,
             work_key=work_key,
             correction_mode=correction_mode,
         )
         all_stage4_paths[f"char_{_fmt_num(n)}"] = [str(p) for p in corrected.get("all") or []]
+        all_stage4_paths.setdefault("all", []).extend(all_stage4_paths[f"char_{_fmt_num(n)}"])
+        stage4_findings.update(corrected.get("findings", {}))
         if corrected.get("regenerated"):
             result.stage3_paths.setdefault("regen", []).extend(str(p) for p in corrected["regenerated"])
         if corrected.get("needs_regen"):
@@ -1561,8 +1616,7 @@ def _run_combined_pipeline(
             all_stage4_paths.setdefault("unverified", []).extend(str(p) for p in corrected["unverified"])
             result.errors.append(f"Stage 4: #{_fmt_num(n)} の {len(corrected['unverified'])} 枚で検査が未確認です。")
 
-        # ベスト 1 枚: 違反なし通過画像を優先、なければ修正済みの先頭
-        best = (corrected.get("passed") or corrected.get("corrected") or [])[:1]
+        best = (corrected.get("all") or [])[:1]
         if best:
             per_char_best.extend(best)
             print(f"  [Stage4] #{_fmt_num(n)}: ベスト 1 枚選定 → {best[0].name}")
@@ -1621,6 +1675,9 @@ def _run_combined_pipeline(
     from src.pipeline.design_reference import design_reference_block
     stage5_dir = pipeline_dir / "stage5_final"
     synth_images: list[Path] = []
+    members = [final_review.Member(rec, forms_map[n], char_data_map[n]["spec"], per_char_prompts[n])
+               for n, rec in zip(nums, records)]
+    stage5_log: dict = {}
     for plan_index, (guide, synth_count) in enumerate(plans):
         if plan_index:
             time.sleep(float(os.environ.get("GEMINI_IMAGE_SLEEP", "6")))   # レートリミット対策 (同じガイドの中は合成側で待つ)
@@ -1632,9 +1689,11 @@ def _run_combined_pipeline(
             design_reference_block(char_data_map[n]["spec"]["design_reference"]) for n in nums
         )
         composition_prompt = _append_revision_instructions(composition_prompt, revisions)
-        synth_images += _compose_multi_char(
+        roughs = ([guide] if guide else []) + per_char_best
+        composition_prompt += final_review.rough_findings(roughs, stage4_findings)
+        rendered = _compose_multi_char(
             records[0], primary_form,
-            char_renders=([guide] if guide else []) + per_char_best,
+            char_renders=roughs,
             composition_prompt=composition_prompt,
             synth_dir=stage5_dir / "synth",
             work_key=work_key,
@@ -1647,25 +1706,12 @@ def _run_combined_pipeline(
                 [char_data_map[n]["spec"].get("detail_reference_paths", []) for n in nums],
                 guide=guide),
         )
+        synth_images += _review_joint_finals(
+            rendered, members, per_char_inspected, per_char_best, pipeline_dir,
+            work_key, composition_prompt, stage5_log, scene=scene,
+        )
+    _record_final_review(result, stage5_log)
     print(f"[Stage5] done - {len(synth_images)} 枚合成完了")
-
-    # 1 体ずつの検査 (Stage 4) では見つけられない、キャラクターどうしの識別要素の取り違えを見る。
-    # 直しはせず、pipeline_summary.json に残して依頼者に見せる。
-    for image in synth_images:
-        mixing = check_joint_identity_mixing(image, joint_cast, renders=per_char_inspected)
-        try:
-            image_key = str(image.resolve().relative_to(pipeline_dir.resolve()))
-        except ValueError:
-            image_key = str(image)
-        if mixing["skipped"]:
-            result.stage5_unverified[image_key] = "合同清書の検査が未完了"
-        elif mixing.get("unchecked_colours"):
-            result.stage5_unverified[image_key] = "単体レンダーとの配色比較が未確認: " + "、".join(mixing["unchecked_colours"])
-        if image_key in result.stage5_unverified:
-            result.errors.append(f"Stage 5: {image_key} — {result.stage5_unverified[image_key]}")
-        if mixing["mixed"]:
-            result.stage5_checks[image_key] = mixing["mixed"]
-            print(f"[WARN] Stage5: {image_key} の検査で指摘がありました: {' / '.join(mixing['mixed'])}")
 
     finished = finish_canva(synth_images, joint_cast, pipeline_dir / "stage5_final",
                             work_key, skip_canva)
@@ -1675,7 +1721,7 @@ def _run_combined_pipeline(
                                                 _append_revision_instructions(f"{scene}\n{composition}", revisions))
     result.status = (
         "ok" if synth_images and not all_stage4_paths.get("unverified")
-        and not all_stage4_paths.get("needs_regen") and not result.stage5_unverified
+        and not all_stage4_paths.get("needs_regen") and not (result.stage5_checks or result.stage5_unverified)
         else "partial" if all_stage3
         else "failed"
     )
