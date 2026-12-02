@@ -25,7 +25,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 from src.utils.dataset import extract_char_name, record_badge, record_num, work_title  # noqa: E402
 from src.utils.paths import format_num  # noqa: E402
-from src.pipeline import final_review  # noqa: E402
+from src.pipeline import correction_generator, final_review  # noqa: E402
 
 _FINAL_IMAGE_COUNT = 3  # 完成画像枚数 (固定)
 
@@ -233,7 +233,7 @@ def generate_final_images(
 
     excluded = set(corrected_results.get("needs_regen", ())) | set(corrected_results.get("unverified", ()))
     findings = corrected_results.get("findings", {})
-    all_stage4 = sorted((p for p in all_stage4 if p not in excluded), key=lambda p: len(findings.get(str(p), ())))
+    all_stage4 = sorted((p for p in all_stage4 if p not in excluded), key=correction_generator.rough_order(findings))
 
     if not all_stage4:
         print("[WARN] Stage5: 入力画像が見つかりません。Stage 5 をスキップします。")

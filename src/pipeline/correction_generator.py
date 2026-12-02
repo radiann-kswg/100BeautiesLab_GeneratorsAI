@@ -201,6 +201,18 @@ def _record_palette_summary(record: dict, form: str, limit: int = 4) -> str:
 # OpenAI Vision による違反分析
 # ──────────────────────────────────────────
 
+def rough_order(findings: dict) -> "Callable[[Path | str], tuple[bool, int]]":
+    """清書の参照にするラフの並べ方。左右の反転が残るラフを後ろへ回し、そのうえで指摘の少ない順。
+
+    左右の反転はラフから清書へそのまま写り、描き直しでも直りにくい（2026-12-02 の 25・52 の合同で、
+    番号が本人の反対の側にあるラフが 2 回とも参照に選ばれ、清書にも残った）。
+    """
+    def key(path: "Path | str") -> tuple[bool, int]:
+        issues = findings.get(path) or findings.get(str(path)) or ()
+        return any(str(issue).startswith(_SIDE_PREFIXES) for issue in issues), len(issues)
+    return key
+
+
 def inspection_findings(result: dict) -> list[str]:
     return [issue for category in ("violations", "missing", "composition_issues") for issue in result.get(category, [])]
 
@@ -858,7 +870,7 @@ def correct_rough_images(
 
     _save_analysis_log(stage_dir, analysis_log)
 
-    all_paths = sorted([*passed, *corrected], key=lambda path: len(findings.get(path, ())))
+    all_paths = sorted([*passed, *corrected], key=rough_order(findings))
     regen_count = len(needs_regen)
     print(
         f"[Stage4] done - 修正: {len(corrected)} / 通過: {len(passed)}"

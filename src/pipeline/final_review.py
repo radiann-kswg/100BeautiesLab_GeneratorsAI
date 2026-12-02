@@ -128,29 +128,32 @@ def review_images(
         report, inspection = _inspect(original, members, renders, scene, markup)
         kept = original
         log.setdefault("stage5_inspection", {})[key(original)] = inspection
-        if report.complete and report.reasons:
-            side_edit = len(report.side_reasons) == len(report.reasons)
-            method = "side_edit" if side_edit else "redraw"
-            entry = {"from": key(original), "method": method, "reason": report.reasons,
-                     "accepted": False, "kept": key(original)}
+        constraints = list(dict.fromkeys(member.spec["content_policy_line"] for member in members
+                                         if member.spec.get("content_policy_line")))
+        # 左右の反転だけなら部分修正。ほかの指摘もあれば描き直し、残った左右の反転を採用中の清書から部分修正する。
+        # 描き直しだけで終えると、ほかの指摘と一緒に出た左右の反転が残り続けた（2026-12-02 の 25 の番号）
+        methods = ["side_edit"] if len(report.side_reasons) == len(report.reasons) else ["redraw", "side_edit"]
+        for method in methods if report.complete and report.reasons else []:
+            if method == "side_edit" and not (report.complete and report.side_reasons):
+                continue
+            issues = report.side_reasons if method == "side_edit" else report.reasons
+            entry = {"from": key(kept), "method": method, "reason": issues, "accepted": False, "kept": key(kept)}
             log.setdefault("stage5_retries", []).append(entry)
-            rules = laterality.EDIT if side_edit else (
+            rules = laterality.EDIT if method == "side_edit" else (
                 "指摘された問題を直し、作画指定を守って清書し直してください。"
                 "元画像の構図と、指摘されていないキャラクターの特徴を維持してください。"
             )
-            constraints = list(dict.fromkeys(member.spec["content_policy_line"] for member in members
-                                             if member.spec.get("content_policy_line")))
-            prompt = "\n".join([rules, *(f"- {issue}" for issue in report.reasons), *constraints])
+            prompt = "\n".join([rules, *(f"- {issue}" for issue in issues), *constraints])
             try:
-                candidates = redraw(original, method, prompt)
+                candidates = redraw(kept, method, prompt)
                 if candidates:
                     candidate = candidates[0]
                     entry["to"] = key(candidate)
                     updated, updated_inspection = _inspect(candidate, members, renders, scene, markup)
                     log["stage5_inspection"][key(candidate)] = updated_inspection
                     accepted = updated.improves(report)
-                    if side_edit:
-                        comparison = (correction.check_side_edit(original, candidate, report.side_reasons)
+                    if method == "side_edit":
+                        comparison = (correction.check_side_edit(kept, candidate, report.side_reasons)
                                       if accepted and not updated.side_reasons else {"accepted": False})
                         entry["side_edit_check"] = comparison
                         accepted = comparison["accepted"]
