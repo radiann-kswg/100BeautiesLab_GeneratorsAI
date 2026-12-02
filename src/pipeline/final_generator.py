@@ -34,7 +34,9 @@ _FINAL_IMAGE_COUNT = 3  # 完成画像枚数 (固定)
 # Stage 5a: Gemini マルチ参照合成
 # ──────────────────────────────────────────
 
-_GUIDE_LABEL = "白黒のラフ案: 構図・ポーズ・採用要素だけを借りる。線・塗り・配色は写さず、公式参照に合わせる。"
+_GUIDE_LABEL = "構図・ポーズ・採用要素だけを借りる。線・塗り・配色は写さず、公式参照に合わせる。"
+#: ラフは公式参照の後ろに付くので「参照N」の番号では指せない。残存指摘とラベルをこの名前で対応付ける
+GUIDE_TAG = "白黒のラフ案"
 
 
 def _build_synthesis_prompt(base_prompt: str, rough_count: int) -> str:
@@ -63,8 +65,11 @@ def _synthesize_with_gemini(
     inputs: list[dict] | None = None,
     *,
     edit_from: Path | None = None,
+    guide_tags: dict[str, str] | None = None,
 ) -> list[Path]:
     """Stage 4 全ラフをマルチ参照として Gemini で合成完成画像を生成する。
+
+    guide_tags は {元のパス: ラベルの名前}。残存指摘（final_review.rough_findings の prefix）と同じ名前を付ける。
 
     rough_paths の全ファイルを extra_ref_locals として渡し、
     「全案俯瞰」の合成プロンプトで count 枚を順次生成する。
@@ -85,12 +90,15 @@ def _synthesize_with_gemini(
     if input_block:
         synth_prompt = input_block + "\n\n" + synth_prompt
     guides: list[str] = []
+    guide_labels: dict[str, str] = {}
     if not edit_from:
         # ラフは色を抜いて公式参照の後ろへ回す。先頭のラフの線と塗りを清書が写していた（2026-12-02 の GPT 比較）
-        guides, extra_locals = input_images.grayscale_copies(extra_locals, synth_dir / "rough_guides"), []
+        guides = input_images.grayscale_copies(extra_locals, synth_dir / "rough_guides")
+        guide_labels = {guide: f"{(guide_tags or {}).get(source, GUIDE_TAG)}: {_GUIDE_LABEL}"
+                        for source, guide in zip(extra_locals, guides)}
+        extra_locals = []
     if front:                             # 加筆の起点・赤入れはラフ案の前に添付する
         extra_locals = [str(image["path"]) for image in front] + extra_locals
-    guide_labels = {path: _GUIDE_LABEL for path in guides}
     inter_sleep = float(os.environ.get("GEMINI_IMAGE_SLEEP", "6"))
 
     results: list[Path] = []
@@ -248,7 +256,8 @@ def generate_final_images(
 
     # Stage 5a: Gemini マルチ参照合成
     base_prompt = (prompts or {}).get("base_gemini", "")
-    base_prompt += final_review.rough_findings(all_stage4[:2], corrected_results.get("findings", {}))
+    base_prompt += final_review.rough_findings(all_stage4[:2], corrected_results.get("findings", {}), prefix=GUIDE_TAG)
+    guide_tags = {str(path): f"{GUIDE_TAG}{index}" for index, path in enumerate(all_stage4[:2], 1)}
     synth_dir = stage_dir / "synth"
     synth_images = _synthesize_with_gemini(
         record, form,
@@ -258,6 +267,7 @@ def generate_final_images(
         work_key=work_key,
         count=n_final,
         inputs=inputs,
+        guide_tags=guide_tags,
     )
 
     if not synth_images:
@@ -283,6 +293,7 @@ def generate_final_images(
                 record, form, guides, retry_prompt, stage_dir / "retry",
                 work_key, count=1, inputs=inputs if method == "redraw" else None,
                 edit_from=original if method == "side_edit" else None,
+                guide_tags={**guide_tags, str(original): "白黒の修正前の清書"},
             )
 
         synth_images = final_review.review_images(

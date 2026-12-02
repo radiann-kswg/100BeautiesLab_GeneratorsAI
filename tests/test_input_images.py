@@ -463,3 +463,19 @@ def test_official_style_refs_skip_part_diagrams(tmp_path):
         path.write_bytes(_image())
     refs = image_pipeline.official_style_refs({"ref_locals": [str(part), str(whole), str(tmp_path / "missing.png")]})
     assert _names(refs) == ["cnsp_imgNTS-25.png"]
+
+
+def test_single_final_names_rough_findings_after_the_official_references(tmp_path, painter):
+    # ラフは公式参照の後ろに付くので、残存指摘を「参照1」と番号で書くと公式画像を指してしまう（PR #65 の指摘）
+    first, second = tmp_path / "rough_a.png", tmp_path / "rough_b.png"
+    for path in (first, second):
+        path.write_bytes(_image())
+    corrected = {"passed": [first, second], "findings": {str(first): ["番号: 大きすぎる"]}}
+    final_generator.generate_final_images(find_character(57), "corefolder", corrected_results=corrected,
+                                          pipeline_dir=tmp_path, skip_canva=True, prompts={"base_gemini": "BASE"},
+                                          count=1)
+    call = painter.calls[-1]
+    # 指摘の少ない順に並べるので、指摘のある rough_a は 2 番目。指摘とラベルが同じ名前で対応する
+    assert "- 白黒のラフ案2: 番号: 大きすぎる" in call["prompt_override"] and "- 参照" not in call["prompt_override"]
+    labels = {Path(path).name: label for path, label in call["ref_label_overrides"].items()}
+    assert labels["rough_b_gray.png"].startswith("白黒のラフ案1:") and labels["rough_a_gray.png"].startswith("白黒のラフ案2:")

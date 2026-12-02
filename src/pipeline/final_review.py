@@ -20,8 +20,8 @@ class Member:
     prompts: dict
 
 
-def rough_findings(roughs: list[Path], findings: dict[str, list[str]], start: int = 1) -> str:
-    lines = [f"- 参照{index}: {issue}" for index, path in enumerate(roughs, start)
+def rough_findings(roughs: list[Path], findings: dict[str, list[str]], start: int = 1, prefix: str = "参照") -> str:
+    lines = [f"- {prefix}{index}: {issue}" for index, path in enumerate(roughs, start)
              for issue in findings.get(str(path), [])]
     return "\n\n[参照ラフに残った指摘 — 清書で直す部位]\n" + "\n".join(lines) if lines else ""
 
