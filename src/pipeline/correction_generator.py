@@ -39,6 +39,7 @@ if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
 from beauty_review import laterality
+from beauty_review.measure import measure
 from beauty_review.mixing import mixed_issues, mixing_prompt
 from src.utils.image_io import load_reference_bytes
 from src.utils.dataset import (  # noqa: E402
@@ -47,6 +48,7 @@ from src.utils.dataset import (  # noqa: E402
     IMAGE_TEXT_POLICY,
     _build_number_print_block,
     _format_color_palette_lines,
+    form_number_marks,
     form_without_number,
     record_num,
 )
@@ -254,6 +256,46 @@ def _vision(prompt: str, images: list[tuple[str, Path]]) -> dict:
 
 def check_side_edit(original: Path, candidate: Path, issues: list[str]) -> dict:
     return laterality.check_edit(original, candidate, issues, _vision, allow_mirror=False)
+
+
+def counted_number_issues(measured: dict, record: dict, form: str) -> list[str]:
+    """設定を知らせずに数えさせた番号（``measure``）を、1 体だけを描く絵の設定と照合する。
+
+    設定を知っている検査は、隠れているはずの番号が描かれていても見逃すことがある。数えた結果で決める。
+    本人の番号の字だけを見る（場面にある時計やカードの数字は指摘しない）。
+    """
+    marking = str(record_num(record))
+    if "error" in measured or not marking.isdigit():
+        return []
+    positions = [str(item.get("position") or "位置不明") for item in measured.get("numbers") or []
+                 if isinstance(item, dict) and str(item.get("text", "")).strip() == marking]
+    if positions and form_without_number(record, form):
+        return [f"番号: この形態では隠れている番号 {marking} が見える"]
+    # 原典が表示箇所を指定するキャラクター（666 の光輪・ブローチ・翼など）は複数箇所がありうるので、
+    # 数え上げでは重複を判定せず、原典の指定を受け取る人物別の検査に任せる
+    if len(positions) > 1 and not form_number_marks(record, form):
+        return [f"番号: {marking} が {'、'.join(positions)} に重複"]
+    return []
+
+
+def _inspect_rough(path: Path, record: dict, form: str, char_spec: dict, **kwargs) -> dict:
+    """ラフ 1 枚の検査。設定と照らす検査が済んだ絵に、数え上げで見つけた番号の指摘を足す。
+
+    数え上げに失敗しても検査は未確認にしない（設定と照らす検査は済んでいる）。失敗は ``measurements`` に残す。
+    尾の先端と体数は記録だけで、指摘にはしない（体数は、映り込みを除ける設定つきの検査が見る）。
+    """
+    analysis = _analyze_rough_with_openai(path, char_spec, **kwargs)
+    if analysis.get("skipped"):
+        return analysis
+    measured = measure(path, _vision)
+    counted = counted_number_issues(measured, record, form)
+    analysis = {**analysis, "measurements": measured}
+    if measured.get("error"):
+        print(f"[WARN] Stage4 {Path(path).name}: 数え上げができませんでした（{measured['error']}）")
+    if counted:
+        analysis["violations"] = [*(analysis.get("violations") or []), *counted]
+        analysis["overall_ok"] = False
+    return analysis
 
 
 def _unverified(reason: str) -> dict:
@@ -761,8 +803,9 @@ def correct_rough_images(
 
     for i, rough_path in enumerate(rough_paths, 1):
         print(f"[Stage4] ({i}/{len(rough_paths)}) {rough_path.name} を分析中...")
-        analysis = _analyze_rough_with_openai(
-            rough_path, char_spec, ref_image_path=ref_image_path, markup_path=markup_path, scene=scene)
+        analysis = _inspect_rough(
+            rough_path, record, form, char_spec,
+            ref_image_path=ref_image_path, markup_path=markup_path, scene=scene)
 
         violations = analysis.get("violations") or []
         missing = analysis.get("missing") or []
@@ -839,8 +882,9 @@ def correct_rough_images(
 
             if corrected_paths:
                 for corrected_path in corrected_paths:
-                    recheck = _analyze_rough_with_openai(
-                        corrected_path, char_spec, ref_image_path=ref_image_path, markup_path=markup_path, scene=scene)
+                    recheck = _inspect_rough(
+                        corrected_path, record, form, char_spec,
+                        ref_image_path=ref_image_path, markup_path=markup_path, scene=scene)
                     logged_path = corrected_path.relative_to(stage_dir) if corrected_path.is_relative_to(stage_dir) else corrected_path
                     analysis_log.append({
                         "file": str(logged_path), "source": rough_path.name, "rough_index": i,
@@ -895,6 +939,7 @@ def correct_rough_images(
             **({"reason": analysis.get("reason")} if skipped else {}),
             "corrected": bool(corrected_paths),
             "stage3_regen": is_stage3_regen,
+            **({"measurements": analysis["measurements"]} if "measurements" in analysis else {}),
         })
 
     _save_analysis_log(stage_dir, analysis_log)

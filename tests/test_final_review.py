@@ -140,7 +140,7 @@ def test_counted_duplicate_numbers_respect_official_locations(tmp_path, monkeypa
     counted = dict(_COUNTED, numbers=[{"text": "666", "position": "光輪"}, {"text": "666", "position": "翼"}])
     monkeypatch.setattr(correction, "_analyze_rough_with_openai", lambda *_, **_kw: dict(_CLEAN))
     monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: counted)
-    monkeypatch.setattr(final_review, "form_number_marks", lambda *_: official_marks)
+    monkeypatch.setattr(correction, "form_number_marks", lambda *_: official_marks)
     log = {}
     final_review.review_images([original], [member], tmp_path, log, lambda *_: [])
     # 原典が複数箇所を指定するなら重複とせず、描き直しも走らせない

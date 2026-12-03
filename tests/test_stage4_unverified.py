@@ -167,3 +167,35 @@ def test_mcp_logs_expose_unverified_roughs_during_and_after_run(monkeypatch):
     params = server.GetRunLogsInput(job_id=job.job_id, stage="stage5", include_image_urls=False)
     log = json.loads(asyncio.run(server.numbertales_get_run_logs(params)))
     assert log["stages"]["stage5"]["unverified"] == unverified
+
+
+def test_stage4_counts_a_hidden_number_the_inspection_missed(tmp_path, monkeypatch):
+    rough, edited = tmp_path / "rough.jpg", tmp_path / "edit.jpg"
+    record = {"data": {"Num": 58}}
+    counts = {rough: {"tail_tips": [{"position": "右上"}], "figure_count": 1,
+                      "numbers": [{"text": "58", "position": "箱の側面"}, {"text": "12", "position": "時計"}]},
+              edited: {"tail_tips": [], "numbers": [{"text": "12", "position": "時計"}], "figure_count": 1}}
+    fixes = []
+    monkeypatch.setattr(cg, "_analyze_rough_with_openai", lambda *a, **kw: dict(CLEAN))
+    monkeypatch.setattr(cg, "measure", lambda path, *_: counts[path])
+    monkeypatch.setattr(cg, "form_without_number", lambda *_: True)
+    monkeypatch.setattr(cg, "_apply_correction_openai",
+                        lambda *a, analysis, **kw: fixes.append(analysis["violations"]) or [edited])
+    result = cg.correct_rough_images(record, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path)
+    # 設定つきの検査が通しても、数えた番号が本人の番号なら直しに回す。場面の数字（時計の 12）は指摘しない
+    assert fixes == [["番号: この形態では隠れている番号 58 が見える"]]
+    assert result["corrected"] == result["inspected_passed"] == [edited] and result["passed"] == []
+    recheck, first = json.loads((tmp_path / "stage4_correct/analysis_log.json").read_text("utf-8"))
+    assert first["violations"] == fixes[0] and not first["overall_ok"]
+    assert first["measurements"] == counts[rough] and recheck["measurements"] == counts[edited]
+
+
+def test_stage4_keeps_a_rough_when_counting_fails(tmp_path, monkeypatch):
+    rough = tmp_path / "rough.jpg"
+    monkeypatch.setattr(cg, "_analyze_rough_with_openai", lambda *a, **kw: dict(CLEAN))
+    monkeypatch.setattr(cg, "measure", lambda *_: {"error": "refused"})
+    monkeypatch.setattr(cg, "form_without_number", lambda *_: True)
+    result = cg.correct_rough_images({"data": {"Num": 58}}, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path)
+    assert result["passed"] == result["inspected_passed"] == [rough] and result["unverified"] == []
+    row, = json.loads((tmp_path / "stage4_correct/analysis_log.json").read_text("utf-8"))
+    assert row["measurements"] == {"error": "refused"} and row["overall_ok"]

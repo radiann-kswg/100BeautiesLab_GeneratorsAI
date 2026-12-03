@@ -9,7 +9,7 @@ from beauty_review.final import FinalReview
 from beauty_review.measure import joint_tail_counts, measure
 
 from src.pipeline import correction_generator as correction
-from src.utils.dataset import extract_char_name, form_number_marks, form_without_number, record_num
+from src.utils.dataset import extract_char_name, record_num
 
 
 @dataclass
@@ -60,17 +60,8 @@ def _inspect(image, members, renders, scene, markup):
         if analysis.get("skipped"):
             report.complete = False
             continue
-        if not joint and "error" not in measured:
-            marking = str(record_num(member.record))
-            if marking.isdigit():
-                positions = [str(item.get("position") or "位置不明") for item in measured["numbers"]
-                             if isinstance(item, dict) and str(item.get("text", "")).strip() == marking]
-                if positions and form_without_number(member.record, member.form):
-                    analysis["violations"].append(f"番号: この形態では隠れている番号 {marking} が見える")
-                # 原典が表示箇所を指定するキャラクター（666 の光輪・ブローチ・翼など）は複数箇所がありうるので、
-                # 数え上げでは重複を判定せず、原典の指定を受け取る人物別の検査に任せる
-                elif len(positions) > 1 and not form_number_marks(member.record, member.form):
-                    analysis["violations"].append(f"番号: {marking} が {'、'.join(positions)} に重複")
+        if not joint:
+            analysis["violations"].extend(correction.counted_number_issues(measured, member.record, member.form))
         for field in ("violations", "missing", "composition_issues"):
             for issue in analysis.get(field, []):
                 report.add(label, _category(field, issue), issue)

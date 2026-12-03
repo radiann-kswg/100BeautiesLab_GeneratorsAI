@@ -28,3 +28,12 @@ def without_style_vision(monkeypatch):
         raise RuntimeError("tests do not call the style vision")
 
     monkeypatch.setattr(final_generator, "_style_vision", refuse)
+
+
+@pytest.fixture(autouse=True)
+def without_rough_counting(monkeypatch):
+    """Stage 4 の数え上げ（correction_generator.measure）で API を呼ばない。番号も尾も見つからない絵として流す。"""
+    from src.pipeline import correction_generator
+
+    monkeypatch.setattr(correction_generator, "measure",
+                        lambda *_, **_kw: {"tail_tips": [], "numbers": [], "figure_count": 1})
