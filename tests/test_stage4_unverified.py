@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import openai
@@ -167,3 +168,88 @@ def test_mcp_logs_expose_unverified_roughs_during_and_after_run(monkeypatch):
     params = server.GetRunLogsInput(job_id=job.job_id, stage="stage5", include_image_urls=False)
     log = json.loads(asyncio.run(server.numbertales_get_run_logs(params)))
     assert log["stages"]["stage5"]["unverified"] == unverified
+
+
+def test_stage4_counts_a_hidden_number_the_inspection_missed(tmp_path, monkeypatch):
+    rough, edited = tmp_path / "rough.jpg", tmp_path / "edit.jpg"
+    record = {"data": {"Num": 58}}
+    counts = {rough: {"tail_tips": [{"position": "右上"}], "figure_count": 1,
+                      "numbers": [{"text": "58", "position": "箱の側面"}, {"text": "12", "position": "時計"}]},
+              edited: {"tail_tips": [], "numbers": [{"text": "12", "position": "時計"}], "figure_count": 1}}
+    fixes = []
+    monkeypatch.setattr(cg, "_analyze_rough_with_openai", lambda *a, **kw: dict(CLEAN))
+    monkeypatch.setattr(cg, "measure", lambda path, *_: counts[path])
+    monkeypatch.setattr(cg, "_vision", lambda *_: {"numbers": [{"index": 1, "on": "character"}]})
+    monkeypatch.setattr(cg, "form_without_number", lambda *_: True)
+    monkeypatch.setattr(cg, "_apply_correction_openai",
+                        lambda *a, analysis, **kw: fixes.append(analysis["violations"]) or [edited])
+    result = cg.correct_rough_images(record, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path)
+    # 設定つきの検査が通しても、数えた番号が本人の番号なら直しに回す。場面の数字（時計の 12）は指摘しない
+    assert fixes == [["番号: この形態では隠れている番号 58 が見える"]]
+    assert result["corrected"] == result["inspected_passed"] == [edited] and result["passed"] == []
+    recheck, first = json.loads((tmp_path / "stage4_correct/analysis_log.json").read_text("utf-8"))
+    assert first["violations"] == fixes[0] and not first["overall_ok"]
+    placed = [{"text": "58", "position": "箱の側面", "on": "character"}, {"text": "12", "position": "時計"}]
+    assert first["measurements"] == {**counts[rough], "numbers": placed} and recheck["measurements"] == counts[edited]
+
+
+@pytest.mark.parametrize("answer, error", [
+    ({"numbers": [{"index": 1, "on": "background"}]}, None),
+    ({"numbers": [{"index": 1, "on": "unclear"}]}, None),
+    ({"numbers": []}, "数字の描かれている場所の答えが欠けているか、重なっているか、形が違います"),
+    # 同じ数字に食い違う答えが 2 つあるときは、後の答えを採らずに確かめられなかった扱いにする
+    ({"numbers": [{"index": 1, "on": "background"}, {"index": 1, "on": "character"}]},
+     "数字の描かれている場所の答えが欠けているか、重なっているか、形が違います"),
+    (RuntimeError("refused"), "refused"),
+])
+def test_stage4_leaves_a_number_that_is_not_confirmed_on_the_character(tmp_path, monkeypatch, answer, error):
+    rough = tmp_path / "rough.jpg"
+    counted = {"tail_tips": [], "figure_count": 1, "numbers": [{"text": "58", "position": "壁の時計", "size": "小"}]}
+    asked = []
+
+    def vision(prompt, images):
+        asked.append((prompt, images))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(cg, "_analyze_rough_with_openai", lambda *a, **kw: dict(CLEAN))
+    monkeypatch.setattr(cg, "measure", lambda *_: counted)
+    monkeypatch.setattr(cg, "_vision", vision)
+    monkeypatch.setattr(cg, "form_without_number", lambda *_: True)
+    result = cg.correct_rough_images({"data": {"Num": 58}}, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path)
+    # 本人の番号と同じ字でも、本人に描かれていると確かめられなければ直しに回さない（背景の時計など）
+    assert result["passed"] == [rough] and result["corrected"] == [] and result["unverified"] == []
+    (prompt, images), = asked
+    assert "1. 「58」 位置: 壁の時計 大きさ: 小" in prompt and images == [("数字を確かめる画像", rough)]
+    row, = json.loads((tmp_path / "stage4_correct/analysis_log.json").read_text("utf-8"))
+    assert row["overall_ok"] and row["measurements"].get("number_place_error") == error
+    if not error:
+        assert row["measurements"]["numbers"] == [{**counted["numbers"][0], "on": answer["numbers"][0]["on"]}]
+
+
+def test_number_place_is_asked_only_when_it_can_change_the_verdict(monkeypatch):
+    record = {"data": {"Num": 58}}
+    one = {"tail_tips": [], "figure_count": 1, "numbers": [{"text": "58", "position": "胸"}]}
+    monkeypatch.setattr(cg, "_vision", lambda *_: pytest.fail("場所を聞く必要が無い"))
+    monkeypatch.setattr(cg, "form_without_number", lambda *_: False)
+    # 番号を見せる形態の 1 件、原典が場所を指定する形態、数え上げの失敗、数字でない番号は聞かない
+    monkeypatch.setattr(cg, "form_number_marks", lambda *_: [])
+    assert cg.place_own_numbers(Path("x.png"), one, record, "humanoid") is one
+    monkeypatch.setattr(cg, "form_number_marks", lambda *_: [{"MarkPosition_EN": "chest"}])
+    two = {**one, "numbers": one["numbers"] * 2}
+    assert cg.place_own_numbers(Path("x.png"), two, record, "humanoid") is two
+    failed = {"error": "refused"}
+    assert cg.place_own_numbers(Path("x.png"), failed, record, "corefolder") is failed
+    assert cg.place_own_numbers(Path("x.png"), one, {"data": {"Num": "2-alt"}}, "corefolder") is one
+
+
+def test_stage4_keeps_a_rough_when_counting_fails(tmp_path, monkeypatch):
+    rough = tmp_path / "rough.jpg"
+    monkeypatch.setattr(cg, "_analyze_rough_with_openai", lambda *a, **kw: dict(CLEAN))
+    monkeypatch.setattr(cg, "measure", lambda *_: {"error": "refused"})
+    monkeypatch.setattr(cg, "form_without_number", lambda *_: True)
+    result = cg.correct_rough_images({"data": {"Num": 58}}, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path)
+    assert result["passed"] == result["inspected_passed"] == [rough] and result["unverified"] == []
+    row, = json.loads((tmp_path / "stage4_correct/analysis_log.json").read_text("utf-8"))
+    assert row["measurements"] == {"error": "refused"} and row["overall_ok"]
