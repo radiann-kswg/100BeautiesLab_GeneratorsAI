@@ -92,3 +92,43 @@ def test_ai_generated_images_are_never_used_as_references(monkeypatch):
     assert not dataset.is_ai_generated_image("data/x/designAlt/official.png")
     assert not dataset.is_ai_generated_image({"path": "data/x/designAlt/official.png", "ai_generation": False})
     assert not dataset.is_ai_generated_image(None)
+
+
+def test_hint_references_to_an_image_flagged_only_on_its_item_are_dropped():
+    """画像の項目だけに印があっても、同じ画像を指す ai_hints の参照 URL を残さない（GeneratorsAI #77 のレビュー）。"""
+    rough = "data/Works_UnauthedLogica/Images/DB_PrimaryMobs/designAlt/rough_gpt.png"
+    record = {
+        "work_key": "#Works_UnauthedLogica",
+        "images": {"design_alt": [{"path": rough, "ai_generation": True}]},
+        "preferred_reference_images": {"common": {"design_sheet": rough, "main": "data/x/concept/official.png"}},
+        "ai_hints": {"common": {"reference_images": {
+            "rough": "https://database.example/" + rough, "official": "https://database.example/data/x/concept/official.png",
+        }}},
+    }
+    result = dataset._strip_ai_excluded(record, '"ai_generation": true')
+    assert result["images"]["design_alt"] == []
+    assert result["preferred_reference_images"]["common"] == {"main": "data/x/concept/official.png"}
+    assert list(result["ai_hints"]["common"]["reference_images"]) == ["official"]
+
+
+def test_arts_and_work_common_references_skip_images_flagged_in_the_index(tmp_path, monkeypatch):
+    """索引だけに印がある画像も、arts / design_alt と作品共通の参照から外す（GeneratorsAI #77 のレビュー）。"""
+    base = tmp_path / "cdb"
+    rel_rough = "data/Works_UnauthedLogica/Images/DB_PrimaryMobs/designAlt/74x181/rough.png"
+    rel_official = "data/Works_UnauthedLogica/Images/DB_PrimaryMobs/designAlt/74x181/official.png"
+    rel_common = "data/References/Images/Ref_Glossary/concept-figure/rough_common.png"
+    for rel in (rel_rough, rel_official, rel_common):
+        (base / rel).parent.mkdir(parents=True, exist_ok=True)
+        (base / rel).write_bytes(b"x")
+    monkeypatch.setattr(dataset, "_image_meta", lambda path: {"ai_generation": True} if "rough" in path else {})
+    record = {
+        "work_key": "#Works_UnauthedLogica",
+        "data": {"Num": 181},
+        "images": {"design_alt": [{"path": rel_rough, "characters": [181]},
+                                  {"path": rel_official, "characters": [181]}]},
+        "ai_hints": {"work_common": {"reference_images": {"humanoid_reference": [rel_common]}}},
+    }
+    refs = dataset.collect_reference_images(record, "humanoid", str(base))
+    names = [p.replace("\\", "/").rsplit("/", 1)[-1] for p in refs["local_paths"]]
+    assert "official.png" in names
+    assert "rough.png" not in names and "rough_common.png" not in names

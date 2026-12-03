@@ -56,6 +56,20 @@ def test_automaton_profile_replaces_humanoid_rules():
     assert "耳" in dataset.preserved_traits(other)
 
 
+def test_automaton_inspection_does_not_demand_two_arms(monkeypatch):
+    """種族プロファイルのある機体は、Stage 4 の検査で 2本腕・2本脚を求めない（GeneratorsAI #77 のレビュー）。"""
+    from src.pipeline import db_collector
+
+    for name in ("_build_number_print_block", "build_appearance_detail_block"):
+        monkeypatch.setattr(db_collector, name, lambda record, form: "")
+    monkeypatch.setattr(db_collector, "extract_color_palette", lambda record, form: [])
+    spec = db_collector._build_character_spec(_automaton(), "humanoid")
+    assert not any("two arms" in v or "extra limbs" in v for v in spec["violation_features"])
+    assert spec["violation_features"] and "2本腕" not in spec["correction_instruction"]
+    human = dict(_automaton(), data={**_automaton()["data"], "RaceType": "Human"})
+    assert "more than two arms" in db_collector._build_character_spec(human, "humanoid")["violation_features"]
+
+
 def test_design_brief_reaches_the_record_and_prompt_block(tmp_path, monkeypatch):
     records = [_record("noand", "74x", "00"), _automaton()]
     manifest = tmp_path / "manifest.jsonl"

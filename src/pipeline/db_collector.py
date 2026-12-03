@@ -33,6 +33,8 @@ from src.utils.dataset import (  # noqa: E402
     build_appearance_detail_block,
     is_detail_reference,
     generation_ai_hints,
+    other_work_form_lock,
+    race_profile,
     record_badge,
     record_num,
     work_title,
@@ -124,6 +126,12 @@ def _build_character_spec(record: dict, form: str) -> dict:
             "- 球体シルエットを維持してください\n"
             "- 直立する人体の胴体・腰・肩ラインを描かないでください"
         )
+    elif race_profile(record):
+        # 人型とは限らない種族 (アンオースドロジカのオートマトンなど)。2本腕・2本脚の検査を当てると、
+        # 設計メモどおりの多腕・多脚の機体まで違反になり、人型へ直す指示が出る (GeneratorsAI #77 のレビュー)。
+        profile = race_profile(record)
+        violation_features = [str(x).strip() for x in profile.get("inspection_violations") or [] if str(x).strip()]
+        correction_instruction = str(profile.get("inspection_correction_ja") or "").strip() or other_work_form_lock(record)
     else:
         violation_features = [
             "corefolder sphere body instead of humanoid",

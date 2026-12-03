@@ -77,6 +77,11 @@ def is_ai_generated_image(entry: Any) -> bool:
     return isinstance(entry, str) and bool(entry) and _image_meta(entry).get(_AI_GENERATION_KEY) is True
 
 
+def _usable_reference(path: Any) -> bool:
+    """参照画像に使ってよいか（権利上 AI に渡さない画像と、AI 生成の印がある画像を除く）。"""
+    return not is_ai_excluded_image(path) and not is_ai_generated_image(path)
+
+
 def _entry_texts(entry: dict) -> set[str]:
     return {value.strip() for attr in entry.get("Attrs") or [] if isinstance(attr, dict)
             for value in (attr.get("value_EN"), attr.get("value_JP"))
@@ -129,14 +134,37 @@ def drop_costumes(record: dict[str, Any], dropped: Callable[[str], bool]) -> dic
     return result
 
 
-def _drop_excluded_images(node: Any) -> Any:
+def _image_rel(value: Any) -> str:
+    """画像の参照（相対パス・ローカルパス・公開 URL）を ``data/...`` からの相対パスにそろえる。そろわなければ空。"""
+    if not isinstance(value, str) or not value:
+        return ""
+    norm = value.replace("\\", "/").split("?", 1)[0]
+    return "data/" + norm.split("/data/", 1)[1] if "/data/" in norm else (norm if norm.startswith("data/") else "")
+
+
+def _flagged_image_rels(node: Any) -> set[str]:
+    """画像の項目に AI 生成の印があるものの相対パス。"""
     if isinstance(node, dict):
-        return {key: _drop_excluded_images(value) for key, value in node.items()
-                if not is_ai_excluded_image(value)}
+        if node.get(_AI_GENERATION_KEY) is True:
+            return {_image_rel(node.get("path"))} - {""}
+        return set().union(*(_flagged_image_rels(value) for value in node.values()))
     if isinstance(node, list):
-        return [_drop_excluded_images(item) for item in node
-                if not is_ai_excluded_image(item.get("path") if isinstance(item, dict) else item)
-                and not (isinstance(item, dict) and item.get(_AI_GENERATION_KEY) is True)]
+        return set().union(*(_flagged_image_rels(item) for item in node))
+    return set()
+
+
+def _drop_excluded_images(node: Any, flagged: frozenset[str] = frozenset()) -> Any:
+    def keep(value: Any) -> bool:
+        path = value.get("path") if isinstance(value, dict) else value
+        if is_ai_excluded_image(path) or (isinstance(value, dict) and value.get(_AI_GENERATION_KEY) is True):
+            return False
+        return not (flagged and _image_rel(path) in flagged)
+
+    if isinstance(node, dict):
+        return {key: _drop_excluded_images(value, flagged) for key, value in node.items()
+                if not isinstance(value, str) or keep(value)}
+    if isinstance(node, list):
+        return [_drop_excluded_images(item, flagged) for item in node if keep(item)]
     return node
 
 
@@ -145,10 +173,12 @@ def _strip_ai_excluded(record: dict[str, Any], raw_line: str = "") -> dict[str, 
     work_key = record.get("work_key")
     record = drop_costumes(record, lambda costume: (work_key, costume) in _AI_EXCLUDED_COSTUMES)
     if f'"{_AI_GENERATION_KEY}"' in raw_line or any(stem in raw_line for stem in _AI_EXCLUDED_IMAGE_STEMS):
+        # 画像の項目だけに印があっても、同じ画像を指す ai_hints の参照 URL を残さない（GeneratorsAI #77 のレビュー）
+        flagged = frozenset(_flagged_image_rels([record.get("images"), record.get("preferred_reference_images")]))
         record = dict(record)
         for key in ("images", "preferred_reference_images", "ai_hints"):
             if record.get(key):
-                record[key] = _drop_excluded_images(record[key])
+                record[key] = _drop_excluded_images(record[key], flagged)
     return record
 
 
@@ -1072,7 +1102,7 @@ def _collect_work_common_reference_images(
         if not isinstance(item, str):
             continue
         text = item.strip()
-        if not text:
+        if not text or not _usable_reference(text):
             continue
         if text.startswith(("http://", "https://")):
             if not _is_path_compatible_with_form(text, form):
@@ -1166,7 +1196,7 @@ def collect_reference_images(
                    } if state else set()
 
     def _allow_path(path: str) -> bool:
-        if is_ai_excluded_image(path) or is_ai_generated_image(path) or not _is_path_compatible_with_form(path, form):
+        if not _usable_reference(path) or not _is_path_compatible_with_form(path, form):
             return False
         if other_state and any(path.replace("\\", "/").endswith(rel) for rel in other_state):
             return False
@@ -1223,6 +1253,10 @@ def collect_reference_images(
                     if not isinstance(rel, str) or not rel:
                         continue
                     path = str(Path(creations_db_base) / rel)
+                    # 人物は下の characters で判定するので _allow_path は通さない。AI 生成 (項目か索引の印)
+                    # と権利上外す画像だけは、順位付け・枚数制限の前にここで落とす (GeneratorsAI #77 のレビュー)。
+                    if is_ai_generated_image(entry) or not _usable_reference(path):
+                        continue
                     if not _is_path_compatible_with_form(path, form):
                         continue
                     chars = entry.get("characters")

@@ -482,6 +482,10 @@ def _screen_content(result: Any, records: list[dict], permits: "list[str] | None
                              ("衣装", selection.get("costume_note") or selection.get("costume"))):
             if value:
                 requests.append(f"{name} の{label}: {value}")
+        # 作者指定の設計メモも生成プロンプトへ入るので、同じく判定する（GeneratorsAI #77 のレビュー）
+        brief = str(record.get("_design_brief") or "").strip()
+        if brief:
+            requests.append(f"{name} の設計メモ: {brief}")
     requests += [f"{key} の指定: {value}" for key, value in (field_overrides or {}).items() if value]
     items = parse_revisions(revisions) if isinstance(revisions, str) else list(revisions or [])
     requests += [f"修正指示: {item}" for item in items]

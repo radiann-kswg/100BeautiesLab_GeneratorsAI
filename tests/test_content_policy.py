@@ -102,6 +102,10 @@ def test_screen_content_stops_on_hit_and_on_failure(policy, monkeypatch):
     image_pipeline._screen_content(result, [chosen], [])
     assert "イズナ の状態: 眠そうにしている" in seen[1] and "イズナ の衣装: miko" in seen[1]
 
+    # 作者指定の設計メモも生成プロンプトに入るので、同じく判定に渡す（GeneratorsAI #77 のレビュー）
+    image_pipeline._screen_content(result, [{**_NT, "_design_brief": "腕を 4 本にする"}], [])
+    assert "イズナ の設計メモ: 腕を 4 本にする" in seen[2]
+
     def down(text):
         raise RuntimeError("API down")
 

@@ -173,14 +173,17 @@ _ideas/
       "form_lock": ["..."],              // [形態固定ルール] の行をこれに置き換える
       "negative_keywords": [],           // 体のつくりの禁止語 (既定: extra arms など)。空配列なら何も足さない
       "preserved_traits_ja": "...",      // 状態・衣装の指定でも保つ特徴 (既定: 耳・尾・髪・瞳・番号)
-      "preserved_traits_en": "..."       // Stage 1 のプロンプト整形に渡す同じ内容の英語
+      "preserved_traits_en": "...",      // Stage 1 のプロンプト整形に渡す同じ内容の英語
+      "inspection_violations": ["..."],  // Stage 4 の検査で違反とする要素 (既定: 2本腕・2本脚を超える手足など)
+      "inspection_correction_ja": "..."  // 違反時の修正指示 (無ければ form_lock の行)
     }
   }
 }
 ```
 
 - 書いてよいのは原作者の説明だけ。機体ごとの形・武装・番号の位置は `--design-brief` か DB の `AppearanceDetail` で渡し、ここへ書かない。
-- 実装: `race_profile()` / `other_work_form_lock()` / `body_negatives()` / `preserved_traits()`。回帰テストは `tests/test_multi_key_index.py`。
+- 宣言のある種族では、Stage 2 の `character_spec` の `violation_features` / `correction_instruction` もこれで置き換え、人型の手足の本数で検査しない（コアフォルダ形態は従来どおり）。
+- 実装: `race_profile()` / `other_work_form_lock()` / `body_negatives()` / `preserved_traits()`、検査は `db_collector._build_character_spec()`。回帰テストは `tests/test_multi_key_index.py`。
 
 ### よく触るフィールド
 
