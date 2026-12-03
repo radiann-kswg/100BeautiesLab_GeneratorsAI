@@ -126,8 +126,10 @@ def review_images(
     selected = []
     # 全体の描き直しが 1 回採用されなかったら、同じ実行の残りの清書は描き直さない（指摘は stage5_checks に残る）。
     # 描き直しは同じ参照からの引き直しで、採用には指摘が減り、どの区分も増えないことが要る。2026-12-02〜03 の
-    # 本番 8 実行では 18 回すべて不採用で、333 では Gemini が 3 回と所要時間が 177 秒から 645 秒に増えただけだった
-    redraw_rejected = False
+    # 本番 8 実行では 18 回すべて不採用で、333 では Gemini が 3 回と所要時間が 177 秒から 645 秒に増えただけだった。
+    # 合同は構図ごとにこの関数へ入り直すので、打ち切りは呼び出しをまたいで共有するログから引き継ぐ
+    redraw_rejected = any(entry["method"] == "redraw" and not entry["accepted"]
+                          for entry in log.get("stage5_retries", []))
     for original in images:
         report, inspection = _inspect(original, members, renders, scene, markup)
         kept = original

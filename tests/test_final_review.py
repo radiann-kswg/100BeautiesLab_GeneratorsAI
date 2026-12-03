@@ -57,7 +57,7 @@ def test_stage5_stops_redrawing_after_a_rejected_redraw(tmp_path, monkeypatch, f
     redrawn = []
 
     def inspect(image, spec, **_):
-        return flawed if image in finals or not first_accepted else _CLEAN
+        return _CLEAN if first_accepted and image.name.startswith("retry_") else flawed
 
     def redraw(image, method, prompt):
         redrawn.append(image.name)
@@ -73,6 +73,9 @@ def test_stage5_stops_redrawing_after_a_rejected_redraw(tmp_path, monkeypatch, f
                                             else ["a.png", "b.png", "c.png"])
     assert ["skipped" in entry for entry in log["stage5_retries"]] == [False, not first_accepted, not first_accepted]
     assert set(log.get("stage5_checks", {})) == (set() if first_accepted else {"a.png", "b.png", "c.png"})
+    # 合同は構図ごとに入り直す。同じログなら、次の呼び出しでも打ち切りが続く
+    final_review.review_images([tmp_path / "d.png"], [member], tmp_path, log, redraw)
+    assert ("d.png" in redrawn) == first_accepted
 
 
 def test_stage5_rejects_side_edit_when_composition_changes(tmp_path, monkeypatch):
