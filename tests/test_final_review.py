@@ -78,6 +78,42 @@ def test_stage5_stops_redrawing_after_a_rejected_redraw(tmp_path, monkeypatch, f
     assert ("d.png" in redrawn) == first_accepted
 
 
+_TAIL_COUNT = "尾の本数と束構成: 正典は上段が2束で計5本、下段が1束で3本の計8本だが、検査対象は上段6本、下段3本の計9本。"
+
+
+@pytest.mark.parametrize("extra, redrawn", [
+    ([], []),                                     # 尾の本数だけ: 指摘は残し、描き直さない
+    (["尾の先端が 1 本だけオレンジ"], ["redraw"]),   # 色の指摘は本数の指摘に数えない
+    (["左右反転: 番号"], ["side_edit"]),            # 左右の反転は部分修正だけ行う
+])
+def test_stage5_does_not_redraw_for_a_tail_count_alone(tmp_path, monkeypatch, extra, redrawn):
+    # 2026-12-03 の 58: 検査・数え上げ・Tripo が 9 本で一致し、描き直しても 9 本のままで不採用だった
+    finals = [tmp_path / "a.png", tmp_path / "b.png"]
+    flawed = dict(_CLEAN, violations=[_TAIL_COUNT, *extra])
+    methods = []
+
+    def redraw(image, method, prompt):
+        methods.append(method)
+        assert "計9本" in prompt or method == "side_edit"
+        return [tmp_path / f"retry_{image.name}"]
+
+    monkeypatch.setattr(correction, "_analyze_rough_with_openai", lambda *_, **_kw: flawed)
+    monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: _COUNTED)
+    log = {}
+    member = final_review.Member({"data": {"Num": 58}}, "corefolder", {}, {})
+    assert final_review.review_images(finals[:1], [member], tmp_path, log, redraw) == finals[:1]
+    assert methods == redrawn
+    assert log["stage5_checks"]["a.png"][0].endswith(_TAIL_COUNT)
+    skipped = [entry.get("skipped") for entry in log["stage5_retries"] if entry["method"] == "redraw"]
+    assert skipped == ([None] if redrawn == ["redraw"] else ["尾の本数の指摘だけのため、描き直しを省略"])
+    if not redrawn:
+        # 省いた描き直しは「不採用」に数えない。次の清書に別の指摘があれば描き直す
+        monkeypatch.setattr(correction, "_analyze_rough_with_openai",
+                            lambda *_, **_kw: dict(_CLEAN, missing=["耳: 設定の狐耳"]))
+        final_review.review_images(finals[1:], [member], tmp_path, log, redraw)
+        assert methods == ["redraw"]
+
+
 def test_stage5_rejects_side_edit_when_composition_changes(tmp_path, monkeypatch):
     original, candidate = tmp_path / "original.png", tmp_path / "changed.png"
     spec = final_review.Member({}, "corefolder", {}, {})
@@ -126,11 +162,13 @@ def test_mcp_reports_joint_stage4_and_stage5_details(tmp_path, monkeypatch):
     result.stage5_inspection = {"final.png": {"members": {"25": _CLEAN, "52": _CLEAN}}}
     result.stage5_retries = [{"accepted": False}]
     result.style_gate = {"25.png": {"score": 2, "colour": False}}
+    result.stage5_canva_skipped = ["1 枚目: Canva の API が HTTP 401 を返しました。元画像のまま"]
     response = server._run_and_publish(result)
     assert response["stage_summary"]["stage4"]["count"] == 2
     assert response["stage5_inspection"] == result.stage5_inspection
     assert response["stage5_retries"] == result.stage5_retries
     assert response["style_gate"] == result.style_gate
+    assert response["stage5_canva_skipped"] == result.stage5_canva_skipped
 
 
 @pytest.mark.parametrize("official_marks", [[], [{"MarkPosition_EN": "halo, brooch, and wings"}]])

@@ -82,6 +82,16 @@ def _identity_tags(record: dict, form: str, limit: int = 8) -> str:
 _SIDE_PREFIXES = (*laterality.PREFIXES, "左右:", "左右：")
 _NON_SHAPE_PREFIXES = (*_SIDE_PREFIXES, "左右：", "配色", "重複", "蛇足", "禁止事項", "番号")
 
+# 尾の本数の食い違いを述べた指摘（ShapeChangerAI の ``_TAIL_COUNT`` と同じ語に、原典との本数の比較を足したもの）。
+# 色や形の指摘（「尾の先端が 1 本だけオレンジ」）は当てない。
+_TAIL_COUNT_RE = re.compile(
+    r"(尾|しっぽ)[^。]*?(本数|しか|足りな|余分|多い|少ない|(設定|原典|正典|公式)[^。]*?\d+\s*本)")
+
+
+def tail_count_issue(issue: str) -> bool:
+    """尾の本数の指摘なら True。清書の検査では結果に残し、これだけでは描き直さない（final_review.review_images）。"""
+    return bool(_TAIL_COUNT_RE.search(str(issue)))
+
 
 def inspection_model() -> str:
     return os.environ.get("GENERATORS_VISION_MODEL") or "gpt-6.2-sol"

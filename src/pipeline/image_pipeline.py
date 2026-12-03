@@ -126,6 +126,7 @@ class MultiCharPipelineResult:
     stage5_unverified: dict[str, str] = field(default_factory=dict)
     stage5_inspection: dict[str, dict] = field(default_factory=dict)
     stage5_retries: list[dict] = field(default_factory=list)
+    stage5_canva_skipped: list[str] = field(default_factory=list)   # 依頼された Canva の仕上げを省いた理由 (final_generator.finish_canva)
     style_gate: dict[str, dict] = field(default_factory=dict)   # 清書に渡したラフの作風の採点 (final_generator.style_gate)
     input_images: list[dict] = field(default_factory=list)   # 依頼者が渡した入力画像の記録 (役割・出所・渡したステージ)
     content_screening: dict | None = None   # 原著作者のガイドラインの禁止事項の判定 (src/utils/content_policy.py)
@@ -151,6 +152,7 @@ class PipelineResult:
     stage5_unverified: dict[str, str] = field(default_factory=dict)
     stage5_inspection: dict[str, dict] = field(default_factory=dict)
     stage5_retries: list[dict] = field(default_factory=list)
+    stage5_canva_skipped: list[str] = field(default_factory=list)   # 依頼された Canva の仕上げを省いた理由 (final_generator.finish_canva)
     style_gate: dict[str, dict] = field(default_factory=dict)   # 清書に渡したラフの作風の採点 (final_generator.style_gate)
     input_images: list[dict] = field(default_factory=list)   # 依頼者が渡した入力画像の記録 (役割・出所・渡したステージ)
     content_screening: dict | None = None   # 原著作者のガイドラインの禁止事項の判定 (src/utils/content_policy.py)
@@ -1271,6 +1273,7 @@ def _record_final_review(result: "PipelineResult | MultiCharPipelineResult", log
     result.stage5_unverified = log.get("stage5_unverified", {})
     result.stage5_inspection = log.get("stage5_inspection", {})
     result.stage5_retries = log.get("stage5_retries", [])
+    result.stage5_canva_skipped = log.get("stage5_canva_skipped", [])
     result.style_gate = log.get("style_gate", result.style_gate)
     for image, reason in result.stage5_unverified.items():
         result.errors.append(f"Stage 5: {image} — {reason}")
@@ -1787,7 +1790,8 @@ def _run_combined_pipeline(
     print(f"[Stage5] done - {len(synth_images)} 枚合成完了")
 
     finished = finish_canva(synth_images, joint_cast, pipeline_dir / "stage5_final",
-                            work_key, skip_canva)
+                            work_key, skip_canva, stage5_log)
+    result.stage5_canva_skipped = stage5_log.get("stage5_canva_skipped", [])
     result.stage5_paths = {key: [str(path) for path in paths] for key, paths in finished.items()}
     if tripo_check:
         result.tripo_review = check_first_final(synth_images, pipeline_dir, joint_cast,

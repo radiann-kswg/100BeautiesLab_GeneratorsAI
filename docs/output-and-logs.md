@@ -250,7 +250,8 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_nums{AAA}_{BBB}/
 | `stage5_unverified` | 単体・合同の検査や数え上げが未完了、または合同の配色基準（検査を通った単体レンダーか対象形態の公式画像）が足りない完成画像の理由。画像は保存し、実行は `partial`。MCP の実行ログでは `stages.stage5.unverified`。 |
 | `stage5_checks` | 採用した清書の残存指摘。合同では人物間の取り違えと配色も含む。指摘付きの実行は `partial`。 |
 | `stage5_inspection` | 清書と試した修正候補の画像パスごとの検査。人物別の指摘、合同の取り違え、設定を渡さず数えた尾の先端・体数・番号を記録する。配色の比較に公式設定画を使った場合は `mixing.official_colour_basis` に人物名と実際に添付したファイル名を記録する。合同の取り違え検査が例外で終わった場合（応答が上限で切れた、答えの形が崩れた、API の失敗など）は `mixing.skipped: true` と`mixing.error`（`例外の型: メッセージ` の文字列）を残し、同じ理由を `stage5_unverified` の「合同清書の取り違え検査が未完了（…）」に添える。この画像は検査が未完了として扱い、描き直し・左右の部分修正の対象にしない。尾の数え上げは目視確認用。単体の清書で数えた番号は、Stage 4 と同じ判定で指摘にする（`measurements.numbers[].on` が `character` のもの。番号の隠れる形態では `reflection` も含め、重複には `reflection` を数えない）。場所を確かめられなかったときは `measurements.number_place_error` を残し、`stage5_unverified` に「数えた番号が本人のものか未確認: …」を添える。答えが `unclear` で、本人のものなら指摘になる数字は「数えた番号が本人のものか見分けられない: 位置」として同じく `stage5_unverified` に残す。 |
-| `stage5_retries` | 画像ごとの修正方法、指摘、候補、採否、採用画像。左右だけの部分修正では構図・文字・位置を比較した結果も残す。先の描き直しが不採用で省いた描き直しは `skipped` に理由を残す。 |
+| `stage5_retries` | 画像ごとの修正方法、指摘、候補、採否、採用画像。左右だけの部分修正では構図・文字・位置を比較した結果も残す。先の描き直しが不採用で省いた描き直しと、尾の本数の指摘だけで省いた描き直しは `skipped` に理由を残す（尾の本数の指摘は `stage5_checks` に残る）。 |
+| `stage5_canva_skipped` | 依頼した Canva の仕上げを省いた理由（認証の未設定、利用制限、API の失敗）。清書ごとに 1 行。`--skip-canva` で省いたときと、すべて書き出せたときは空。 |
 | `style_gate` | 清書に渡したラフ（合同は単体レンダー）ごとの作風の点と、色付き・白黒のどちらで渡したか。 |
 
 MCP の結果と分割 CLI の `pipeline_state.json` の `stage5` にも同じ項目を保持する。MCP のログ照会では `stages.stage5` の `checks`、`inspection`、`retries` を参照する。

@@ -172,8 +172,9 @@ def _export_canva(
     stage_dir: Path,
     work_key: str,
     index: int,
+    failures: list[str] | None = None,
 ) -> list[Path]:
-    """Canva Connect API で画像をデザイン化して書き出す。"""
+    """Canva Connect API で画像をデザイン化して書き出す。書き出せなかった理由は ``failures`` に足す。"""
     from src.canva.generate import CanvaLimitError, export_via_canva
 
     record, form = cast[0]
@@ -194,15 +195,20 @@ def _export_canva(
             out_dir=str(stage_dir),
             from_image=str(source_image),
             raise_on_limit=True,
+            failures=failures,
             title=f"{work_title(record, 'en')} {' + '.join(labels)} [pipeline-v{index}]",
         )
     except CanvaLimitError:
         raise
     except SystemExit as err:
         print(f"[WARN] Stage5 Canva ({index}): {err}")
+        if failures is not None:
+            failures.append("Canva の書き出しを始められませんでした（入力画像か設定の不足）")
         return []
     except Exception as err:
         print(f"[WARN] Stage5 Canva ({index}) 書き出しに失敗: {type(err).__name__}: {err}")
+        if failures is not None:
+            failures.append(f"Canva の書き出しに失敗しました（{type(err).__name__}）")
         return []
 
 
@@ -339,25 +345,38 @@ def generate_final_images(
             synth_images, [member], pipeline_dir, review_log, redraw, scene=scene, markup=markup,
         )
 
-    return finish_canva(synth_images, [(record, form)], stage_dir, work_key, skip_canva)
+    return finish_canva(synth_images, [(record, form)], stage_dir, work_key, skip_canva, review_log)
 
 
 def finish_canva(synth_images: list[Path], cast: list[tuple[dict, str]], stage_dir: Path,
-                 work_key: str, skip_canva: bool) -> dict[str, list[Path]]:
-    """Keep each original when Canva cannot export it, including after a quota error."""
+                 work_key: str, skip_canva: bool, log: dict | None = None) -> dict[str, list[Path]]:
+    """Keep each original when Canva cannot export it, including after a quota error.
+
+    依頼された Canva の仕上げを省いた理由を ``log["stage5_canva_skipped"]`` に残す（``skip_canva`` で
+    依頼者が省いたときは残さない）。2026-12-03 の 58 の本番実行で、仕上げを依頼したのに書き出しが 0 枚になり、
+    理由が標準出力にしか出ず、実行記録から原因を追えなかった。
+    """
     from src.canva.generate import CanvaLimitError
 
     exported: list[Path] = []
     selected: list[Path] = []
-    if skip_canva or not os.environ.get("CANVA_ACCESS_TOKEN"):
+    if skip_canva or not synth_images:
+        return {"synth": synth_images, "canva": [], "all": synth_images}
+    notes: list[str] = [] if log is None else log.setdefault("stage5_canva_skipped", [])
+    if not os.environ.get("CANVA_ACCESS_TOKEN"):
+        notes.append(f"CANVA_ACCESS_TOKEN が未設定のため、清書 {len(synth_images)} 枚は Canva で仕上げていません")
         return {"synth": synth_images, "canva": [], "all": synth_images}
     for i, src in enumerate(synth_images, 1):
+        failures: list[str] = []
         try:
-            paths = _export_canva(cast, src, stage_dir, work_key, i)
+            paths = _export_canva(cast, src, stage_dir, work_key, i, failures)
         except CanvaLimitError as err:
             print(f"[INFO] {err}。残りの清書は元画像を使います。")
+            notes.append(f"{i} 枚目: {err}。この清書から後ろの {len(synth_images) - i + 1} 枚は元画像のまま")
             selected.extend(synth_images[i - 1:])
             break
+        if not paths:
+            notes.append(f"{i} 枚目: {'、'.join(dict.fromkeys(failures)) or 'Canva から画像が返りませんでした'}。元画像のまま")
         exported.extend(paths)
         selected.extend(paths or [src])
     return {"synth": synth_images, "canva": exported, "all": selected}
