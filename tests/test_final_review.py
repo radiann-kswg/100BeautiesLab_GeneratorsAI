@@ -49,6 +49,32 @@ def test_stage5_keeps_only_a_completed_improvement(tmp_path, monkeypatch, joint,
     assert all(bool(name) is joint for name in seen)
 
 
+@pytest.mark.parametrize("first_accepted", [False, True])
+def test_stage5_stops_redrawing_after_a_rejected_redraw(tmp_path, monkeypatch, first_accepted):
+    # 描き直しが 1 回採用されなかった実行では、残りの清書を描き直さない（指摘は残す）。採用が続く間は描き直す
+    finals = [tmp_path / "a.png", tmp_path / "b.png", tmp_path / "c.png"]
+    flawed = dict(_CLEAN, missing=["耳: 設定の狐耳"])
+    redrawn = []
+
+    def inspect(image, spec, **_):
+        return flawed if image in finals or not first_accepted else _CLEAN
+
+    def redraw(image, method, prompt):
+        redrawn.append(image.name)
+        return [tmp_path / f"retry_{image.name}"]
+
+    monkeypatch.setattr(correction, "_analyze_rough_with_openai", inspect)
+    monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: _COUNTED)
+    log = {}
+    member = final_review.Member({"data": {"Num": 25}}, "corefolder", {}, {})
+    kept = final_review.review_images(finals, [member], tmp_path, log, redraw)
+    assert redrawn == (["a.png", "b.png", "c.png"] if first_accepted else ["a.png"])
+    assert [path.name for path in kept] == ([f"retry_{name}" for name in redrawn] if first_accepted
+                                            else ["a.png", "b.png", "c.png"])
+    assert ["skipped" in entry for entry in log["stage5_retries"]] == [False, not first_accepted, not first_accepted]
+    assert set(log.get("stage5_checks", {})) == (set() if first_accepted else {"a.png", "b.png", "c.png"})
+
+
 def test_stage5_rejects_side_edit_when_composition_changes(tmp_path, monkeypatch):
     original, candidate = tmp_path / "original.png", tmp_path / "changed.png"
     spec = final_review.Member({}, "corefolder", {}, {})

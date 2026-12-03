@@ -124,6 +124,10 @@ def review_images(
         return path.relative_to(run_dir).as_posix() if path.is_relative_to(run_dir) else str(path)
 
     selected = []
+    # 全体の描き直しが 1 回採用されなかったら、同じ実行の残りの清書は描き直さない（指摘は stage5_checks に残る）。
+    # 描き直しは同じ参照からの引き直しで、採用には指摘が減り、どの区分も増えないことが要る。2026-12-02〜03 の
+    # 本番 8 実行では 18 回すべて不採用で、333 では Gemini が 3 回と所要時間が 177 秒から 645 秒に増えただけだった
+    redraw_rejected = False
     for original in images:
         report, inspection = _inspect(original, members, renders, scene, markup)
         kept = original
@@ -139,6 +143,9 @@ def review_images(
             issues = report.side_reasons if method == "side_edit" else report.reasons
             entry = {"from": key(kept), "method": method, "reason": issues, "accepted": False, "kept": key(kept)}
             log.setdefault("stage5_retries", []).append(entry)
+            if method == "redraw" and redraw_rejected:
+                entry["skipped"] = "この実行で先の描き直しが採用されなかったため、描き直しを省略"
+                continue
             rules = laterality.EDIT if method == "side_edit" else (
                 "指摘された問題を直し、作画指定を守って清書し直してください。"
                 "元画像の構図と、指摘されていないキャラクターの特徴を維持してください。"
@@ -164,6 +171,7 @@ def review_images(
                     entry["error"] = "修正候補の画像が返りませんでした"
             except (Exception, SystemExit) as err:
                 entry["error"] = str(err)
+            redraw_rejected |= method == "redraw" and not entry["accepted"]
         if report.reasons:
             log.setdefault("stage5_checks", {})[key(kept)] = report.reasons
         if inspection["unverified"]:
