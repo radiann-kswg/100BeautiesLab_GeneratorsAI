@@ -81,9 +81,29 @@ def test_stage5_stops_redrawing_after_a_rejected_redraw(tmp_path, monkeypatch, f
 _TAIL_COUNT = "尾の本数と束構成: 正典は上段が2束で計5本、下段が1束で3本の計8本だが、検査対象は上段6本、下段3本の計9本。"
 
 
+@pytest.mark.parametrize("issue, counted", [
+    (_TAIL_COUNT, True),
+    ("#058: 尻尾の本数: 設定より多い", True),
+    ("尾が 9 本ある（設定は 8 本）", True),
+    ("尾: 1 本足りない", True),
+    ("しっぽが 3 本しか見えない", True),
+    # 数や「足りない」を含んでいても、色・形・配置の指摘は本数の指摘に数えない（描き直しの対象に残す）
+    ("尾の先端が 1 本だけオレンジ", False),
+    ("尾の先端が 1 本しかオレンジでない（原典では全てオレンジ）", False),
+    ("尾の形: 原典より丸みが足りない", False),
+    ("尾の毛量が多い", False),
+    ("尾の配色: 原典では 3 本が橙だが、検査対象は 1 本だけ", False),
+    ("尾の本数は合っているが、先端の色が違う", False),
+    ("耳: 設定の狐耳", False),
+])
+def test_tail_count_issue_matches_only_count_discrepancies(issue, counted):
+    assert correction.tail_count_issue(issue) is counted
+
+
 @pytest.mark.parametrize("extra, redrawn", [
     ([], []),                                     # 尾の本数だけ: 指摘は残し、描き直さない
     (["尾の先端が 1 本だけオレンジ"], ["redraw"]),   # 色の指摘は本数の指摘に数えない
+    (["尾の形: 原典より丸みが足りない"], ["redraw"]),  # 形の指摘も同じ
     (["左右反転: 番号"], ["side_edit"]),            # 左右の反転は部分修正だけ行う
 ])
 def test_stage5_does_not_redraw_for_a_tail_count_alone(tmp_path, monkeypatch, extra, redrawn):
