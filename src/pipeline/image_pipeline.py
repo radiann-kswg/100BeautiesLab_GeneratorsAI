@@ -83,7 +83,7 @@ from src.utils.dataset import (  # noqa: E402
 from src.pipeline.design_reference import add_design_reference  # noqa: E402
 from src.pipeline.rough_generator import generate_rough_images  # noqa: E402
 from src.pipeline.correction_generator import check_joint_identity_mixing, correct_rough_images  # noqa: E402
-from src.pipeline.final_generator import finish_canva, generate_final_images  # noqa: E402
+from src.pipeline.final_generator import finish_canva, generate_final_images, official_style_refs, style_gate  # noqa: E402
 from src.pipeline import final_review  # noqa: E402
 
 _ROUGH_COUNT = 5               # Stage 3 (単体): ラフ生成枚数
@@ -958,7 +958,8 @@ def _build_multi_char_composition_prompt(
     render_note = ""
     if shape_only:
         style_refs = "各キャラクターの公式画像"
-        render_note = " の単体レンダー（色を抜いた白黒。形・ポーズ・識別要素の配置だけを借りる）"
+        render_note = (" の単体レンダー（形・ポーズ・識別要素の配置を借りる。色付きなら描き込みも借り、"
+                       "白黒で渡したものは形と配置だけを借りる）")
     guide_no, first_char_no = 1 + ref_offset, (2 if has_comp_rough else 1) + ref_offset
     # 範囲は必ず明示する。「以降」と書くと、後ろに添付する部位図まで全員のデザインとして読まれる
     design_refs = f"参照{first_char_no}〜{first_char_no + len(records) - 1}"
@@ -1037,12 +1038,6 @@ def _solo_rough_note(name: str) -> str:
         "（全員を 1 枚に描くのは、あとの合成で行う）。同じキャラクターを 2 体描かない。\n"
         f"- {name} の番号・ラベル・タグは原典の指定部位と数を維持し、指定外へ重複を描かない。"
     )
-
-
-def official_style_refs(prompts: dict, limit: int = 2) -> list[str]:
-    """清書の作風・配色の基準にする公式の全体図（部位図を除く、先頭から ``limit`` 枚）。"""
-    paths = [str(ref) for ref in prompts.get("ref_locals") or [] if Path(ref).is_file() and not is_detail_reference(str(ref))]
-    return list(dict.fromkeys(paths))[:limit]
 
 
 def _joint_ref_labels(
@@ -1167,12 +1162,15 @@ def _compose_multi_char(
     edit_from: Path | None = None,
     official_refs: list[str] | None = None,
     shape_only: bool = False,
+    style: dict[str, dict] | None = None,
 ) -> list[Path]:
     """Stage 5: 各キャラクターの単体完成レンダーを Gemini マルチ参照で 1 枚に合成する。
 
-    shape_only=True（Stage 5 の清書）は、char_renders を色を抜いた白黒にして形・配置・ポーズだけを渡し、
-    official_refs（各キャラクターの公式の全体図）を作風・配色の基準としてレンダーの後ろに添付する。
-    2026-12-02 の本番を GPT で見比べたところ、清書は公式ではなくレンダーと構図ラフの線と塗りを写していた。
+    shape_only=True（Stage 5 の清書）は、official_refs（各キャラクターの公式の全体図）を作風・配色の基準としてレンダーの
+    後ろに添付し、style（final_generator.style_gate の採点）で作風が公式に近いレンダーだけを色付きのまま渡す。
+    採点の無い画像（構図ガイドなど）と公式から離れたレンダーは、色を抜いた白黒にして形・配置・ポーズだけを渡す。
+    2026-12-02 の本番を GPT で見比べたところ、清書は公式ではなくレンダーと構図ラフの線と塗りを写していた。一律に白黒に
+    すると描き込みも消えた（2026-12-03）。
 
     全体の姿・構図は char_renders、部位の字形・形状は各キャラの公式 detail_refs を参照する。
     inputs は依頼者が渡した入力画像。合同生成ではここでだけ使う（加筆の起点・赤入れ・構図参考は
@@ -1187,13 +1185,20 @@ def _compose_multi_char(
     labels = dict(ref_labels or {})
     render_label = "キャラクター単体レンダー: このキャラの姿・作風・配色の正典。"
     if shape_only and not edit_from:
-        gray = input_images.grayscale_copies(render_strs, synth_dir / "rough_guides")
-        for source, copy in zip(render_strs, gray):
-            if copy != source:
-                text = labels.get(source, "レンダー").replace("姿・作風・配色・識別要素の正典。", "形・ポーズ・識別要素の配置。")
-                labels[copy] = text + "（色を抜いた白黒。線・塗り・配色は公式画像に合わせる）"
-        render_strs = gray
-        render_label = "白黒のレンダー: 形・配置・ポーズだけを借りる。線・塗り・配色は公式画像に合わせる。"
+        rows = {path: (style or {}).get(path, {"colour": False}) for path in render_strs}
+        gray = input_images.grayscale_copies([path for path in render_strs if not rows[path]["colour"]],
+                                             synth_dir / "rough_guides")
+        copies = dict(zip([path for path in render_strs if not rows[path]["colour"]], gray))
+        for source in render_strs:
+            text = labels.get(source, "レンダー").replace("姿・作風・配色・識別要素の正典。", "形・ポーズ・識別要素の配置。")
+            if source in copies and copies[source] != source:
+                labels[copies[source]] = text + "（色を抜いた白黒。線・塗り・配色は公式画像に合わせる）"
+            elif source not in copies:
+                labels[source] = text + ("（作風が公式に近いと判定済み。描き込みも借りる。線の太さと強弱・影と塗りは公式画像に合わせる"
+                                         + ("。作風は公式と差があるため、線と塗りは公式画像を優先する）" if rows[source].get("borderline")
+                                            else "）"))
+        render_strs = [copies.get(path, path) for path in render_strs]
+        render_label = "レンダー: 形・配置・ポーズを借りる。線・塗り・配色は公式画像に合わせる。"
     base, leading, trailing = input_images.split(inputs, 5)
     front = [*([base] if base else []), *leading]
     reference_paths = ([str(image["path"]) for image in front] + render_strs
@@ -1235,6 +1240,7 @@ def _compose_multi_char(
 def _review_joint_finals(
     images: list[Path], members: list[final_review.Member], renders: list[Path | None],
     roughs: list[Path], run_dir: Path, work_key: str, retry_prompt: str, log: dict, *, scene: str = "",
+    style: dict[str, dict] | None = None,
 ) -> list[Path]:
     """清書を検査し、描き直す。retry_prompt は、修正する清書を参照1・``roughs`` を参照2以降とした合成指示。"""
     records = [member.record for member in members]
@@ -1252,6 +1258,7 @@ def _review_joint_finals(
             work_key, count=1, detail_refs=[path for group in details for path in group], ref_labels=labels,
             edit_from=original if method == "side_edit" else None,
             official_refs=[path for group in officials for path in group], shape_only=method != "side_edit",
+            style={**(style or {}), str(original): {"colour": True}},
         )
 
     return final_review.review_images(images, members, run_dir, log, redraw, renders=renders, scene=scene)
@@ -1622,6 +1629,7 @@ def _run_combined_pipeline(
     print(f"\n[=] Stage 4: キャラクターごとに違反修正 (OpenAI Vision + Gemini i2i/T2I)")
     per_char_best: list[Path] = []  # Stage 5 に渡す各キャラのベスト 1 枚
     per_char_inspected: list[Path | None] = []  # 配色検査用。キャラクター順に合格画像だけを対応付ける
+    render_style: dict[str, dict] = {}  # 清書の作風の採点（final_generator.style_gate）。構図ガイドは採点せず白黒
     all_stage4_paths: dict[str, list[str]] = {}
     stage4_findings: dict[str, list[str]] = {}
     missing_best = []
@@ -1662,6 +1670,9 @@ def _run_combined_pipeline(
         best = (corrected.get("all") or [])[:1]
         if best:
             per_char_best.extend(best)
+            # 清書へ色付きで渡すかを、その人物のラフ候補をまとめて公式画像と比べて決める（Stage 4 の並びは変えない）
+            scored = style_gate(corrected.get("all") or [], official_style_refs(per_char_prompts[n]))
+            render_style[str(best[0])] = scored.get(str(best[0]), {"colour": True})
             print(f"  [Stage4] #{_fmt_num(n)}: ベスト 1 枚選定 → {best[0].name}")
         else:
             missing_best.append(_fmt_num(n))
@@ -1670,6 +1681,10 @@ def _run_combined_pipeline(
 
     result.stage4_paths = all_stage4_paths
     result.stage4_paths["best_per_char"] = [str(p) for p in per_char_best]
+    if render_style:
+        (pipeline_dir / "stage5_final").mkdir(parents=True, exist_ok=True)
+        (pipeline_dir / "stage5_final" / "style_gate.json").write_text(
+            json.dumps(render_style, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"[Stage4] done - 合成用ベスト: {len(per_char_best)} 枚 ({', '.join(p.name for p in per_char_best)})")
     if stage_callback:
         try:
@@ -1758,10 +1773,11 @@ def _run_combined_pipeline(
                 guide=guide, officials=officials, forms=[member.form for member in members]),
             official_refs=[path for group in officials for path in group],
             shape_only=True,
+            style=render_style,
         )
         synth_images += _review_joint_finals(
             rendered, members, per_char_inspected, per_char_best, pipeline_dir,
-            work_key, retry_prompt, stage5_log, scene=scene,
+            work_key, retry_prompt, stage5_log, scene=scene, style=render_style,
         )
     _record_final_review(result, stage5_log)
     print(f"[Stage5] done - {len(synth_images)} 枚合成完了")

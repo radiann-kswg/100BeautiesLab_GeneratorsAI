@@ -177,9 +177,10 @@ def test_each_stage_gets_only_the_images_for_its_role(tmp_path, monkeypatch, pai
         prompts=prompts, count=1, inputs=inputs)
     stage5 = painter.calls[-1]
     # 合成には、加筆の起点も赤入れも添えない（どちらにも消したい物が写っていて、描き戻すため）
-    # ラフ案は色を抜いて公式参照の後ろへ回し、参考画像はさらにその後ろ（2026-12-02: 清書がラフの作風を写すため）
-    assert final["all"] and stage5["extra_ref_locals"] is None
-    assert _names(stage5["trailing_ref_locals"]) == ["num057_corefolder_01_gray.png", "reference_01.png"]
+    # 作風を採点できなければ、ラフ案は削減前と同じく色付きで先頭に渡す。参考画像は後ろ（白黒の場合は下の別テスト）
+    assert final["all"] and _names(stage5["extra_ref_locals"]) == ["num057_corefolder_01.png"]
+    assert _names(stage5["trailing_ref_locals"]) == ["reference_01.png"]
+    assert (tmp_path / "stage5_final" / "synth" / "style_gate.json").is_file()
 
     # 赤入れ付きの検査に通ったラフ案があれば、未検査の修正や再生成は合成に使わない（赤入れの要件が抜けないように）
     unchecked = tmp_path / "unchecked_regen.png"
@@ -187,13 +188,13 @@ def test_each_stage_gets_only_the_images_for_its_role(tmp_path, monkeypatch, pai
     final_generator.generate_final_images(
         record, "corefolder", corrected_results={**corrected, "corrected": [unchecked]}, pipeline_dir=tmp_path,
         skip_canva=True, prompts=prompts, count=1, inputs=inputs)
-    assert _names(painter.calls[-1]["trailing_ref_locals"]) == ["num057_corefolder_01_gray.png", "reference_01.png"]
+    assert _names(painter.calls[-1]["extra_ref_locals"]) == ["num057_corefolder_01.png"]
     no_markup = [image for image in inputs if image["kind"] != "markup"]
     final_generator.generate_final_images(
         record, "corefolder", corrected_results={**corrected, "corrected": [unchecked]}, pipeline_dir=tmp_path,
         skip_canva=True, prompts=prompts, count=1, inputs=no_markup)
-    assert "unchecked_regen_gray.png" in _names(painter.calls[-1]["trailing_ref_locals"])     # 赤入れが無ければ、これまでどおり
-    assert sorted(_names(stage5["ref_label_overrides"])) == ["num057_corefolder_01_gray.png", "reference_01.png"]
+    assert "unchecked_regen.png" in _names(painter.calls[-1]["extra_ref_locals"])     # 赤入れが無ければ、これまでどおり
+    assert sorted(_names(stage5["ref_label_overrides"])) == ["num057_corefolder_01.png", "reference_01.png"]
     assert stage5["prompt_override"].startswith("[入力画像の扱い]")
     assert "- 赤入れ:" not in stage5["prompt_override"] and "- 加筆の起点:" not in stage5["prompt_override"]
 
@@ -425,7 +426,8 @@ def test_connector_takes_images_dry_run_and_quick():
 
 def test_joint_final_uses_grayscale_renders_and_official_art_for_style(tmp_path, painter):
     # 2026-12-02: 合同の清書は公式の全体図を持たず、レンダーの線と塗りを写していた。清書では
-    # レンダーを白黒にして形だけを渡し、各キャラクターの公式画像を作風・配色の基準として後ろに添える
+    # 採点の無いレンダー（構図ガイドなど）と作風が離れたレンダーを白黒にして形だけを渡し、
+    # 各キャラクターの公式画像を作風・配色の基準として後ろに添える
     records = [find_character(25), find_character(52)]
     renders = [tmp_path / "num25.png", tmp_path / "num52.png"]
     for render in renders:
@@ -447,7 +449,18 @@ def test_joint_final_uses_grayscale_renders_and_official_art_for_style(tmp_path,
 
     prompt = image_pipeline._build_multi_char_composition_prompt(
         records, {25: "corefolder", 52: "corefolder"}, "", has_comp_rough=True, shape_only=True)
-    assert "色を抜いた白黒" in prompt and "各キャラクターの公式画像に揃える" in prompt
+    assert "白黒で渡したものは形と配置だけ" in prompt and "各キャラクターの公式画像に揃える" in prompt
+
+    # 作風が公式に近いと採点されたレンダーは、色付きのまま描き込みも渡す（2026-12-03: 一律の白黒で描き込みが消えた）
+    image_pipeline._compose_multi_char(
+        records[0], "corefolder", char_renders=renders, composition_prompt="COMPOSE", synth_dir=tmp_path / "synth2",
+        work_key="#Works_NumberTales", count=1, ref_labels=labels,
+        official_refs=[path for group in officials for path in group], shape_only=True,
+        style={str(renders[0]): {"colour": True, "borderline": True}, str(renders[1]): {"colour": False}})
+    call = painter.calls[-1]
+    assert _names(call["extra_ref_locals"])[:2] == ["num25.png", "num52_gray.png"]
+    assert "描き込みも借りる" in call["ref_label_overrides"][str(renders[0])]
+    assert "公式画像を優先" in call["ref_label_overrides"][str(renders[0])]
 
     # Stage 3 の構図ラフ（shape_only なし）は、これまでどおり色付きのレンダーを渡す
     image_pipeline._compose_multi_char(
@@ -476,6 +489,35 @@ def test_single_final_names_rough_findings_after_the_official_references(tmp_pat
                                           count=1)
     call = painter.calls[-1]
     # 指摘の少ない順に並べるので、指摘のある rough_a は 2 番目。指摘とラベルが同じ名前で対応する
-    assert "- 白黒のラフ案2: 番号: 大きすぎる" in call["prompt_override"] and "- 参照" not in call["prompt_override"]
+    assert "- ラフ案2: 番号: 大きすぎる" in call["prompt_override"] and "- 参照" not in call["prompt_override"]
     labels = {Path(path).name: label for path, label in call["ref_label_overrides"].items()}
-    assert labels["rough_b_gray.png"].startswith("白黒のラフ案1:") and labels["rough_a_gray.png"].startswith("白黒のラフ案2:")
+    assert labels["rough_b.png"].startswith("ラフ案1:") and labels["rough_a.png"].startswith("ラフ案2:")
+
+
+def test_final_sends_roughs_far_from_the_official_style_in_grayscale(tmp_path, painter, monkeypatch):
+    # 作風の点が基準未満のラフだけを白黒にし、公式参照の後ろへ回す。点で並べ替えはしない
+    roughs = [tmp_path / "rough_a.png", tmp_path / "rough_b.png", tmp_path / "rough_c.png"]
+    for rough in roughs:
+        rough.write_bytes(_image())
+    official = tmp_path / "official.png"
+    official.write_bytes(_image())
+    asked = []
+
+    def vision(prompt, images):
+        asked.append([label for label, _ in images])
+        return {"candidates": [{"index": 1, "score": 2, "differences": ["人物: 主線が太い"]},
+                               {"index": 2, "score": 4, "differences": []},
+                               {"index": 3, "score": 5, "differences": []}]}
+
+    monkeypatch.setattr(final_generator, "_style_vision", vision)
+    style = final_generator.style_gate(roughs, [str(official)])
+    assert asked == [["候補1", "候補2", "候補3", "公式画像"]]
+    assert [style[str(rough)]["colour"] for rough in roughs] == [False, True, True]
+    final_generator._synthesize_with_gemini(
+        find_character(57), "corefolder", roughs, "BASE", tmp_path / "synth", "#Works_NumberTales", count=1,
+        style=style)
+    call = painter.calls[-1]
+    assert _names(call["extra_ref_locals"]) == ["rough_b.png"]              # 先頭 2 枚だけ。3 枚目へは繰り上げない
+    assert _names(call["trailing_ref_locals"]) == ["rough_a_gray.png"]
+    assert "白黒" in call["ref_label_overrides"][call["trailing_ref_locals"][0]]
+    assert "描き込み" in call["ref_label_overrides"][str(roughs[1])]

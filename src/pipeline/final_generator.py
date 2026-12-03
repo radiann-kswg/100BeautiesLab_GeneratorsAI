@@ -14,6 +14,7 @@ Stage 4 修正済みのラフ全枚（最大 5 枚）を Gemini にマルチ参�
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -23,7 +24,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from src.utils.dataset import extract_char_name, record_badge, record_num, work_title  # noqa: E402
+from src.utils.dataset import extract_char_name, is_detail_reference, record_badge, record_num, work_title  # noqa: E402
 from src.utils.paths import format_num  # noqa: E402
 from src.pipeline import correction_generator, final_review  # noqa: E402
 
@@ -35,8 +36,33 @@ _FINAL_IMAGE_COUNT = 3  # 完成画像枚数 (固定)
 # ──────────────────────────────────────────
 
 _GUIDE_LABEL = "構図・ポーズ・採用要素だけを借りる。線・塗り・配色は写さず、公式参照に合わせる。"
-#: ラフは公式参照の後ろに付くので「参照N」の番号では指せない。残存指摘とラベルをこの名前で対応付ける
-GUIDE_TAG = "白黒のラフ案"
+_COLOUR_LABEL = "作風が公式に近いと判定したラフ案。構図・ポーズ・採用要素と描き込み（装飾・模様・部位ごとの配色の位置）を借りる。線の太さと強弱・影と塗りは公式参照に合わせる。"
+_BORDERLINE_NOTE = "作風は公式と差があるため、線と塗りは公式参照を優先する。"
+
+
+def official_style_refs(prompts: dict, limit: int = 2) -> list[str]:
+    """清書の作風・配色の基準にする公式の全体図（部位図を除く、先頭から ``limit`` 枚）。"""
+    paths = [str(ref) for ref in prompts.get("ref_locals") or [] if Path(ref).is_file() and not is_detail_reference(str(ref))]
+    return list(dict.fromkeys(paths))[:limit]
+
+
+def _style_vision(prompt: str, images: list) -> dict:
+    return correction_generator._vision(prompt, images)
+
+
+def style_gate(candidates: list[Path], officials: list[str]) -> dict[str, dict]:
+    """候補（Stage 4 の並び）をまとめて 1 回で作風を採点し、{パス: 採点} を返す（VisionReview の beauty_review.style）。
+
+    清書はラフの線と塗りを写す（2026-12-02）。一律に白黒にした版（1cda306）では描き込みも消えたため、公式から離れたラフだけを
+    白黒にする。``colour`` が False のラフは白黒で渡す。採点できなければ色付き（削減前と同じ）。点で並べ替えはしない。
+    """
+    from beauty_review.style import borderline, keeps_colour, style_match
+
+    paths = [Path(path) for path in candidates]
+    rows = style_match(paths, [Path(path) for path in officials], _style_vision) if paths else []
+    return {str(path): {**row, "colour": keeps_colour(row), "borderline": borderline(row)} for path, row in zip(paths, rows)}
+#: 白黒のラフは公式参照の後ろに付き、色付きのラフと並びが変わるので「参照N」の番号では指せない。残存指摘とラベルをこの名前で対応付ける
+GUIDE_TAG = "ラフ案"
 
 
 def _build_synthesis_prompt(base_prompt: str, rough_count: int) -> str:
@@ -46,9 +72,9 @@ def _build_synthesis_prompt(base_prompt: str, rough_count: int) -> str:
         "- 添付した全ラフ案を参照し、各案の優れた点を組み合わせた完成画像を 1 枚生成する\n"
         "- 形態・番号・固有アクセサリなど全案に共通する識別要素を最優先で維持する\n"
         "- 構図・ポーズ・表情は全案の中で最もキャラクターらしいバリエーションを採用する\n"
-        "- ラフ案は公式参照の後ろに添付した、色を抜いた白黒の画像。構図・ポーズ・採用要素だけを借り、"
-        "線・塗り・配色は写さないこと\n"
-        "- 作風・線画・塗りのスタイルと配色は、先頭の DB 公式参照画像（作者の設定画・公式イラスト）に合わせること\n"
+        "- 色付きのラフ案は作風が公式に近いと判定済み。構図・ポーズ・採用要素と描き込み（装飾・模様・部位ごとの配色の位置）を借りる\n"
+        "- 白黒のラフ案（公式参照の後ろに添付）は構図・ポーズ・採用要素だけを借り、線・塗り・配色は写さないこと\n"
+        "- 作風・線画・塗りのスタイルと配色は、DB 公式参照画像（作者の設定画・公式イラスト）に合わせること\n"
         "- ラフ段階の粗さ・補助線・説明文は除去し、公式番号の字形・模様を保持して完成させる\n\n"
     )
     return header + base_prompt
@@ -66,8 +92,11 @@ def _synthesize_with_gemini(
     *,
     edit_from: Path | None = None,
     guide_tags: dict[str, str] | None = None,
+    style: dict[str, dict] | None = None,
 ) -> list[Path]:
     """Stage 4 全ラフをマルチ参照として Gemini で合成完成画像を生成する。
+
+    style は style_gate の採点。``colour`` が False のラフだけを白黒にして公式参照の後ろへ回す（無いラフは色付き）。
 
     guide_tags は {元のパス: ラベルの名前}。残存指摘（final_review.rough_findings の prefix）と同じ名前を付ける。
 
@@ -92,11 +121,15 @@ def _synthesize_with_gemini(
     guides: list[str] = []
     guide_labels: dict[str, str] = {}
     if not edit_from:
-        # ラフは色を抜いて公式参照の後ろへ回す。先頭のラフの線と塗りを清書が写していた（2026-12-02 の GPT 比較）
-        guides = input_images.grayscale_copies(extra_locals, synth_dir / "rough_guides")
-        guide_labels = {guide: f"{(guide_tags or {}).get(source, GUIDE_TAG)}: {_GUIDE_LABEL}"
-                        for source, guide in zip(extra_locals, guides)}
-        extra_locals = []
+        # 作風が公式から離れたラフは色を抜いて公式参照の後ろへ回す。清書はラフの線と塗りを写す（2026-12-02 の GPT 比較）
+        rows = {path: (style or {}).get(path, {"colour": True}) for path in extra_locals}
+        gray = [path for path in extra_locals if not rows[path]["colour"]]
+        guides = input_images.grayscale_copies(gray, synth_dir / "rough_guides")
+        guide_labels = {guide: f"{(guide_tags or {}).get(source, GUIDE_TAG)}（白黒）: {_GUIDE_LABEL}"
+                        for source, guide in zip(gray, guides)}
+        extra_locals = [path for path in extra_locals if rows[path]["colour"]]
+        guide_labels.update({path: f"{(guide_tags or {}).get(path, GUIDE_TAG)}: {_COLOUR_LABEL}"
+                             + (_BORDERLINE_NOTE if rows[path].get("borderline") else "") for path in extra_locals})
     if front:                             # 加筆の起点・赤入れはラフ案の前に添付する
         extra_locals = [str(image["path"]) for image in front] + extra_locals
     inter_sleep = float(os.environ.get("GEMINI_IMAGE_SLEEP", "6"))
@@ -106,7 +139,7 @@ def _synthesize_with_gemini(
         if i > 0:
             print(f"[Stage5-Synth] レートリミット対策: {inter_sleep:.0f}秒待機 ({i + 1}/{count})...")
             time.sleep(inter_sleep)
-        print(f"[Stage5-Synth] ({i + 1}/{count}) ラフ {len(guides or extra_locals)} 枚から合成中...")
+        print(f"[Stage5-Synth] ({i + 1}/{count}) ラフ {len(guides) + len(extra_locals)} 枚から合成中...")
         try:
             paths = generate_image(
                 num=record_num(record),
@@ -259,6 +292,9 @@ def generate_final_images(
     base_prompt += final_review.rough_findings(all_stage4[:2], corrected_results.get("findings", {}), prefix=GUIDE_TAG)
     guide_tags = {str(path): f"{GUIDE_TAG}{index}" for index, path in enumerate(all_stage4[:2], 1)}
     synth_dir = stage_dir / "synth"
+    style = style_gate(all_stage4, official_style_refs(prompts or {}))
+    synth_dir.mkdir(parents=True, exist_ok=True)
+    (synth_dir / "style_gate.json").write_text(json.dumps(style, ensure_ascii=False, indent=2), encoding="utf-8")
     synth_images = _synthesize_with_gemini(
         record, form,
         rough_paths=all_stage4,
@@ -268,6 +304,7 @@ def generate_final_images(
         count=n_final,
         inputs=inputs,
         guide_tags=guide_tags,
+        style=style,
     )
 
     if not synth_images:
@@ -293,7 +330,7 @@ def generate_final_images(
                 record, form, guides, retry_prompt, stage_dir / "retry",
                 work_key, count=1, inputs=inputs if method == "redraw" else None,
                 edit_from=original if method == "side_edit" else None,
-                guide_tags={**guide_tags, str(original): "白黒の修正前の清書"},
+                guide_tags={**guide_tags, str(original): "修正前の清書"}, style=style,
             )
 
         synth_images = final_review.review_images(

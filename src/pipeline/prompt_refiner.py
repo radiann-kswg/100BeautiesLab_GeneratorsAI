@@ -39,49 +39,63 @@ _RANDOM_SCENE_SYSTEM = (
 
 
 def generate_random_scene(record: dict, form: str) -> str:
-    """シーン未指定時にキャラクターに合ったシーン説明をランダム生成する。"""
-    try:
-        from google.genai import types as genai_types
-        from src.utils.gemini_text import text_client
-    except ImportError:
-        return ""
+    """シーン未指定時にキャラクターに合ったシーン説明をランダム生成する。
 
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        return ""
-
+    OpenAI（GPT_MODEL）を先に使い、断られたか失敗したときだけ Gemini のテキストモデルで作る。
+    Gemini の呼び出しを画像生成に回すため（2026-12-03）。
+    """
     hints = generation_ai_hints(record)
     common = hints.get("common") or {}
     form_data = (hints.get("forms") or {}).get(form) or {}
     identity = ", ".join((common.get("identity_tags") or [])[:5])
     form_desc = str(form_data.get("natural_language_description", ""))[:80]
     char_name = extract_char_name(record)
-
+    system = _RANDOM_SCENE_SYSTEM.replace("ナンバーテールズ", work_title(record))
     user_msg = (
         f"キャラクター: {char_name} / 形態: {form}\n"
         f"特徴: {identity}\n"
         f"形態概要: {form_desc}\n"
         "このキャラクターに合ったシーンを1つ提案してください:"
     )
-
-    try:
-        text_model = os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash")
-        client = text_client(api_key)
-        response = client.models.generate_content(
-            model=text_model,
-            contents=user_msg,
-            config=genai_types.GenerateContentConfig(
-                system_instruction=_RANDOM_SCENE_SYSTEM.replace("ナンバーテールズ", work_title(record)),
-                max_output_tokens=80,
-            ),
-        )
-        scene = (response.text or "").strip().splitlines()[0].strip()
+    for name, ask in (("OpenAI", _random_scene_openai), ("Gemini", _random_scene_gemini)):
+        try:
+            text = ask(system, user_msg)
+        except Exception as err:
+            print(f"[WARN] ランダムシーン生成に失敗（{name}）: {err}")
+            continue
+        scene = (text or "").strip().splitlines()[0].strip() if (text or "").strip() else ""
         if scene:
-            print(f"[Stage1] ランダムシーン自動生成: {scene}")
+            print(f"[Stage1] ランダムシーン自動生成（{name}）: {scene}")
             return scene
-    except Exception as err:
-        print(f"[WARN] ランダムシーン生成に失敗: {err}")
     return ""
+
+
+def _random_scene_openai(system: str, user_msg: str) -> str:
+    if not os.environ.get("OPENAI_API_KEY"):
+        return ""
+    from openai import OpenAI
+
+    response = OpenAI(api_key=os.environ["OPENAI_API_KEY"]).chat.completions.create(
+        model=os.environ.get("GPT_MODEL", "gpt-4o"),
+        messages=[{"role": "system", "content": system}, {"role": "user", "content": user_msg}],
+        max_completion_tokens=200,
+    )
+    return response.choices[0].message.content or ""
+
+
+def _random_scene_gemini(system: str, user_msg: str) -> str:
+    api_key = os.environ.get("GEMINI_API_KEY")
+    if not api_key:
+        return ""
+    from google.genai import types as genai_types
+    from src.utils.gemini_text import text_client
+
+    response = text_client(api_key).models.generate_content(
+        model=os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash"),
+        contents=user_msg,
+        config=genai_types.GenerateContentConfig(system_instruction=system, max_output_tokens=80),
+    )
+    return response.text or ""
 
 
 def _system_instruction(char_name: str, form: str, series: str = "NumberTales") -> str:

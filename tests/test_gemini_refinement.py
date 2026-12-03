@@ -111,3 +111,18 @@ def test_joint_refinement_is_saved_after_both_characters_are_processed(tmp_path,
     result = pipeline.run_combined_pipeline(nums=[20, "2-alt"], scene="sofa", out_dir=str(tmp_path))
     assert rough.call_count == 2
     assert result.stage1_prompts["gemini_refinement"] == {"20": "refined", "2-alt": "fallback_incomplete"}
+
+
+def test_random_scene_asks_openai_before_gemini(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-only")
+    gemini = Mock(side_effect=AssertionError("OpenAI が答えたら Gemini は呼ばない"))
+    monkeypatch.setattr(prompt_refiner, "_random_scene_gemini", gemini)
+    monkeypatch.setattr(prompt_refiner, "_random_scene_openai", lambda system, user: "縁側で昼寝するシーン\n補足")
+    assert prompt_refiner.generate_random_scene({"data": {"Name_JP": "テスト"}}, "humanoid") == "縁側で昼寝するシーン"
+
+    def refused(system, user):
+        raise RuntimeError("rate limited")
+    monkeypatch.setattr(prompt_refiner, "_random_scene_openai", refused)
+    monkeypatch.setattr(prompt_refiner, "_random_scene_gemini", lambda system, user: "本を読むシーン")
+    assert prompt_refiner.generate_random_scene({"data": {"Name_JP": "テスト"}}, "humanoid") == "本を読むシーン"
