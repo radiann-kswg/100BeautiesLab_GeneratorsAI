@@ -261,9 +261,10 @@ def check_side_edit(original: Path, candidate: Path, issues: list[str]) -> dict:
 _NUMBER_PLACE_PROMPT = (
     "この画像に描かれた次の数字が、それぞれ何に描かれているかを、見えているとおりに答えてください。"
     "推測や、キャラクターの設定についての知識は使わないでください。\n"
-    "- character: キャラクターの体、着ている衣装、身に着けている物に描かれている\n"
-    "- reflection: 鏡・水面・窓ガラスなどに映ったキャラクターの像に描かれている\n"
-    "- background: 背景や、置かれた物・手に持った物（時計、暦、看板、本、札など）に描かれている\n"
+    "- character: 画面の主役として描かれたキャラクター本人の体、着ている衣装、身に着けている物に描かれている\n"
+    "- reflection: 鏡・水面・窓ガラスなどに映った、主役のキャラクターの像に描かれている\n"
+    "- background: 背景や、置かれた物・手に持った物（時計、暦、看板、本、札など）に描かれている。"
+    "ポスター・写真・画面・人形などに描かれた姿や、奥に小さく描かれた別の人物に付いた数字もここに入れる\n"
     "- unclear: どれとも見分けられない\n"
     "対象の数字:\n{rows}\n"
     '次の JSON だけを返してください: {{"numbers": [{{"index": 1, "on": "character"}}]}}'
@@ -302,9 +303,12 @@ def place_own_numbers(image: Path, measured: dict, record: dict, form: str) -> d
     try:
         answer = _vision(_NUMBER_PLACE_PROMPT.format(rows=rows), [("数字を確かめる画像", image)])
         entries = answer.get("numbers") if isinstance(answer, dict) else None
-        places = {int(entry["index"]): entry.get("on") for entry in entries or [] if isinstance(entry, dict)}
-        if set(places) != set(range(1, len(own) + 1)) or not set(places.values()) <= set(_NUMBER_PLACES):
-            raise ValueError("数字の描かれている場所の答えが欠けているか、形が違います")
+        answers = [(int(entry["index"]), entry.get("on")) for entry in entries or [] if isinstance(entry, dict)]
+        places = dict(answers)
+        # 同じ数字に答えが 2 つあるときは、どちらを採るか決められないので確かめられなかった扱いにする
+        if (len(answers) != len(places) or set(places) != set(range(1, len(own) + 1))
+                or not set(places.values()) <= set(_NUMBER_PLACES)):
+            raise ValueError("数字の描かれている場所の答えが欠けているか、重なっているか、形が違います")
     except Exception as err:
         return {**measured, "number_place_error": str(err)}
     order = iter(range(1, len(own) + 1))

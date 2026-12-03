@@ -196,7 +196,10 @@ def test_stage4_counts_a_hidden_number_the_inspection_missed(tmp_path, monkeypat
 @pytest.mark.parametrize("answer, error", [
     ({"numbers": [{"index": 1, "on": "background"}]}, None),
     ({"numbers": [{"index": 1, "on": "unclear"}]}, None),
-    ({"numbers": []}, "数字の描かれている場所の答えが欠けているか、形が違います"),
+    ({"numbers": []}, "数字の描かれている場所の答えが欠けているか、重なっているか、形が違います"),
+    # 同じ数字に食い違う答えが 2 つあるときは、後の答えを採らずに確かめられなかった扱いにする
+    ({"numbers": [{"index": 1, "on": "background"}, {"index": 1, "on": "character"}]},
+     "数字の描かれている場所の答えが欠けているか、重なっているか、形が違います"),
     (RuntimeError("refused"), "refused"),
 ])
 def test_stage4_leaves_a_number_that_is_not_confirmed_on_the_character(tmp_path, monkeypatch, answer, error):
