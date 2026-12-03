@@ -104,7 +104,7 @@ python -m src.batch_generate --nums SAR-EZ1,SAR-EZ4 --forms both --provider both
   stage2_db/         — DB サマリー + キャラクタースペック (violation_features 等)
   stage3_rough/      — Gemini Imagen ラフ 5 案
                        └── regen/  — Stage 3 差し戻し再生成分 (--correction-mode stage3 時のみ)
-  stage4_correct/    — 違反分析ログ (analysis_log.json: violations=蛇足・左右反転 / missing=原典比の欠落 / composition_issues) + 修正済み画像
+  stage4_correct/    — 違反分析ログ (analysis_log.json: violations=蛇足・左右反転・数えて見つけた番号 / missing=原典比の欠落 / composition_issues / measurements=設定を渡さず数えた結果) + 修正済み画像
   stage5_final/      — Canva 仕上げ完成画像 3 枚
                        └── synth/  — Gemini マルチ参照合成の中間出力 (Canva 前)
   pipeline_summary.json
