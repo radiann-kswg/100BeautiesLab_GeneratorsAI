@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 
 IMAGE_TEXT_POLICY = (
@@ -57,9 +58,54 @@ _AI_EXCLUDED_IMAGE_STEMS = frozenset({
 })
 
 
+def _bare_image_path(text: str) -> str:
+    """画像の参照からクエリとフラグメントを外し、区切りを ``/`` にそろえる（GeneratorsAI #77 のレビュー）。
+
+    公開 URL は ``?v=1`` や ``#top`` が付いても索引のファイル名と照合できるようにする。ローカルのパスは
+    ファイル名に ``#`` を含みうるので、``#`` を外すのは URL のときだけにする（``?`` は従来どおり外す）。
+    """
+    norm = text.replace("\\", "/")
+    if "://" in norm:
+        parts = urlsplit(norm)
+        return f"{parts.scheme}://{parts.netloc}{parts.path}"
+    return norm.split("?", 1)[0]
+
+
 def is_ai_excluded_image(path: Any) -> bool:
     """AI に渡さない画像か。パス・URL・拡張子なしの DB 記載名のどれでも受ける。"""
-    return isinstance(path, str) and Path(path.replace("\\", "/")).stem in _AI_EXCLUDED_IMAGE_STEMS
+    return isinstance(path, str) and Path(_bare_image_path(path)).stem in _AI_EXCLUDED_IMAGE_STEMS
+
+
+# AI で生成した画像 (CreationsDB の ``isAIGeneration`` / ``Images_AIGeneration``) は公式のデザインではないので、
+# 参照画像にも観察にも使わない。判定は上流が行い、CreationsAI が画像の項目と image-index.json に
+# ``ai_generation: true`` を付ける。ここでは印を読むだけで、DB の宣言を読み直さない。
+_AI_GENERATION_KEY = "ai_generation"
+# 画像の項目だけに印があった画像の相対パス。_strip_ai_excluded が項目を外すときにレコードへ残し、
+# ローカルの再走査や部位図（AppearanceDetail[].img_PNGName）から同じ画像が戻るのを防ぐ（GeneratorsAI #77 のレビュー）。
+_AI_GENERATED_RELS_KEY = "_ai_generated_images"
+
+
+def is_ai_generated_image(entry: Any) -> bool:
+    """上流が AI 生成の印を付けた画像か。画像の項目 (dict) とパスのどちらでも受ける。"""
+    if isinstance(entry, dict):
+        if entry.get(_AI_GENERATION_KEY) is True:
+            return True
+        entry = entry.get("path")
+    return isinstance(entry, str) and bool(entry) and _image_meta(entry).get(_AI_GENERATION_KEY) is True
+
+
+def _usable_reference(path: Any) -> bool:
+    """参照画像に使ってよいか（権利上 AI に渡さない画像と、AI 生成の印がある画像を除く）。"""
+    return not is_ai_excluded_image(path) and not is_ai_generated_image(path)
+
+
+def _flagged_by_record(record: dict[str, Any], path: Any) -> bool:
+    """レコードが覚えている AI 生成画像（項目だけに印があったもの）を指すか。パス・URL のどちらでも受ける。"""
+    rels = record.get(_AI_GENERATED_RELS_KEY) or ()
+    if not rels or not isinstance(path, str):
+        return False
+    norm = _bare_image_path(path)
+    return any(norm == rel or norm.endswith("/" + rel) for rel in rels)
 
 
 def _entry_texts(entry: dict) -> set[str]:
@@ -114,13 +160,37 @@ def drop_costumes(record: dict[str, Any], dropped: Callable[[str], bool]) -> dic
     return result
 
 
-def _drop_excluded_images(node: Any) -> Any:
+def _image_rel(value: Any) -> str:
+    """画像の参照（相対パス・ローカルパス・公開 URL）を ``data/...`` からの相対パスにそろえる。そろわなければ空。"""
+    if not isinstance(value, str) or not value:
+        return ""
+    norm = _bare_image_path(value)
+    return "data/" + norm.split("/data/", 1)[1] if "/data/" in norm else (norm if norm.startswith("data/") else "")
+
+
+def _flagged_image_rels(node: Any) -> set[str]:
+    """画像の項目に AI 生成の印があるものの相対パス。"""
     if isinstance(node, dict):
-        return {key: _drop_excluded_images(value) for key, value in node.items()
-                if not is_ai_excluded_image(value)}
+        if node.get(_AI_GENERATION_KEY) is True:
+            return {_image_rel(node.get("path"))} - {""}
+        return set().union(*(_flagged_image_rels(value) for value in node.values()))
     if isinstance(node, list):
-        return [_drop_excluded_images(item) for item in node
-                if not is_ai_excluded_image(item.get("path") if isinstance(item, dict) else item)]
+        return set().union(*(_flagged_image_rels(item) for item in node))
+    return set()
+
+
+def _drop_excluded_images(node: Any, flagged: frozenset[str] = frozenset()) -> Any:
+    def keep(value: Any) -> bool:
+        path = value.get("path") if isinstance(value, dict) else value
+        if is_ai_excluded_image(path) or (isinstance(value, dict) and value.get(_AI_GENERATION_KEY) is True):
+            return False
+        return not (flagged and _image_rel(path) in flagged)
+
+    if isinstance(node, dict):
+        return {key: _drop_excluded_images(value, flagged) for key, value in node.items()
+                if not isinstance(value, str) or keep(value)}
+    if isinstance(node, list):
+        return [_drop_excluded_images(item, flagged) for item in node if keep(item)]
     return node
 
 
@@ -128,11 +198,15 @@ def _strip_ai_excluded(record: dict[str, Any], raw_line: str = "") -> dict[str, 
     """権利上 AI に渡さない衣装の記述と画像を、読み込んだレコードから外す。"""
     work_key = record.get("work_key")
     record = drop_costumes(record, lambda costume: (work_key, costume) in _AI_EXCLUDED_COSTUMES)
-    if any(stem in raw_line for stem in _AI_EXCLUDED_IMAGE_STEMS):
+    if f'"{_AI_GENERATION_KEY}"' in raw_line or any(stem in raw_line for stem in _AI_EXCLUDED_IMAGE_STEMS):
+        # 画像の項目だけに印があっても、同じ画像を指す ai_hints の参照 URL を残さない（GeneratorsAI #77 のレビュー）
+        flagged = frozenset(_flagged_image_rels([record.get("images"), record.get("preferred_reference_images")]))
         record = dict(record)
         for key in ("images", "preferred_reference_images", "ai_hints"):
             if record.get(key):
-                record[key] = _drop_excluded_images(record[key])
+                record[key] = _drop_excluded_images(record[key], flagged)
+        if flagged:
+            record[_AI_GENERATED_RELS_KEY] = sorted(flagged)
     return record
 
 
@@ -192,14 +266,15 @@ def build_appearance_detail_block(record: dict, form: str) -> str:
     プロンプトを数千字薄めるため、部位/左右/要素/属性値/注記/部位図名だけに圧縮する。"""
     entries = appearance_details_for_form(record, form)
     if not entries:
-        return _state_block(record, form)
+        return design_brief_block(record) + _state_block(record, form)
     selected = (record.get("_selection") or {}).get("state")
     drawn = (selected,) if selected else ()
     canon = ("AIHints を正典とし、以下は対象形態の部位・左右・形状・配色・番号の補助仕様。"
              if record.get("ai_hints") or _is_numbertales(record) else
              "AIHints を持たない作品のため、以下の部位・左右・形状・配色の仕様を外見の正典とする。")
     return (
-        "[DB部位別仕様]\n"
+        design_brief_block(record)
+        + "[DB部位別仕様]\n"
         + canon +
         "部位図はその部位だけの拡大資料であり、全身や構図の見本ではない。"
         "部位図が付いた部位は、部位図の形と配色を写す。説明文の「〜 motif」は意匠の由来を述べたもので、"
@@ -332,7 +407,8 @@ def _image_index_meta(index_path: str) -> dict[str, tuple[tuple[str, dict[str, A
 
 def _image_meta(path_text: str) -> dict[str, Any]:
     """image-index.json が持つ画像メタ (category / 解像度 / 言語変種) を返す。索引外は空辞書。"""
-    norm = path_text.replace("\\", "/")
+    # 公開 URL のクエリ (``?v=1`` など) とフラグメントは索引のファイル名に無いので外して照合する（GeneratorsAI #77 のレビュー）
+    norm = _bare_image_path(path_text)
     for rel, meta in _image_index_meta(_image_index_path()).get(norm.rsplit("/", 1)[-1], ()):
         if norm == rel or norm.endswith("/" + rel):
             return meta
@@ -1055,7 +1131,7 @@ def _collect_work_common_reference_images(
         if not isinstance(item, str):
             continue
         text = item.strip()
-        if not text:
+        if not text or not _usable_reference(text) or _flagged_by_record(record, text):
             continue
         if text.startswith(("http://", "https://")):
             if not _is_path_compatible_with_form(text, form):
@@ -1149,7 +1225,8 @@ def collect_reference_images(
                    } if state else set()
 
     def _allow_path(path: str) -> bool:
-        if is_ai_excluded_image(path) or not _is_path_compatible_with_form(path, form):
+        if (not _usable_reference(path) or _flagged_by_record(record, path)
+                or not _is_path_compatible_with_form(path, form)):
             return False
         if other_state and any(path.replace("\\", "/").endswith(rel) for rel in other_state):
             return False
@@ -1206,6 +1283,10 @@ def collect_reference_images(
                     if not isinstance(rel, str) or not rel:
                         continue
                     path = str(Path(creations_db_base) / rel)
+                    # 人物は下の characters で判定するので _allow_path は通さない。AI 生成 (項目か索引の印)
+                    # と権利上外す画像だけは、順位付け・枚数制限の前にここで落とす (GeneratorsAI #77 のレビュー)。
+                    if is_ai_generated_image(entry) or not _usable_reference(path) or _flagged_by_record(record, path):
+                        continue
                     if not _is_path_compatible_with_form(path, form):
                         continue
                     chars = entry.get("characters")
@@ -1779,6 +1860,8 @@ def record_num(record: dict[str, Any], manifest_path: str | None = None) -> Any:
 
     識別子が同じ作品の別 DB と重なる場合 (豹変系女子 #DB_Regioministrators の "W" と
     #DB_Primary の "W") は、後ろの DB のレコードをバッジ ("AW") で指す。
+    インデックスが複数キーで先頭の値だけでは一意にならない作品 (アンオースドロジカ #DB_PrimaryMobs の
+    `Logic.LogicSeries` "74x" と `Logic.Num` 181) も、先頭以外のレコードはバッジ ("74x181") で指す。
     """
     num = (record.get("data") or {}).get("Num")
     if num is not None:
@@ -1793,7 +1876,9 @@ def record_num(record: dict[str, Any], manifest_path: str | None = None) -> Any:
                   and (r.get("data") or {}).get("Num") is None and _identity_label(r) == label
                   and not str(r.get("db_source") or "").replace("\\", "/").startswith("data/References/")),
                  record)
-    return label if first.get("db_key") == record.get("db_key") else record_badge(record)
+    same = (first is record or (first.get("db_key") == record.get("db_key")
+                                and first.get("record_identity") == record.get("record_identity")))
+    return label if same else record_badge(record)
 
 
 def normalize_form(form: str, work_key: str = "#Works_NumberTales") -> str:
@@ -1817,6 +1902,96 @@ _OTHER_WORK_FORM_LOCK = (
     "- 腕は 2 本、手は 2 つで固定し、余分な腕を描かないこと\n"
     "- 衣装と付属物は [DB部位別仕様] と参照画像のとおりに描くこと"
 )
+
+# 人型を前提にした既定。種族プロファイル (`race_profiles`) を持つ作品・種族はそちらで置き換える。
+_HUMANOID_BODY_NEGATIVES = ("extra arms", "extra hands", "more than two arms")
+_HUMANOID_PRESERVED_TRAITS = {"ja": "耳、尾の種類と本数、髪、瞳、番号や紋章",
+                              "en": "ear type, tail count, hair color, eye color"}
+
+
+def race_profile(record: dict) -> dict[str, Any]:
+    """作品別 `Works_*.json` の `race_profiles.<RaceType>`。人型とは限らない種族の描き方を決める。
+
+    アンオースドロジカのオートマトンのように、腕の本数や耳・尾・髪・瞳を前提にできない種族に使う。
+    NumberTales と、宣言の無い作品・種族では空辞書を返し、従来の人型の規則のままにする。
+    """
+    if _is_numbertales(record):
+        return {}
+    # RaceType は単一候補の {"value": ...} / [{"value": ...}] でも書ける（#DictIndex_withAbout[]）。
+    # 候補が複数で場面から決まらないときは LLM を呼ばず、宣言なしと同じ扱いにする（GeneratorsAI #77 のレビュー）
+    value = _resolve_ambiguous_field(record, "RaceType", resolve_llm=False).get("value")
+    race = str(value if value is not None else "").strip()
+    profiles = _load_form_common_dataset(str(record.get("work_key") or "")).get("race_profiles") or {}
+    profile = profiles.get(race) if race and isinstance(profiles, dict) else None
+    return profile if isinstance(profile, dict) else {}
+
+
+def other_work_form_lock(record: dict) -> str:
+    """NumberTales 以外の [形態固定ルール]。種族プロファイルの `form_lock` があればそれを使う。"""
+    lines = [str(x).strip() for x in race_profile(record).get("form_lock") or [] if str(x).strip()]
+    return "\n".join(f"- {line}" for line in lines) if lines else _OTHER_WORK_FORM_LOCK
+
+
+def body_negatives(record: dict) -> list[str]:
+    """体のつくりに関する禁止語。種族プロファイルが `negative_keywords` を持てばそれに置き換える。"""
+    profile = race_profile(record)
+    if "negative_keywords" in profile:
+        return [str(x).strip() for x in profile.get("negative_keywords") or [] if str(x).strip()]
+    return list(_HUMANOID_BODY_NEGATIVES)
+
+
+def preserved_traits(record: dict | None, lang: str = "ja") -> str:
+    """状態・衣装の指定でも変えずに保つ特徴の列挙。既定は耳・尾・髪・瞳。"""
+    profile = race_profile(record) if record else {}
+    return str(profile.get(f"preserved_traits_{lang}") or _HUMANOID_PRESERVED_TRAITS[lang])
+
+
+# ── 作者指定の設計メモ ───────────────────────────────────────────
+# DB にまだ外見の記述や設定画が無いキャラクター（構想中の機体など）を、作者がその実行のあいだだけ
+# 文章で指定する。リポジトリにも DB にも保存せず、プロンプト・観察・検査に同じ文面を渡す。
+_DESIGN_BRIEFS: contextvars.ContextVar[dict] = contextvars.ContextVar("design_briefs", default={})
+DESIGN_BRIEF_MAX_CHARS = 4000
+
+
+def load_design_brief(value: str | None) -> str:
+    """`--design-brief` の値を本文にする。既存ファイルのパスなら UTF-8 で読み、それ以外は文そのもの。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    path = Path(text)
+    try:
+        if len(text) < 1024 and path.is_file():
+            text = path.read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    if len(text) > DESIGN_BRIEF_MAX_CHARS:
+        raise ValueError(f"設計メモは {DESIGN_BRIEF_MAX_CHARS} 字以内にしてください（{len(text)} 字）。")
+    return text
+
+
+@contextlib.contextmanager
+def design_brief_scope(briefs: dict[tuple[str, Any], str]):
+    """この実行のあいだ、``{(作品キー, 番号): 設計メモ}`` を find_character() の結果へ付ける。"""
+    token = _DESIGN_BRIEFS.set({(work, str(num)): text for (work, num), text in briefs.items() if text})
+    try:
+        yield
+    finally:
+        _DESIGN_BRIEFS.reset(token)
+
+
+def design_brief_block(record: dict) -> str:
+    """作者指定の設計メモをプロンプト用の節にする。無ければ空。"""
+    brief = str(record.get("_design_brief") or "").strip()
+    if not brief:
+        return ""
+    return (
+        "[作者指定の設計メモ]\n"
+        "原作者がこの実行のために書いた設計メモ。DB の外見記述が無い部分は、これを外見の正典とする。"
+        "書かれていない部位は、参照画像と矛盾しない範囲で控えめに描き、新しい設定（名前・文字・紋章）を足さない。\n"
+        "Author's design notes for this run. Treat them as the canonical appearance where the database has none;"
+        " do not invent names, lettering or emblems that are not written here.\n"
+        + brief + "\n\n"
+    )
 
 
 @lru_cache(maxsize=64)
@@ -1935,7 +2110,7 @@ def _state_block(record: dict, form: str) -> str:
     if not lines:
         return ""
     if chosen.get("state_note") or chosen.get("costume_note"):
-        lines.append("- 上の指定で変えてよいのは、体型と衣装・着用物だけ。耳、尾の種類と本数、髪、瞳、番号や紋章は設定のまま保つ。")
+        lines.append(f"- 上の指定で変えてよいのは、体型と衣装・着用物だけ。{preserved_traits(record)}は設定のまま保つ。")
     if chosen.get("state_note"):
         drawn = (chosen["state"],) if chosen.get("state") else _DEFAULT_STATES
         items = [next((str(a.get("value_JP") or a.get("value_EN")) for a in e.get("Attrs") or []
@@ -1988,8 +2163,10 @@ def find_character(
     record = _find_character(num, work_key, manifest_path)
     if not record:
         return record
-    chosen = _SELECTION.get().get((record.get("work_key") or work_key, str(num)), {})
-    return _apply_selection(record, chosen)
+    key = (record.get("work_key") or work_key, str(num))
+    record = _apply_selection(record, _SELECTION.get().get(key, {}))
+    brief = _DESIGN_BRIEFS.get().get(key)
+    return dict(record, _design_brief=brief) if brief else record
 
 
 def _find_character(
@@ -3603,7 +3780,7 @@ def build_dalle_prompt(
             ]
         )
     else:
-        extra_negative_items.extend(["extra arms", "extra hands", "more than two arms"])
+        extra_negative_items.extend(body_negatives(record))
     negative_parts = [
         *(form_data.get("negative_visuals") or []),
         *form_negative_keywords,
@@ -3695,7 +3872,7 @@ def build_dalle_prompt(
     else:
         cross_form_block = "- corefolder 形態由来の球体コア・ハーネス・フードを一切混入しない"
     if not _is_numbertales(record):
-        form_lock, cross_form_block = _OTHER_WORK_FORM_LOCK, "- (なし)"
+        form_lock, cross_form_block = other_work_form_lock(record), "- (なし)"
 
     # シーン指定・作風ヒントを末尾に付け足す。
     variation_block_text = _build_variation_block(
@@ -3794,7 +3971,7 @@ def build_gemini_prompt(
             ]
         )
     else:
-        extra_negative_items.extend(["extra arms", "extra hands", "more than two arms"])
+        extra_negative_items.extend(body_negatives(record))
     current_negative = ", ".join(
         [
             *(form_data.get("negative_visuals") or []),
@@ -3851,7 +4028,7 @@ def build_gemini_prompt(
             f"- {item}" for item in form_immutable_constraints
         )
     if not _is_numbertales(record):
-        form_lock, cross_form_block = _OTHER_WORK_FORM_LOCK, "- (なし)"
+        form_lock, cross_form_block = other_work_form_lock(record), "- (なし)"
 
     # corefolder では「[シルエット特徴]」ブロック (共通 silhouette 由来の髪型・ポニーテール) を出さない。
     # ただし瞳色・耳・尾など「顔/種別記号」は corefolder でも保持したいため、抽出して別ブロックに記載しわも衡とる。

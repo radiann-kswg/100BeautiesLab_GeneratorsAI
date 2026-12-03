@@ -55,6 +55,7 @@ Copyright © RadianN_kswg — CC BY-NC 4.0
 from __future__ import annotations
 
 import argparse
+import contextlib
 import inspect
 import json
 import os
@@ -483,6 +484,10 @@ def _screen_content(result: Any, records: list[dict], permits: "list[str] | None
                              ("衣装", selection.get("costume_note") or selection.get("costume"))):
             if value:
                 requests.append(f"{name} の{label}: {value}")
+        # 作者指定の設計メモも生成プロンプトへ入るので、同じく判定する（GeneratorsAI #77 のレビュー）
+        brief = str(record.get("_design_brief") or "").strip()
+        if brief:
+            requests.append(f"{name} の設計メモ: {brief}")
     requests += [f"{key} の指定: {value}" for key, value in (field_overrides or {}).items() if value]
     items = parse_revisions(revisions) if isinstance(revisions, str) else list(revisions or [])
     requests += [f"修正指示: {item}" for item in items]
@@ -2004,6 +2009,10 @@ def _maybe_prompt_ambiguous_fields_interactively(
             cp["field_overrides"] = existing_overrides
 
 
+# CLI の 1 回の実行のあいだだけ有効にする指定 (設計メモなど)。
+_CLI_SCOPES = contextlib.ExitStack()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
@@ -2073,6 +2082,14 @@ def main() -> None:
         help=(
             "状態の指定。DB にある状態の名前 (例: afterChanged, beasted) ならその状態を、\n"
             "それ以外の文は体型と着用物だけを変える指定として描く。"
+        ),
+    )
+    parser.add_argument(
+        "--design-brief", default="", dest="design_brief", metavar="TEXT|FILE",
+        help=(
+            "作者指定の設計メモ (文、または UTF-8 のテキストファイルのパス)。単体生成だけで使える。\n"
+            "DB に外見の記述や設定画がまだ無いキャラクターを、この実行のあいだだけ文章で指定する。\n"
+            "プロンプト・画像観察・検査に同じ文面を渡し、リポジトリや DB には保存しない。"
         ),
     )
     parser.add_argument(
@@ -2269,6 +2286,20 @@ def main() -> None:
 
     else:
         parser.error("--num / --nums / --natural / --story のいずれかを指定してください。")
+
+    if args.design_brief:
+        if len(char_params) != 1:
+            sys.exit("[ERROR] --design-brief は単体生成 (--badge / --num) だけで使えます。")
+        from src.utils.dataset import design_brief_scope, load_design_brief
+
+        cp = char_params[0]
+        brief_num, _, brief_work = resolve_target(cp["num"], cp.get("form", args.form), cp.get("work_key", args.work))
+        try:
+            brief = load_design_brief(args.design_brief)
+        except ValueError as err:
+            sys.exit(f"[ERROR] {err}")
+        # CLI の 1 回の実行のあいだ有効にする (プロセスの終了で消える)。
+        _CLI_SCOPES.enter_context(design_brief_scope({(brief_work, brief_num): brief}))
 
     if not args.dry_run:
         _maybe_prompt_ambiguous_fields_interactively(
