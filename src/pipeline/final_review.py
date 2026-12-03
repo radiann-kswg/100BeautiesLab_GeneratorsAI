@@ -42,6 +42,8 @@ def _inspect(image, members, renders, scene, markup):
     names = [extract_char_name(member.record, fallback=f"#{record_num(member.record)}") for member in members]
     joint = len(members) > 1
     measured = measure(image, correction._vision, joint=joint)
+    if len(members) == 1:
+        measured = correction.place_own_numbers(image, measured, members[0].record, members[0].form)
     for index, (name, member) in enumerate(zip(names, members), 1):
         label = f"{name}（{index}体目）" if names.count(name) > 1 else name
         official = correction.inspection_references(member.prompts)
@@ -61,7 +63,8 @@ def _inspect(image, members, renders, scene, markup):
             report.complete = False
             continue
         if not joint:
-            analysis["violations"].extend(correction.counted_number_issues(measured, member.record, member.form))
+            analysis["violations"] = [*(analysis.get("violations") or []),
+                                      *correction.counted_number_issues(measured, member.record, member.form)]
         for field in ("violations", "missing", "composition_issues"):
             for issue in analysis.get(field, []):
                 report.add(label, _category(field, issue), issue)
@@ -84,6 +87,8 @@ def _inspect(image, members, renders, scene, markup):
         unverified.append("単体レンダーとの配色比較が未確認: " + "、".join(mixing["unchecked_colours"]))
     if measured.get("error"):
         unverified.append("数え上げが未確認: " + measured["error"])
+    if measured.get("number_place_error"):
+        unverified.append("数えた番号が本人のものか未確認: " + measured["number_place_error"])
     if unverified:
         report.complete = False
     elif not report.complete:

@@ -140,11 +140,39 @@ def test_counted_duplicate_numbers_respect_official_locations(tmp_path, monkeypa
     counted = dict(_COUNTED, numbers=[{"text": "666", "position": "光輪"}, {"text": "666", "position": "翼"}])
     monkeypatch.setattr(correction, "_analyze_rough_with_openai", lambda *_, **_kw: dict(_CLEAN))
     monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: counted)
+    monkeypatch.setattr(correction, "_vision",
+                        lambda *_: {"numbers": [{"index": 1, "on": "character"}, {"index": 2, "on": "character"}]})
     monkeypatch.setattr(correction, "form_number_marks", lambda *_: official_marks)
     log = {}
     final_review.review_images([original], [member], tmp_path, log, lambda *_: [])
     # 原典が複数箇所を指定するなら重複とせず、描き直しも走らせない
     assert bool(log.get("stage5_retries")) is not official_marks
+
+
+@pytest.mark.parametrize("answer, unverified", [
+    ({"numbers": [{"index": 1, "on": "character"}, {"index": 2, "on": "background"}]}, None),
+    (RuntimeError("refused"), "数えた番号が本人のものか未確認: refused"),
+])
+def test_counted_numbers_off_the_character_are_not_duplicates(tmp_path, monkeypatch, answer, unverified):
+    original = tmp_path / "first.png"
+    member = final_review.Member({"data": {"Num": 12}}, "humanoid", {}, {})
+    counted = dict(_COUNTED, numbers=[{"text": "12", "position": "胸"}, {"text": "12", "position": "壁の時計"}])
+
+    def vision(*_):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(correction, "_analyze_rough_with_openai", lambda *_, **_kw: dict(_CLEAN))
+    monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: counted)
+    monkeypatch.setattr(correction, "_vision", vision)
+    monkeypatch.setattr(correction, "form_number_marks", lambda *_: [])
+    log = {}
+    final_review.review_images([original], [member], tmp_path, log, lambda *_: [])
+    # 背景の時計が本人と同じ番号でも重複にしない。場所を確かめられなければ、指摘せず未確認として残す
+    assert not log.get("stage5_retries")
+    assert log.get("stage5_unverified", {}).get(original.name) == unverified
+    assert log["stage5_inspection"][original.name]["members"]["#012"]["violations"] == []
 
 
 def test_joint_redraw_puts_the_final_first_and_uses_the_matching_prompt(tmp_path, monkeypatch):

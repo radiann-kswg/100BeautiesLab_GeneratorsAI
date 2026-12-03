@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import openai
@@ -178,6 +179,7 @@ def test_stage4_counts_a_hidden_number_the_inspection_missed(tmp_path, monkeypat
     fixes = []
     monkeypatch.setattr(cg, "_analyze_rough_with_openai", lambda *a, **kw: dict(CLEAN))
     monkeypatch.setattr(cg, "measure", lambda path, *_: counts[path])
+    monkeypatch.setattr(cg, "_vision", lambda *_: {"numbers": [{"index": 1, "on": "character"}]})
     monkeypatch.setattr(cg, "form_without_number", lambda *_: True)
     monkeypatch.setattr(cg, "_apply_correction_openai",
                         lambda *a, analysis, **kw: fixes.append(analysis["violations"]) or [edited])
@@ -187,7 +189,56 @@ def test_stage4_counts_a_hidden_number_the_inspection_missed(tmp_path, monkeypat
     assert result["corrected"] == result["inspected_passed"] == [edited] and result["passed"] == []
     recheck, first = json.loads((tmp_path / "stage4_correct/analysis_log.json").read_text("utf-8"))
     assert first["violations"] == fixes[0] and not first["overall_ok"]
-    assert first["measurements"] == counts[rough] and recheck["measurements"] == counts[edited]
+    placed = [{"text": "58", "position": "箱の側面", "on": "character"}, {"text": "12", "position": "時計"}]
+    assert first["measurements"] == {**counts[rough], "numbers": placed} and recheck["measurements"] == counts[edited]
+
+
+@pytest.mark.parametrize("answer, error", [
+    ({"numbers": [{"index": 1, "on": "background"}]}, None),
+    ({"numbers": [{"index": 1, "on": "unclear"}]}, None),
+    ({"numbers": []}, "数字の描かれている場所の答えが欠けているか、形が違います"),
+    (RuntimeError("refused"), "refused"),
+])
+def test_stage4_leaves_a_number_that_is_not_confirmed_on_the_character(tmp_path, monkeypatch, answer, error):
+    rough = tmp_path / "rough.jpg"
+    counted = {"tail_tips": [], "figure_count": 1, "numbers": [{"text": "58", "position": "壁の時計", "size": "小"}]}
+    asked = []
+
+    def vision(prompt, images):
+        asked.append((prompt, images))
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(cg, "_analyze_rough_with_openai", lambda *a, **kw: dict(CLEAN))
+    monkeypatch.setattr(cg, "measure", lambda *_: counted)
+    monkeypatch.setattr(cg, "_vision", vision)
+    monkeypatch.setattr(cg, "form_without_number", lambda *_: True)
+    result = cg.correct_rough_images({"data": {"Num": 58}}, "corefolder", {"gemini": [rough]}, {}, {}, tmp_path)
+    # 本人の番号と同じ字でも、本人に描かれていると確かめられなければ直しに回さない（背景の時計など）
+    assert result["passed"] == [rough] and result["corrected"] == [] and result["unverified"] == []
+    (prompt, images), = asked
+    assert "1. 「58」 位置: 壁の時計 大きさ: 小" in prompt and images == [("数字を確かめる画像", rough)]
+    row, = json.loads((tmp_path / "stage4_correct/analysis_log.json").read_text("utf-8"))
+    assert row["overall_ok"] and row["measurements"].get("number_place_error") == error
+    if not error:
+        assert row["measurements"]["numbers"] == [{**counted["numbers"][0], "on": answer["numbers"][0]["on"]}]
+
+
+def test_number_place_is_asked_only_when_it_can_change_the_verdict(monkeypatch):
+    record = {"data": {"Num": 58}}
+    one = {"tail_tips": [], "figure_count": 1, "numbers": [{"text": "58", "position": "胸"}]}
+    monkeypatch.setattr(cg, "_vision", lambda *_: pytest.fail("場所を聞く必要が無い"))
+    monkeypatch.setattr(cg, "form_without_number", lambda *_: False)
+    # 番号を見せる形態の 1 件、原典が場所を指定する形態、数え上げの失敗、数字でない番号は聞かない
+    monkeypatch.setattr(cg, "form_number_marks", lambda *_: [])
+    assert cg.place_own_numbers(Path("x.png"), one, record, "humanoid") is one
+    monkeypatch.setattr(cg, "form_number_marks", lambda *_: [{"MarkPosition_EN": "chest"}])
+    two = {**one, "numbers": one["numbers"] * 2}
+    assert cg.place_own_numbers(Path("x.png"), two, record, "humanoid") is two
+    failed = {"error": "refused"}
+    assert cg.place_own_numbers(Path("x.png"), failed, record, "corefolder") is failed
+    assert cg.place_own_numbers(Path("x.png"), one, {"data": {"Num": "2-alt"}}, "corefolder") is one
 
 
 def test_stage4_keeps_a_rough_when_counting_fails(tmp_path, monkeypatch):

@@ -258,17 +258,71 @@ def check_side_edit(original: Path, candidate: Path, issues: list[str]) -> dict:
     return laterality.check_edit(original, candidate, issues, _vision, allow_mirror=False)
 
 
+_NUMBER_PLACE_PROMPT = (
+    "この画像に描かれた次の数字が、それぞれ何に描かれているかを、見えているとおりに答えてください。"
+    "推測や、キャラクターの設定についての知識は使わないでください。\n"
+    "- character: キャラクターの体、着ている衣装、身に着けている物に描かれている\n"
+    "- background: 背景や、置かれた物・手に持った物（時計、暦、看板、本、札など）に描かれている\n"
+    "- unclear: どちらとも見分けられない\n"
+    "対象の数字:\n{rows}\n"
+    '次の JSON だけを返してください: {{"numbers": [{{"index": 1, "on": "character"}}]}}'
+)
+_NUMBER_PLACES = ("character", "background", "unclear")
+
+
+def _own_number(item: object, marking: str) -> bool:
+    return isinstance(item, dict) and str(item.get("text", "")).strip() == marking
+
+
+def place_own_numbers(image: Path, measured: dict, record: dict, form: str) -> dict:
+    """数えた数字のうち本人の番号と同じ字が、本人に描かれているか背景の物に描かれているかを確かめて書き足す。
+
+    数え上げは背景の時計や暦の数字も挙げる。字が同じというだけで本人の印字と決めると、番号を隠す形態の絵が
+    背景の数字で修正に回る（PR #76 のレビュー）。設定は渡さず、描かれている場所だけを聞く。
+    聞くのは判定が変わりうるときだけ（隠れる形態で 1 件以上、原典の指定が無い形態で 2 件以上）。
+    確かめられなかったときは ``number_place_error`` に理由を残し、どの数字も本人のものとは扱わない。
+    """
+    marking = str(record_num(record))
+    if "error" in measured or not marking.isdigit():
+        return measured
+    numbers = measured.get("numbers") or []
+    own = [item for item in numbers if _own_number(item, marking)]
+    if form_without_number(record, form):
+        needed = 1
+    elif not form_number_marks(record, form):
+        needed = 2
+    else:
+        return measured
+    if len(own) < needed:
+        return measured
+    rows = "\n".join(
+        f"{index}. 「{marking}」 位置: {item.get('position') or '不明'} 大きさ: {item.get('size') or '不明'}"
+        for index, item in enumerate(own, 1))
+    try:
+        answer = _vision(_NUMBER_PLACE_PROMPT.format(rows=rows), [("数字を確かめる画像", image)])
+        entries = answer.get("numbers") if isinstance(answer, dict) else None
+        places = {int(entry["index"]): entry.get("on") for entry in entries or [] if isinstance(entry, dict)}
+        if set(places) != set(range(1, len(own) + 1)) or not set(places.values()) <= set(_NUMBER_PLACES):
+            raise ValueError("数字の描かれている場所の答えが欠けているか、形が違います")
+    except Exception as err:
+        return {**measured, "number_place_error": str(err)}
+    order = iter(range(1, len(own) + 1))
+    return {**measured, "numbers": [{**item, "on": places[next(order)]} if _own_number(item, marking) else item
+                                    for item in numbers]}
+
+
 def counted_number_issues(measured: dict, record: dict, form: str) -> list[str]:
     """設定を知らせずに数えさせた番号（``measure``）を、1 体だけを描く絵の設定と照合する。
 
     設定を知っている検査は、隠れているはずの番号が描かれていても見逃すことがある。数えた結果で決める。
-    本人の番号の字だけを見る（場面にある時計やカードの数字は指摘しない）。
+    見るのは、本人の番号の字で、本人に描かれていると確かめた数字（``place_own_numbers`` の ``on``）だけ。
+    場面にある時計やカードの数字は、本人の番号と同じ字でも指摘しない。
     """
     marking = str(record_num(record))
     if "error" in measured or not marking.isdigit():
         return []
     positions = [str(item.get("position") or "位置不明") for item in measured.get("numbers") or []
-                 if isinstance(item, dict) and str(item.get("text", "")).strip() == marking]
+                 if _own_number(item, marking) and item.get("on") == "character"]
     if positions and form_without_number(record, form):
         return [f"番号: この形態では隠れている番号 {marking} が見える"]
     # 原典が表示箇所を指定するキャラクター（666 の光輪・ブローチ・翼など）は複数箇所がありうるので、
@@ -281,17 +335,19 @@ def counted_number_issues(measured: dict, record: dict, form: str) -> list[str]:
 def _inspect_rough(path: Path, record: dict, form: str, char_spec: dict, **kwargs) -> dict:
     """ラフ 1 枚の検査。設定と照らす検査が済んだ絵に、数え上げで見つけた番号の指摘を足す。
 
-    数え上げに失敗しても検査は未確認にしない（設定と照らす検査は済んでいる）。失敗は ``measurements`` に残す。
+    数え上げにも、数字の場所の確認にも、失敗しても検査は未確認にしない（設定と照らす検査は済んでいる）。
+    失敗は ``measurements`` に残す。
     尾の先端と体数は記録だけで、指摘にはしない（体数は、映り込みを除ける設定つきの検査が見る）。
     """
     analysis = _analyze_rough_with_openai(path, char_spec, **kwargs)
     if analysis.get("skipped"):
         return analysis
-    measured = measure(path, _vision)
+    measured = place_own_numbers(path, measure(path, _vision), record, form)
     counted = counted_number_issues(measured, record, form)
     analysis = {**analysis, "measurements": measured}
-    if measured.get("error"):
-        print(f"[WARN] Stage4 {Path(path).name}: 数え上げができませんでした（{measured['error']}）")
+    for key, label in (("error", "数え上げ"), ("number_place_error", "数字の描かれている場所の確認")):
+        if measured.get(key):
+            print(f"[WARN] Stage4 {Path(path).name}: {label}ができませんでした（{measured[key]}）")
     if counted:
         analysis["violations"] = [*(analysis.get("violations") or []), *counted]
         analysis["overall_ok"] = False
