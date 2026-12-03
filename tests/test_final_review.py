@@ -123,6 +123,11 @@ _TAIL_COUNT = "尾の本数と束構成: 正典は上段が2束で計5本、下�
     ("尾が7本しかない、ベルトが見当たらない", False),
     ("尾が7本しかなくベルトも無い", False),
     ("番号: 尾の本数が違う", False),
+    # 数の言葉があっても、尾の本数の話に出てこない語（ベルト）が残る指摘は本数だけの指摘に数えない
+    ("尾が7本しかない。ベルトが1本余分に付いている", False),
+    ("尾が7本しかなくベルトが無い", False),
+    ("尾が 7 本しかない。Tシャツの線が 2 本多い", False),
+    ("尾は実際には 9 本描かれており、設定の 8 本より 1 本多い", True),
     ("尾の本数が 1 本不足している", True),
     ("配色: 尾の先端が 1 本しかオレンジになっておらず、残りが白い", False),
     ("蛇足: 尾の付け根に余分なリボンがある", False),
@@ -133,6 +138,14 @@ _TAIL_COUNT = "尾の本数と束構成: 正典は上段が2束で計5本、下�
 ])
 def test_tail_count_issue_matches_only_count_discrepancies(issue, counted):
     assert correction.tail_count_issue(issue) is counted
+
+
+def test_tail_count_issue_reads_past_the_subject_name():
+    # 検査の指摘は「人物名: 指摘」で届く。人物名を渡せば外して判定し、渡さなければ知らない語として False に倒す
+    reason = f"58(イソヤ): {_TAIL_COUNT}"
+    assert correction.tail_count_issue(reason, ("85(ハッコ)", "58(イソヤ)")) is True
+    assert correction.tail_count_issue(reason) is False
+    assert correction.tail_count_issue("58(イソヤ): 耳と尾: 尾が 7 本しかない", ("58(イソヤ)",)) is False
 
 
 @pytest.mark.parametrize("extra, redrawn", [

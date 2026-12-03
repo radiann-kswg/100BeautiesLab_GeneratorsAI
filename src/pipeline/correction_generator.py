@@ -117,19 +117,32 @@ _CLAUSE_SPLIT_RE = re.compile(r"[。、，,；;\n]|また|さらに|加えて|�
 _COUNT_WORD_RE = re.compile(r"\d\s*[本束]|本数")
 # 別の対象を足す言い回し（「ベルトも無い」「袖も足りない」）
 _ALSO_RE = re.compile(r"も\s*(?:欠|無|な[いくかし]|違|異|足り|多|少|余)")
+# 尾の本数の話に出てくる語。これ以外の漢字・カタカナ・英字の語（「ベルトが 1 本余分」の「ベルト」）が残る指摘は、
+# 数の言葉があっても本数だけの指摘に数えない。ひらがなは助詞・活用として読み飛ばす
+_COUNT_VOCAB_RE = re.compile(
+    r"尻尾|検査対象|過不足|本数|構成|上段|中段|下段|正典|原典|設定|公式|資料|対象|検査|清書|生成|画像|実際"
+    r"|合計|全部|不足|余分|余計|過剰|超過|一致|確認|[尾本束段計上下多少足合違異誤見描無欠]")
+_OTHER_WORD_RE = re.compile(r"[A-Za-zＡ-Ｚａ-ｚァ-ヺー㐀-鿿々]")
 
 
-def tail_count_issue(issue: str) -> bool:
+def tail_count_issue(issue: str, subjects: tuple[str, ...] = ()) -> bool:
     """尾の本数だけを述べた指摘なら True。清書の検査では結果に残し、これだけでは描き直さない（final_review.review_images）。
 
+    subjects は指摘の先頭に付く人物名（「58(イソヤ): 」）。判定の前に外す。
     当て損ねても従来どおり描き直すだけなので、本数以外も述べていそうな指摘は False に倒す。
     """
     text = str(issue)
+    for subject in subjects:
+        if subject and text.startswith(f"{subject}: "):
+            text = text[len(subject) + 2:]
+            break
     if (_OTHER_CATEGORY_RE.search(text) or _TAIL_OTHER_ASPECT_RE.search(text) or _ALSO_RE.search(text)
             or _TAIL_COUNT_AGREES_RE.search(text)):
         return False
     clauses = [clause for clause in _CLAUSE_SPLIT_RE.split(text) if clause.strip()]
     if not all(_COUNT_WORD_RE.search(clause) for clause in clauses):
+        return False
+    if _OTHER_WORD_RE.search(_COUNT_VOCAB_RE.sub("", text)):
         return False
     return bool(_TAIL_COUNT_RE.search(text))
 

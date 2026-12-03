@@ -142,7 +142,8 @@ def review_images(
         methods = ["redraw", "side_edit"] if other else ["side_edit"]
         # 尾の本数の指摘は結果に残すが、それだけでは描き直さない。2026-12-03 の 58 の本番実行では、検査・目隠しの
         # 数え上げ・Tripo の 3 つが 9 本（設定は 8 本）で一致したが、描き直しても 9 本のままで不採用になった
-        redraw_worthy = any(not correction.tail_count_issue(reason) for reason in other)
+        subjects = tuple(inspection["members"])
+        redraw_worthy = any(not correction.tail_count_issue(reason, subjects) for reason in other)
         for method in methods if report.complete and report.reasons else []:
             if method == "side_edit" and not (report.complete and report.side_reasons):
                 continue
