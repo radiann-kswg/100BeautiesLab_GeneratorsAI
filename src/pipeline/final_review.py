@@ -9,7 +9,7 @@ from beauty_review.final import FinalReview
 from beauty_review.measure import joint_tail_counts, measure
 
 from src.pipeline import correction_generator as correction
-from src.utils.dataset import extract_char_name, form_number_marks, number_only_on_other_form, record_num
+from src.utils.dataset import extract_char_name, form_number_marks, form_without_number, record_num
 
 
 @dataclass
@@ -65,7 +65,7 @@ def _inspect(image, members, renders, scene, markup):
             if marking.isdigit():
                 positions = [str(item.get("position") or "位置不明") for item in measured["numbers"]
                              if isinstance(item, dict) and str(item.get("text", "")).strip() == marking]
-                if positions and number_only_on_other_form(member.record, member.form):
+                if positions and form_without_number(member.record, member.form):
                     analysis["violations"].append(f"番号: この形態では隠れている番号 {marking} が見える")
                 # 原典が表示箇所を指定するキャラクター（666 の光輪・ブローチ・翼など）は複数箇所がありうるので、
                 # 数え上げでは重複を判定せず、原典の指定を受け取る人物別の検査に任せる

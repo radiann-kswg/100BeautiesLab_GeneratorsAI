@@ -2769,6 +2769,40 @@ def number_only_on_other_form(record: dict[str, Any], form: str) -> bool:
     return not has_marks(form) and any(has_marks(other) for other in _PIPELINE_FORMS if other != form)
 
 
+_NUMBER_MARK_ATTRS = ("#DesignAttr_Position", "#DesignAttr_Color", "#DesignAttr_Notation")
+
+
+def form_declares_no_number(record: dict[str, Any], form: str) -> bool:
+    """原典が、この形態には番号の印字が無いと宣言しているか。
+
+    CreationsDB #93（2026-12-03）は、コアフォルダ姿に番号が無い子（29・58・85・92・333）へ
+    ``Formation`` がその形態で、位置・色・表記を持たない ``#Element_NumberMark`` 行
+    （「この形態では番号の印字なし」）を足した。この行は表示箇所ではないので、
+    汎用の「球体本体に 1 か所」を渡すと、無い番号を描かせてしまう。
+    """
+    if not _is_numbertales(record):
+        return False
+    db_record = record.get("db_record") or {}
+    data = record.get("data") or {}
+    details = db_record.get("AppearanceDetail") or data.get("AppearanceDetail")
+    if not isinstance(details, list):
+        return False
+    for entry in details:
+        if not isinstance(entry, dict) or entry.get("DesignElement") != "#Element_NumberMark":
+            continue
+        if entry.get("Formation") != form:
+            continue
+        labels = {attr.get("AttrLabel") for attr in entry.get("Attrs") or [] if isinstance(attr, dict)}
+        if labels and not labels & set(_NUMBER_MARK_ATTRS):
+            return True
+    return False
+
+
+def form_without_number(record: dict[str, Any], form: str) -> bool:
+    """この形態では番号を描かない（原典が印字なしと宣言している、または別の形態にだけ表示箇所がある）。"""
+    return form_declares_no_number(record, form) or number_only_on_other_form(record, form)
+
+
 def form_number_marks(record: dict[str, Any], form: str) -> list[dict]:
     """原典がこの形態に指定する番号の表示箇所（無ければ空）。1 件が複数部位を記述することがある。"""
     # NumberMarkLocation (db_record 由来、旧スキーマ) があればキャラ固有の印字位置を使う。
@@ -2800,6 +2834,13 @@ def _build_number_print_block(record: dict[str, Any], form: str) -> str:
     spec_lines = _extract_number_print_spec(record, form)
     if not num_token and not spec_lines:
         return ""
+    if num_token and form_declares_no_number(record, form):
+        return (
+            "[番号印字仕様 (必須・最優先)]\n"
+            "- この形態の原典には番号の印字が無い。この形態では番号・数字を描かないこと。\n"
+            "- The official design has no number marking in this form. Do not draw the number or any digits"
+            " in this form."
+        )
     if num_token and number_only_on_other_form(record, form):
         # 例: 333(トリニティア) の番号は人型のドレスの裾にだけあり、コアフォルダの原画には無い。
         # 汎用の「球体本体に 1 か所」を渡すと、原画に無い番号が胴に大きく描かれた (2026-11-22)。
@@ -3788,7 +3829,7 @@ def build_gemini_prompt(
     )
 
     if form == "corefolder":
-        identity_items = ("固有アクセサリ" if number_only_on_other_form(record, form)
+        identity_items = ("固有アクセサリ" if form_without_number(record, form)
                           else "番号マーキング・固有アクセサリ")
         form_lock = (
             "- 必ず corefolder 形態として描くこと\n"

@@ -65,3 +65,42 @@ def test_part_diagram_text_is_not_drawn_as_an_icon():
     block = dataset.build_appearance_detail_block(trinitia, "corefolder")
     assert "[部位図: attr_haloNTS-333]" in block
     assert "その物の絵（アイコン・小物・記号）を描き足す指示ではない" in block
+
+
+def _declared_record(form: str = "corefolder") -> dict:
+    """CreationsDB #93 の「この形態では番号の印字なし」行だけを持つレコード（29・92 と同じ形）。"""
+    return {"_type": "character", "work_key": _WORK, "data": {"Num": 29, "AppearanceDetail": [
+        {"Formation": form, "BodyPart": None, "Laterality": None, "DesignElement": "#Element_NumberMark",
+         "Attrs": [{"AttrLabel": "#DesignAttr_Overview", "value_JP": "この形態では番号の印字なし",
+                    "value_EN": "no number marking on the body in this form"}]},
+    ]}}
+
+
+def test_declared_no_number_form_does_not_ask_for_a_number():
+    """29・92 は人型にも表示箇所が無く、汎用の「球体本体に 1 か所」と「印字なし」が並んで渡っていた。"""
+    record = _declared_record()
+    assert dataset.form_declares_no_number(record, "corefolder") is True
+    assert dataset.form_declares_no_number(record, "humanoid") is False
+    assert dataset.form_without_number(record, "corefolder") is True
+    block = dataset._build_number_print_block(record, "corefolder")
+    assert "番号・数字を描かないこと" in block
+    assert "厳密に" not in block and "球体本体" not in block and "別の形態" not in block
+
+
+def test_mark_rows_with_a_position_are_not_a_no_number_declaration():
+    record = _declared_record()
+    record["data"]["AppearanceDetail"][0]["Attrs"].append(
+        {"AttrLabel": "#DesignAttr_Position", "value_EN": "armband on the right shoulder"})
+    assert dataset.form_declares_no_number(record, "corefolder") is False
+
+
+def test_real_records_declared_without_a_number():
+    try:
+        records = {num: dataset.find_character(num, _WORK) for num in (29, 92, 57)}
+    except Exception:  # noqa: BLE001  manifest 未配置の環境
+        return
+    if not all(records.values()) or not dataset.form_declares_no_number(records[29], "corefolder"):
+        return  # CreationsDB #93 より前の固定
+    assert dataset.form_without_number(records[92], "corefolder") is True
+    assert dataset.form_without_number(records[57], "corefolder") is False
+    assert "番号・数字を描かないこと" in dataset._build_number_print_block(records[29], "corefolder")

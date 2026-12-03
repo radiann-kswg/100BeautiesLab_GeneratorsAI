@@ -47,7 +47,7 @@ from src.utils.dataset import (  # noqa: E402
     IMAGE_TEXT_POLICY,
     _build_number_print_block,
     _format_color_palette_lines,
-    number_only_on_other_form,
+    form_without_number,
     record_num,
 )
 
@@ -136,7 +136,7 @@ def check_joint_identity_mixing(image_path: "Path | str", characters: "list[tupl
     listed = "\n".join(     # 番号を添えるのは数字だけのとき。"2-alt" や "2B" は識別子で、絵に描く表記ではない
         f"- {extract_char_name(record)} ({form}): "
         + (f"番号 {record_num(record)}; "
-           if str(record_num(record)).isdigit() and not number_only_on_other_form(record, form) else "")
+           if str(record_num(record)).isdigit() and not form_without_number(record, form) else "")
         + _identity_tags(record, form)
         for record, form in characters
     )
@@ -561,7 +561,7 @@ def _apply_correction_gemini(
             f"- 識別要素: {identity_tags}\n"
             f"{palette_line}"
             + (f"- キャラクター番号: #{num_val}\n"
-               if str(num_val).isdigit() and not number_only_on_other_form(record, form) else "") +
+               if str(num_val).isdigit() and not form_without_number(record, form) else "") +
             "- 作風（線の太さ・塗りスタイル）は入力画像に合わせること\n"
             f"{IMAGE_TEXT_POLICY}"
             f"{_number_block_if_targeted(record, form, fix_lines)}"
