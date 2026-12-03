@@ -666,7 +666,7 @@ def cmd_stage5(args: argparse.Namespace) -> None:
             synth, members, renders, bests, run_dir, state["work_key"], retry_prompt, s5,
             scene=state.get("scene", ""),
         )
-        finished = finish_canva(synth, cast, run_dir / "stage5_final", state["work_key"], skip_canva)
+        finished = finish_canva(synth, cast, run_dir / "stage5_final", state["work_key"], skip_canva, s5)
         for key, paths in finished.items():
             bucket = s5.setdefault(key, [])
             for path in _as_strs(paths):

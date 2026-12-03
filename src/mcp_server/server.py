@@ -433,6 +433,7 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
         "stage5_unverified": rd.get("stage5_unverified") or {},
         "stage5_inspection": rd.get("stage5_inspection") or {},
         "stage5_retries": rd.get("stage5_retries") or [],
+        "stage5_canva_skipped": rd.get("stage5_canva_skipped") or [],
         "style_gate": rd.get("style_gate") or {},
         "image_count": image_count,
         "outputs": outputs,
@@ -1032,7 +1033,8 @@ async def numbertales_get_run_logs(params: GetRunLogsInput) -> str:
         s5 = ss.get("stage5") or {}
         entry = {"count": s5.get("count", 0), "unverified": result.get("stage5_unverified") or {},
                  "checks": result.get("stage5_checks") or {}, "inspection": result.get("stage5_inspection") or {},
-                 "retries": result.get("stage5_retries") or [], "style_gate": result.get("style_gate") or {}}
+                 "retries": result.get("stage5_retries") or [], "style_gate": result.get("style_gate") or {},
+                 "canva_skipped": result.get("stage5_canva_skipped") or []}
         if result.get("tripo_review"):
             entry["tripo_review"] = result["tripo_review"]
         if params.include_image_urls:

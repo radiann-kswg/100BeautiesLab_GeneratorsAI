@@ -78,6 +78,85 @@ def test_stage5_stops_redrawing_after_a_rejected_redraw(tmp_path, monkeypatch, f
     assert ("d.png" in redrawn) == first_accepted
 
 
+_TAIL_COUNT = "尾の本数と束構成: 正典は上段が2束で計5本、下段が1束で3本の計8本だが、検査対象は上段6本、下段3本の計9本。"
+
+
+@pytest.mark.parametrize("issue, counted", [
+    (_TAIL_COUNT, True),
+    ("#058: 尻尾の本数: 設定より多い", True),
+    ("尾が 9 本ある（設定は 8 本）", True),
+    ("尾: 1 本足りない", True),
+    ("しっぽが 3 本しか見えない", True),
+    # 数や「足りない」を含んでいても、色・形・配置の指摘は本数の指摘に数えない（描き直しの対象に残す）
+    ("尾の先端が 1 本だけオレンジ", False),
+    ("尾の先端が 1 本しかオレンジでない（原典では全てオレンジ）", False),
+    ("尾の形: 原典より丸みが足りない", False),
+    ("尾の毛量が多い", False),
+    ("尾の配色: 原典では 3 本が橙だが、検査対象は 1 本だけ", False),
+    ("尾の本数は合っているが、先端の色が違う", False),
+    ("尾の本数は8本で合っているが、先端の色が違う", False),
+    ("尾の本数は設定どおり 8 本だが、先端の色が違う", False),
+    ("配色: 尾の先端が白い（原典は8本すべて橙）", False),
+    ("尾の本数は合っていない", True),
+    ("尾の本数は 9 本で、設定の 8 本と一致しない", True),
+    ("尾の本数は 9 本で、設定の 8 本と一致していない", True),
+    ("尾の本数は 9 本で、設定の 8 本と一致しておらず、1 本多い", True),
+    ("尾の本数が設定と一致しません", True),
+    ("尾の本数は合っていません", True),
+    ("尾の本数は設定どおりではない", True),
+    ("尾の本数は設定と同じで、束の分かれ方だけが違う", False),
+    # 本数と一緒に形も述べた指摘は、形を直すために描き直しの対象に残す
+    ("尾の形: 原典は8本だが、検査対象は先端が丸い", False),
+    ("尾の本数と形: 9本あり、原典にある枝分かれがない", False),
+    # 本数と一緒に尾以外の部位も述べた指摘は、その部位を直すために描き直しの対象に残す
+    ("尾の本数が9本で設定より1本多く、左耳も欠けている", False),
+    ("尾が 7 本しかない。また耳が無い", False),
+    ("尾の本数が 1 本足りない", True),
+    ("配色: 尾の先端が 1 本しかオレンジになっておらず、残りが白い", False),
+    ("蛇足: 尾の付け根に余分なリボンがある", False),
+    ("配色: 尾の先端が 1 本だけオレンジ（正典は 8 本とも白）", False),
+    ("尾の先端が 1 本だけオレンジ（正典は 8 本とも白）", False),
+    ("#058: 配色: 尾の本数ぶんの先端が白い（正典は 8 本）", False),
+    ("耳: 設定の狐耳", False),
+])
+def test_tail_count_issue_matches_only_count_discrepancies(issue, counted):
+    assert correction.tail_count_issue(issue) is counted
+
+
+@pytest.mark.parametrize("extra, redrawn", [
+    ([], []),                                     # 尾の本数だけ: 指摘は残し、描き直さない
+    (["尾の先端が 1 本だけオレンジ"], ["redraw"]),   # 色の指摘は本数の指摘に数えない
+    (["尾の形: 原典より丸みが足りない"], ["redraw"]),  # 形の指摘も同じ
+    (["左右反転: 番号"], ["side_edit"]),            # 左右の反転は部分修正だけ行う
+])
+def test_stage5_does_not_redraw_for_a_tail_count_alone(tmp_path, monkeypatch, extra, redrawn):
+    # 2026-12-03 の 58: 検査・数え上げ・Tripo が 9 本で一致し、描き直しても 9 本のままで不採用だった
+    finals = [tmp_path / "a.png", tmp_path / "b.png"]
+    flawed = dict(_CLEAN, violations=[_TAIL_COUNT, *extra])
+    methods = []
+
+    def redraw(image, method, prompt):
+        methods.append(method)
+        assert "計9本" in prompt or method == "side_edit"
+        return [tmp_path / f"retry_{image.name}"]
+
+    monkeypatch.setattr(correction, "_analyze_rough_with_openai", lambda *_, **_kw: flawed)
+    monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: _COUNTED)
+    log = {}
+    member = final_review.Member({"data": {"Num": 58}}, "corefolder", {}, {})
+    assert final_review.review_images(finals[:1], [member], tmp_path, log, redraw) == finals[:1]
+    assert methods == redrawn
+    assert log["stage5_checks"]["a.png"][0].endswith(_TAIL_COUNT)
+    skipped = [entry.get("skipped") for entry in log["stage5_retries"] if entry["method"] == "redraw"]
+    assert skipped == ([None] if redrawn == ["redraw"] else ["尾の本数の指摘だけのため、描き直しを省略"])
+    if not redrawn:
+        # 省いた描き直しは「不採用」に数えない。次の清書に別の指摘があれば描き直す
+        monkeypatch.setattr(correction, "_analyze_rough_with_openai",
+                            lambda *_, **_kw: dict(_CLEAN, missing=["耳: 設定の狐耳"]))
+        final_review.review_images(finals[1:], [member], tmp_path, log, redraw)
+        assert methods == ["redraw"]
+
+
 def test_stage5_rejects_side_edit_when_composition_changes(tmp_path, monkeypatch):
     original, candidate = tmp_path / "original.png", tmp_path / "changed.png"
     spec = final_review.Member({}, "corefolder", {}, {})
@@ -126,11 +205,13 @@ def test_mcp_reports_joint_stage4_and_stage5_details(tmp_path, monkeypatch):
     result.stage5_inspection = {"final.png": {"members": {"25": _CLEAN, "52": _CLEAN}}}
     result.stage5_retries = [{"accepted": False}]
     result.style_gate = {"25.png": {"score": 2, "colour": False}}
+    result.stage5_canva_skipped = ["1 枚目: Canva の API が HTTP 401 を返しました。元画像のまま"]
     response = server._run_and_publish(result)
     assert response["stage_summary"]["stage4"]["count"] == 2
     assert response["stage5_inspection"] == result.stage5_inspection
     assert response["stage5_retries"] == result.stage5_retries
     assert response["style_gate"] == result.style_gate
+    assert response["stage5_canva_skipped"] == result.stage5_canva_skipped
 
 
 @pytest.mark.parametrize("official_marks", [[], [{"MarkPosition_EN": "halo, brooch, and wings"}]])
