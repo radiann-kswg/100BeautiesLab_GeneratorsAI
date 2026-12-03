@@ -11,7 +11,7 @@ Stage 3 のラフ5案を入力に、以下の2ステップで修正を行う:
 
   2. 修正:
      - 軽度違反 (< _SEVERE_VIOLATION_THRESHOLD): gpt-image-1 images.edit で外科的 i2i 修正。
-       OPENAI_CORRECTION_MODEL 未設定または失敗時は Gemini i2i にフォールバック。
+       OPENAI_CORRECTION_MODEL が gpt-image 以外か、失敗時は Gemini i2i にフォールバック（未設定は gpt-image）。
      - 重度違反 (≥ _SEVERE_VIOLATION_THRESHOLD): Gemini T2I でフル再生成 (形態リセット)。
      - 違反なし: pass-through。
 
@@ -595,6 +595,15 @@ def _apply_correction_gemini(
 
 
 # ──────────────────────────────────────────
+#: Stage 4 の部分修正の既定モデル。未設定・空欄でも GPT Image で直し、Gemini の呼び出しを清書に回す（2026-12-03）。
+#: Gemini で直すときは OPENAI_CORRECTION_MODEL に gpt-image 以外の値（例: gemini）を入れる
+DEFAULT_CORRECTION_MODEL = "gpt-image-2.6-sunburst"
+
+
+def correction_model() -> str:
+    return os.environ.get("OPENAI_CORRECTION_MODEL", "").strip() or DEFAULT_CORRECTION_MODEL
+
+
 # gpt-image-1 images.edit による外科的修正
 # ──────────────────────────────────────────
 
@@ -613,7 +622,7 @@ def _apply_correction_openai(
     場合のみ動作する。修正は英語の最小化プロンプトで行い、元画像の作風・構図を最大限維持する。
     失敗時は空リストを返し、呼び出し元が Gemini i2i にフォールバックする。
     """
-    model = os.environ.get("OPENAI_CORRECTION_MODEL", "")
+    model = correction_model()
     if not model.startswith("gpt-image"):
         return []
     if not os.environ.get("OPENAI_API_KEY"):
@@ -793,7 +802,7 @@ def correct_rough_images(
                 regenerated.extend(corrected_paths)
             else:
                 openai_correction_ready = (
-                    os.environ.get("OPENAI_CORRECTION_MODEL", "").startswith("gpt-image")
+                    correction_model().startswith("gpt-image")
                     and bool(os.environ.get("OPENAI_API_KEY"))
                 )
                 if use_t2i:

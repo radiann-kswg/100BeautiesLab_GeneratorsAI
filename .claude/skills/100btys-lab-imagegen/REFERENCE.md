@@ -112,7 +112,7 @@ NT_MODULE=src.openai.generate ./bin/ntimg.sh --badge 57 --mode prompt-assist --s
 | `ADOBE_STORAGE_TYPE` | `local`（既定 PIL fallback）/ `dropbox` / `s3` |
 | `CANVA_CLIENT_ID` / `CANVA_CLIENT_SECRET` | Canva OAuth2 クライアント資格情報（トークン再取得スクリプトが参照） |
 | `CANVA_ACCESS_TOKEN` / `CANVA_EXPORT_FORMAT` | Canva 仕上げ（`--skip-canva` で不要）。期限切れは `python -m src.tools.refresh_canva_token` で再取得 |
-| `OPENAI_CORRECTION_MODEL` | Stage 4 軽度違反の外科的 i2i 修正に使う gpt-image-1 モデル（例: `gpt-image-1`）。未設定時は Gemini i2i にフォールバック |
+| `OPENAI_CORRECTION_MODEL` | Stage 4 軽度違反の外科的 i2i 修正に使う gpt-image モデル。未設定時は `gpt-image-2.6-sunburst`。gpt-image 以外の値（例: `gemini`）か失敗時は Gemini i2i |
 | `OUTPUT_BASE_DIR`（互換 `OUTPUT_DIR`） | 出力ベース |
 | `FORM_COMMON_DATASET_PATH` | 形態共通データセットの上書きパス |
 

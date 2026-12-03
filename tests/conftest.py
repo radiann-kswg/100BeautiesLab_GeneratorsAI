@@ -17,3 +17,14 @@ def without_content_policy(monkeypatch):
     from src.utils import content_policy
 
     monkeypatch.setattr(content_policy, "load", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def without_style_vision(monkeypatch):
+    """清書の前の作風の採点（final_generator.style_gate）で API を呼ばない。採点できない扱いで、ラフは色付きのまま渡る。"""
+    from src.pipeline import final_generator
+
+    def refuse(prompt, images):
+        raise RuntimeError("tests do not call the style vision")
+
+    monkeypatch.setattr(final_generator, "_style_vision", refuse)
