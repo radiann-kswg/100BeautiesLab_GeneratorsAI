@@ -92,86 +92,46 @@ _TAIL_COUNT_RE = re.compile(
     r"|[^。]*?\d+\s*本\s*(?:しか\s*(?:ない|無い|なく|見え|描かれ|確認でき)|足りな|不足|余分|多い|少ない)"
     r"|[^。]*?(?:設定|原典|正典|公式)[^。、]*?\d+\s*本\s*(?:だが|ですが|なのに|に対し|のところ|のはず|[。、）)]|$)"
     r")")
-# 尾の本数は合っていると述べた指摘（「尾の本数は 8 本で合っているが、先端の色が違う」）。
-# 打ち消し（「合っていない」「一致しておらず」「一致しません」「設定どおりではない」）は除く
-_NOT = r"(?:は|も)?(?:な|あり)"
-_TAIL_COUNT_AGREES_RE = re.compile(
-    r"(?:尾|しっぽ)[のは:：\s]{0,3}本数[^。]*?(?:"
-    r"合って(?!(?:は|も)?(?:い|お)?(?:な|らず|りませ|ませ))"
-    rf"|正し(?!く{_NOT})"
-    r"|一致(?!(?:し(?:て(?:は|も)?(?:い|お)?)?|せ)?(?:な|らず|りませ|ませ|ず))"
-    rf"|同じ(?!で{_NOT})"
-    rf"|(?:設定|原典|正典|公式)(?:どおり|通り)(?!で{_NOT}))")
-# 検査が本数以外の種類として書いた指摘（先頭か、人物名の直後の区分。final_review._category と同じ区分名）
-_OTHER_CATEGORY_RE = re.compile(r"(?:^|[:：]\s*)(?:配色|蛇足|禁止事項|重複|取り違え|体数|番号|左右)\s*[:：]")
-# 本数と一緒に色・形・位置や、尾以外の部位・小物・体数も述べた指摘（「尾の本数と形: 9 本あり、原典にある枝分かれがない」
-# 「尾が 9 本で 1 本多い。指が 6 本ある」）。描き直しの対象に残す
-_TAIL_OTHER_ASPECT_RE = re.compile(
-    r"形(?!態)|色|模様|先端|枝分かれ|太さ|長さ|丸[みい]|位置|向き|左|右"
-    r"|耳|髪|瞳|目|顔|口|鼻|眉|表情|衣装|服|番号|数字|ラベル|タグ"
-    r"|手|指|腕|脚|(?<!不)足(?!り)|胴|翼|羽|角|爪|牙|ひげ|髭|首輪|リボン|帽子|靴|装飾|小物|アクセサリ|持ち物"
-    r"|体数|\d\s*[体人]|背景|ポーズ")
-# 指摘を句に分ける区切り。本数の話は句ごとに数の言葉（「9 本」「2 束」「本数」）を伴うので、数の言葉の無い句
-# （「左耳も欠けている」「また首輪がない」）が 1 つでもあれば、本数だけの指摘ではないとみなす
-_CLAUSE_SPLIT_RE = re.compile(r"[。、，,；;\n]|また|さらに|加えて|および|及び|ほか(?:に|、)|他に")
-_COUNT_WORD_RE = re.compile(r"\d\s*[本束]|本数")
-# 別の対象を足す言い回し（「ベルトも無い」「袖も足りない」）
-_ALSO_RE = re.compile(r"も\s*(?:欠|無|な[いくかし]|違|異|足り|多|少|余)")
-# 尾の本数の話に出てくる語。これ以外の漢字・カタカナ・英字の語（「ベルトが 1 本余分」の「ベルト」）が残る指摘は、
-# 数の言葉があっても本数だけの指摘に数えない
-_COUNT_VOCAB_RE = re.compile(
-    r"尻尾|検査対象|過不足|本数|構成|上段|中段|下段|正典|原典|設定|公式|資料|対象|検査|清書|生成|画像|実際"
-    r"|合計|全部|不足|余分|余計|過剰|超過|一致|確認|通り|[尾本束段計上下多少足合違異誤見描無欠]")
-_OTHER_WORD_RE = re.compile(r"[A-Za-zＡ-Ｚａ-ｚァ-ヺー㐀-鿿々]")
-# ひらがなの並びは、上の語や数字に続く助詞・活用として読めるものだけを通す。ひらがなで書いた別の物
-# （「ひもが 1 本多い」「…しかなくひもがない」）を読み飛ばさないため。が・は・を・も は語や数字の直後だけ、
-# 句の頭のひらがなは「この」「その」だけ
-_KANA_RUN_RE = re.compile(r"[ぁ-ゖ]+")
-_KANA_AFTER_RE = re.compile(r"[0-9０-９㐀-鿿々)）」』]")
-_KANA_GRAMMAR_RE = re.compile(
-    r"(?:かった|って|った|けて|[いうくきしりなえわ])?[がはをも]?"
-    r"(?:には|では|とは|のは|のが|のに|ので|にも|でも|とも|ても|かは|かが|より|から|まで|しか|だけ|ほど|など|ずつ|のみ|うち|として|どおり"
-    r"|だが|たが|ですが|ますが|けれど|ものの|です|である|だった|でした"
-    r"|ありません|あった|ある|あり|なかった|ない|なく|なし|いない|いません|います|いる|いた|おらず|おり"
-    r"|ていない|ています|ている|ていた|ており|ました|ません|ます"
-    r"|されて|される|され|られる|られ|れる|れて|れた|かれ|えない|える|えた|えて|えず|なって|なった|なる|なり|する|して|した|ず"
-    r"|[にでとのかだてた])*")
-
-
-def _kana_is_grammar(clause: str) -> bool:
-    """句の中のひらがなが、どれも本数の話の助詞・活用として読めるなら True。"""
-    clause = re.sub(r"\s+", "", clause).replace("しっぽ", "尻尾")
-    for run in _KANA_RUN_RE.finditer(clause):
-        kana = run.group()
-        if run.start() == 0 or not _KANA_AFTER_RE.match(clause[run.start() - 1]):
-            if kana not in ("この", "その"):
-                return False
-            continue
-        if run.end() == len(clause) and len(kana) > 1 and kana.endswith("が"):
-            kana = kana[:-1]  # 句の終わりの接続の「が」（「描かれているが、」）
-        if not _KANA_GRAMMAR_RE.fullmatch(kana):
-            return False
-    return True
+# 本数だけの指摘と数えるのは、どの句も下の決まった形（尾・本数・束構成・正典/検査対象・上中下段・数に、
+# 過不足の述語が続く）で書かれている指摘だけ。許す語を並べる方式なので、色・形・配置の話（「1 本だけたれている」
+# 「9 本とも上段ではなく下段に描かれている」）、本数は合っているという話、尾以外の物（「ベルトが 1 本余分」
+# 「ひもが 1 本多い」）、区分が体数・番号などの指摘は、どれもこの形に合わず False になる
+_CLAUSE_SPLIT_RE = re.compile(r"[。、，,；;\n（）()]")
+_COUNT_WORD_RE = re.compile(r"\d[本束]|本数")
+_ID_PREFIX_RE = re.compile(r"^#[0-9A-Za-z_-]+\s*[:：]\s*")
+_COUNT_NOUN = (
+    r"(?:(?:この|その)?(?:尾|尻尾|しっぽ)(?:の本数(?:と束の?構成)?)?|本数"
+    r"|正典|原典|設定|公式(?:設定|資料)?|検査対象|清書|生成画像|画像|実際"
+    r"|上段|中段|下段"
+    r"|(?:合計|計|全部で)?\d+[本束])")
+_COUNT_PARTICLE = r"(?:には|では|とは|より|は|が|の|に|で|と|[:：])?"
+_COUNT_PREDICATE = (
+    r"(?:しか(?:ない|無い|なく|ありません|見えない|見えず|描かれていない|描かれておらず|確認できない|確認できず)"
+    r"|足りない|足りず|足りません|不足(?:している|しており|です)?|余分|多い|多く|少ない|少なく"
+    r"|ある|あり|あります|描かれている|描かれており|見える"
+    r"|違う|違っている|異なる|異なっている"
+    r"|合っていない|合っていません|合っておらず"
+    r"|一致しない|一致しません|一致していない|一致していません|一致しておらず"
+    r"|(?:どおり|通り)では(?:ない|ありません))?")
+_COUNT_CLAUSE_RE = re.compile(
+    rf"(?:{_COUNT_NOUN}{_COUNT_PARTICLE})+{_COUNT_PREDICATE}(?:が|だが|ですが|です|だ|のに)?")
 
 
 def tail_count_issue(issue: str, subjects: tuple[str, ...] = ()) -> bool:
     """尾の本数だけを述べた指摘なら True。清書の検査では結果に残し、これだけでは描き直さない（final_review.review_images）。
 
     subjects は指摘の先頭に付く人物名（「58(イソヤ): 」）。判定の前に外す。
-    当て損ねても従来どおり描き直すだけなので、本数以外も述べていそうな指摘は False に倒す。
+    当て損ねても従来どおり描き直すだけなので、決まった形に合わない句が 1 つでもあれば False に倒す。
     """
     text = str(issue)
     for subject in subjects:
         if subject and text.startswith(f"{subject}: "):
             text = text[len(subject) + 2:]
             break
-    if (_OTHER_CATEGORY_RE.search(text) or _TAIL_OTHER_ASPECT_RE.search(text) or _ALSO_RE.search(text)
-            or _TAIL_COUNT_AGREES_RE.search(text)):
-        return False
-    clauses = [clause for clause in _CLAUSE_SPLIT_RE.split(text) if clause.strip()]
-    if not all(_COUNT_WORD_RE.search(clause) and _kana_is_grammar(clause) for clause in clauses):
-        return False
-    if _OTHER_WORD_RE.search(_COUNT_VOCAB_RE.sub("", text)):
+    text = _ID_PREFIX_RE.sub("", text)
+    clauses = [re.sub(r"\s+", "", clause) for clause in _CLAUSE_SPLIT_RE.split(text)]
+    clauses = [clause for clause in clauses if clause]
+    if not all(_COUNT_WORD_RE.search(clause) and _COUNT_CLAUSE_RE.fullmatch(clause) for clause in clauses):
         return False
     return bool(_TAIL_COUNT_RE.search(text))
 
