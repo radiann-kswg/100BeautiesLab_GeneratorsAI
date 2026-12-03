@@ -152,6 +152,10 @@ def test_counted_duplicate_numbers_respect_official_locations(tmp_path, monkeypa
 @pytest.mark.parametrize("answer, unverified", [
     ({"numbers": [{"index": 1, "on": "character"}, {"index": 2, "on": "background"}]}, None),
     (RuntimeError("refused"), "数えた番号が本人のものか未確認: refused"),
+    # 見分けられないという答えも、本人のものなら重複になるので未確認として残す
+    ({"numbers": [{"index": 1, "on": "character"}, {"index": 2, "on": "unclear"}]},
+     "数えた番号が本人のものか見分けられない: 壁の時計"),
+    ({"numbers": [{"index": 1, "on": "background"}, {"index": 2, "on": "unclear"}]}, None),
 ])
 def test_counted_numbers_off_the_character_are_not_duplicates(tmp_path, monkeypatch, answer, unverified):
     original = tmp_path / "first.png"
@@ -173,6 +177,17 @@ def test_counted_numbers_off_the_character_are_not_duplicates(tmp_path, monkeypa
     assert not log.get("stage5_retries")
     assert log.get("stage5_unverified", {}).get(original.name) == unverified
     assert log["stage5_inspection"][original.name]["members"]["#012"]["violations"] == []
+
+
+def test_an_unclear_hidden_number_is_reported_only_when_it_could_be_a_finding(monkeypatch):
+    record = {"data": {"Num": 58}}
+    monkeypatch.setattr(correction, "form_without_number", lambda *_: True)
+    unclear = {"numbers": [{"text": "58", "position": "窓の札", "on": "unclear"}]}
+    assert correction.unclear_own_numbers(unclear, record, "corefolder") == ["窓の札"]
+    # 本人に見えている番号がすでに指摘になっていれば、見分けられない数字を重ねて残さない
+    shown = {"numbers": [*unclear["numbers"], {"text": "58", "position": "胸", "on": "character"}]}
+    assert correction.unclear_own_numbers(shown, record, "corefolder") == []
+    assert correction.unclear_own_numbers({"numbers": [{"text": "58", "on": "background"}]}, record, "corefolder") == []
 
 
 def test_joint_redraw_puts_the_final_first_and_uses_the_matching_prompt(tmp_path, monkeypatch):

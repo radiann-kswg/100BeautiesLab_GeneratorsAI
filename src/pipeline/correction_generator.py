@@ -332,6 +332,23 @@ def counted_number_issues(measured: dict, record: dict, form: str) -> list[str]:
     return []
 
 
+def unclear_own_numbers(measured: dict, record: dict, form: str) -> list[str]:
+    """本人の番号と同じ字のうち、本人に描かれているか見分けられなかった数字の位置。
+
+    返すのは、本人に描かれていたなら指摘になっていた場合だけ（すでに指摘が出ている絵と、
+    見分けがついても判定が変わらない絵では空）。清書の検査はこれを未確認として残す（PR #76 のレビュー）。
+    """
+    marking = str(record_num(record))
+    if "error" in measured or not marking.isdigit() or counted_number_issues(measured, record, form):
+        return []
+    numbers = measured.get("numbers") or []
+    unclear = [str(item.get("position") or "位置不明") for item in numbers
+               if _own_number(item, marking) and item.get("on") == "unclear"]
+    assumed = {**measured, "numbers": [{**item, "on": "character"} if _own_number(item, marking)
+                                       and item.get("on") == "unclear" else item for item in numbers]}
+    return unclear if counted_number_issues(assumed, record, form) else []
+
+
 def _inspect_rough(path: Path, record: dict, form: str, char_spec: dict, **kwargs) -> dict:
     """ラフ 1 枚の検査。設定と照らす検査が済んだ絵に、数え上げで見つけた番号の指摘を足す。
 

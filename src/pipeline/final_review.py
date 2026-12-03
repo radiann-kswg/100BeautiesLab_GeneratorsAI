@@ -89,6 +89,10 @@ def _inspect(image, members, renders, scene, markup):
         unverified.append("数え上げが未確認: " + measured["error"])
     if measured.get("number_place_error"):
         unverified.append("数えた番号が本人のものか未確認: " + measured["number_place_error"])
+    if not joint:
+        unclear = correction.unclear_own_numbers(measured, members[0].record, members[0].form)
+        if unclear:
+            unverified.append("数えた番号が本人のものか見分けられない: " + "、".join(unclear))
     if unverified:
         report.complete = False
     elif not report.complete:
