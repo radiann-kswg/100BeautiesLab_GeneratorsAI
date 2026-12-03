@@ -131,6 +131,13 @@ def test_index_flags_are_read_for_urls_with_a_query_string(tmp_path, monkeypatch
         assert not dataset.is_ai_generated_image(url.replace("rough", "official") + "?v=1")
         assert dataset.is_ai_excluded_image(
             "https://database.example/data/x/emstk_corefolderNTS-61-idol2.png?v=3")
+        # フラグメントだけ・クエリとフラグメントの両方が付いた URL も同じ画像として扱う
+        assert dataset._image_meta(url + "#top") == {"path": rel, "ai_generation": True}
+        assert dataset._image_rel(url + "?v=1#top") == rel
+        assert dataset.is_ai_excluded_image("https://database.example/data/x/emstk_corefolderNTS-61-idol2.png#a")
+        assert dataset._flagged_by_record({"_ai_generated_images": [rel]}, url + "#top")
+        # ローカルのパスの # はファイル名の一部として残す
+        assert dataset._bare_image_path("data/x/a#1.png") == "data/x/a#1.png"
     finally:
         dataset._image_index_meta.cache_clear()
 

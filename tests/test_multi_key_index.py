@@ -56,6 +56,21 @@ def test_automaton_profile_replaces_humanoid_rules():
     assert "耳" in dataset.preserved_traits(other)
 
 
+def test_automaton_profile_reads_single_candidate_race_type():
+    """RaceType が単一候補の {"value": ...} / [{"value": ...}] でも同じ種族プロファイルを使う（GeneratorsAI #77 のレビュー）。"""
+    plain = dataset.race_profile(_automaton())
+    assert plain
+    for value in ({"value": "Automaton"}, [{"value": "Automaton", "about_JP": "機体"}]):
+        record = _automaton()
+        record["data"]["RaceType"] = value
+        assert dataset.race_profile(record) == plain
+        assert dataset.body_negatives(record) == []
+    # 候補が複数で決まらないときは LLM を呼ばず、宣言の無い種族と同じ扱い
+    record = _automaton()
+    record["data"]["RaceType"] = [{"value": "Automaton"}, {"value": "Human"}]
+    assert dataset.race_profile(record) == {}
+
+
 def test_automaton_inspection_does_not_demand_two_arms(monkeypatch):
     """種族プロファイルのある機体は、Stage 4 の検査で 2本腕・2本脚を求めない（GeneratorsAI #77 のレビュー）。"""
     from src.pipeline import db_collector
@@ -91,6 +106,15 @@ def test_design_brief_reaches_the_record_and_prompt_block(tmp_path, monkeypatch)
         dataset.load_design_brief("x" * (dataset.DESIGN_BRIEF_MAX_CHARS + 1))
 
 
+def _manifest_has_57() -> bool:
+    try:
+        return dataset.find_character(57) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
+@pytest.mark.skipif(not _manifest_has_57(),
+                    reason="_creations-ai サブモジュール/manifest 未配置環境では実データ依存テストを skip")
 def test_connector_passes_design_brief_to_dry_run_and_job(monkeypatch):
     # コネクタからも CLI の --design-brief と同じ設計メモを渡せる。ジョブは別スレッドで動くので、
     # その中で設計メモが有効になっていること（文そのものだけを使い、サーバーのファイルは読まない）

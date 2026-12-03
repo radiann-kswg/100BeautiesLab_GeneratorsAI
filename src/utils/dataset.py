@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit
 
 
 IMAGE_TEXT_POLICY = (
@@ -57,9 +58,22 @@ _AI_EXCLUDED_IMAGE_STEMS = frozenset({
 })
 
 
+def _bare_image_path(text: str) -> str:
+    """画像の参照からクエリとフラグメントを外し、区切りを ``/`` にそろえる（GeneratorsAI #77 のレビュー）。
+
+    公開 URL は ``?v=1`` や ``#top`` が付いても索引のファイル名と照合できるようにする。ローカルのパスは
+    ファイル名に ``#`` を含みうるので、``#`` を外すのは URL のときだけにする（``?`` は従来どおり外す）。
+    """
+    norm = text.replace("\\", "/")
+    if "://" in norm:
+        parts = urlsplit(norm)
+        return f"{parts.scheme}://{parts.netloc}{parts.path}"
+    return norm.split("?", 1)[0]
+
+
 def is_ai_excluded_image(path: Any) -> bool:
     """AI に渡さない画像か。パス・URL・拡張子なしの DB 記載名のどれでも受ける。"""
-    return isinstance(path, str) and Path(path.replace("\\", "/").split("?", 1)[0]).stem in _AI_EXCLUDED_IMAGE_STEMS
+    return isinstance(path, str) and Path(_bare_image_path(path)).stem in _AI_EXCLUDED_IMAGE_STEMS
 
 
 # AI で生成した画像 (CreationsDB の ``isAIGeneration`` / ``Images_AIGeneration``) は公式のデザインではないので、
@@ -90,7 +104,7 @@ def _flagged_by_record(record: dict[str, Any], path: Any) -> bool:
     rels = record.get(_AI_GENERATED_RELS_KEY) or ()
     if not rels or not isinstance(path, str):
         return False
-    norm = path.replace("\\", "/").split("?", 1)[0]
+    norm = _bare_image_path(path)
     return any(norm == rel or norm.endswith("/" + rel) for rel in rels)
 
 
@@ -150,7 +164,7 @@ def _image_rel(value: Any) -> str:
     """画像の参照（相対パス・ローカルパス・公開 URL）を ``data/...`` からの相対パスにそろえる。そろわなければ空。"""
     if not isinstance(value, str) or not value:
         return ""
-    norm = value.replace("\\", "/").split("?", 1)[0]
+    norm = _bare_image_path(value)
     return "data/" + norm.split("/data/", 1)[1] if "/data/" in norm else (norm if norm.startswith("data/") else "")
 
 
@@ -393,8 +407,8 @@ def _image_index_meta(index_path: str) -> dict[str, tuple[tuple[str, dict[str, A
 
 def _image_meta(path_text: str) -> dict[str, Any]:
     """image-index.json が持つ画像メタ (category / 解像度 / 言語変種) を返す。索引外は空辞書。"""
-    # 公開 URL のクエリ (``?v=1`` など) は索引のファイル名に無いので外して照合する（GeneratorsAI #77 のレビュー）
-    norm = path_text.replace("\\", "/").split("?", 1)[0]
+    # 公開 URL のクエリ (``?v=1`` など) とフラグメントは索引のファイル名に無いので外して照合する（GeneratorsAI #77 のレビュー）
+    norm = _bare_image_path(path_text)
     for rel, meta in _image_index_meta(_image_index_path()).get(norm.rsplit("/", 1)[-1], ()):
         if norm == rel or norm.endswith("/" + rel):
             return meta
@@ -1903,7 +1917,10 @@ def race_profile(record: dict) -> dict[str, Any]:
     """
     if _is_numbertales(record):
         return {}
-    race = str((record.get("data") or {}).get("RaceType") or "").strip()
+    # RaceType は単一候補の {"value": ...} / [{"value": ...}] でも書ける（#DictIndex_withAbout[]）。
+    # 候補が複数で場面から決まらないときは LLM を呼ばず、宣言なしと同じ扱いにする（GeneratorsAI #77 のレビュー）
+    value = _resolve_ambiguous_field(record, "RaceType", resolve_llm=False).get("value")
+    race = str(value if value is not None else "").strip()
     profiles = _load_form_common_dataset(str(record.get("work_key") or "")).get("race_profiles") or {}
     profile = profiles.get(race) if race and isinstance(profiles, dict) else None
     return profile if isinstance(profile, dict) else {}
