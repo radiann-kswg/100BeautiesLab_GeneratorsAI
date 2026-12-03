@@ -140,11 +140,70 @@ def test_counted_duplicate_numbers_respect_official_locations(tmp_path, monkeypa
     counted = dict(_COUNTED, numbers=[{"text": "666", "position": "光輪"}, {"text": "666", "position": "翼"}])
     monkeypatch.setattr(correction, "_analyze_rough_with_openai", lambda *_, **_kw: dict(_CLEAN))
     monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: counted)
-    monkeypatch.setattr(final_review, "form_number_marks", lambda *_: official_marks)
+    monkeypatch.setattr(correction, "_vision",
+                        lambda *_: {"numbers": [{"index": 1, "on": "character"}, {"index": 2, "on": "character"}]})
+    monkeypatch.setattr(correction, "form_number_marks", lambda *_: official_marks)
     log = {}
     final_review.review_images([original], [member], tmp_path, log, lambda *_: [])
     # 原典が複数箇所を指定するなら重複とせず、描き直しも走らせない
     assert bool(log.get("stage5_retries")) is not official_marks
+
+
+@pytest.mark.parametrize("answer, unverified", [
+    ({"numbers": [{"index": 1, "on": "character"}, {"index": 2, "on": "background"}]}, None),
+    (RuntimeError("refused"), "数えた番号が本人のものか未確認: refused"),
+    # 見分けられないという答えも、本人のものなら重複になるので未確認として残す
+    ({"numbers": [{"index": 1, "on": "character"}, {"index": 2, "on": "unclear"}]},
+     "数えた番号が本人のものか見分けられない: 壁の時計"),
+    ({"numbers": [{"index": 1, "on": "background"}, {"index": 2, "on": "unclear"}]}, None),
+    # 鏡や水面に映った同じ印字は、2 か所目として数えない
+    ({"numbers": [{"index": 1, "on": "character"}, {"index": 2, "on": "reflection"}]}, None),
+])
+def test_counted_numbers_off_the_character_are_not_duplicates(tmp_path, monkeypatch, answer, unverified):
+    original = tmp_path / "first.png"
+    member = final_review.Member({"data": {"Num": 12}}, "humanoid", {}, {})
+    counted = dict(_COUNTED, numbers=[{"text": "12", "position": "胸"}, {"text": "12", "position": "壁の時計"}])
+
+    def vision(*_):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(correction, "_analyze_rough_with_openai", lambda *_, **_kw: dict(_CLEAN))
+    monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: counted)
+    monkeypatch.setattr(correction, "_vision", vision)
+    monkeypatch.setattr(correction, "form_number_marks", lambda *_: [])
+    log = {}
+    final_review.review_images([original], [member], tmp_path, log, lambda *_: [])
+    # 背景の時計が本人と同じ番号でも重複にしない。場所を確かめられなければ、指摘せず未確認として残す
+    assert not log.get("stage5_retries")
+    assert log.get("stage5_unverified", {}).get(original.name) == unverified
+    assert log["stage5_inspection"][original.name]["members"]["#012"]["violations"] == []
+
+
+def test_an_unclear_hidden_number_is_reported_only_when_it_could_be_a_finding(monkeypatch):
+    record = {"data": {"Num": 58}}
+    monkeypatch.setattr(correction, "form_without_number", lambda *_: True)
+    unclear = {"numbers": [{"text": "58", "position": "窓の札", "on": "unclear"}]}
+    assert correction.unclear_own_numbers(unclear, record, "corefolder") == ["窓の札"]
+    # 本人に見えている番号がすでに指摘になっていれば、見分けられない数字を重ねて残さない
+    shown = {"numbers": [*unclear["numbers"], {"text": "58", "position": "胸", "on": "character"}]}
+    assert correction.unclear_own_numbers(shown, record, "corefolder") == []
+    assert correction.unclear_own_numbers({"numbers": [{"text": "58", "on": "background"}]}, record, "corefolder") == []
+
+
+def test_a_reflected_number_shows_a_hidden_number_but_is_not_a_second_print(monkeypatch):
+    record = {"data": {"Num": 58}}
+    chest = {"text": "58", "position": "胸", "on": "character"}
+    mirror = {"text": "58", "position": "鏡の中の胸", "on": "reflection"}
+    monkeypatch.setattr(correction, "form_number_marks", lambda *_: [])
+    monkeypatch.setattr(correction, "form_without_number", lambda *_: False)
+    assert correction.counted_number_issues({"numbers": [chest, mirror]}, record, "humanoid") == []
+    assert correction.counted_number_issues({"numbers": [chest, chest]}, record, "humanoid") == ["番号: 58 が 胸、胸 に重複"]
+    # 番号の隠れる形態では、映った像に見えている番号も「見えている」と数える
+    monkeypatch.setattr(correction, "form_without_number", lambda *_: True)
+    assert correction.counted_number_issues({"numbers": [mirror]}, record, "corefolder") == [
+        "番号: この形態では隠れている番号 58 が見える"]
 
 
 def test_joint_redraw_puts_the_final_first_and_uses_the_matching_prompt(tmp_path, monkeypatch):

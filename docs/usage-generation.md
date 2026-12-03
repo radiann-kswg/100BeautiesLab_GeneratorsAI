@@ -104,7 +104,7 @@ python -m src.batch_generate --nums SAR-EZ1,SAR-EZ4 --forms both --provider both
   stage2_db/         — DB サマリー + キャラクタースペック (violation_features 等)
   stage3_rough/      — Gemini Imagen ラフ 5 案
                        └── regen/  — Stage 3 差し戻し再生成分 (--correction-mode stage3 時のみ)
-  stage4_correct/    — 違反分析ログ (analysis_log.json: violations=蛇足・左右反転 / missing=原典比の欠落 / composition_issues) + 修正済み画像
+  stage4_correct/    — 違反分析ログ (analysis_log.json: violations=蛇足・左右反転・数えて見つけた番号 / missing=原典比の欠落 / composition_issues / measurements=設定を渡さず数えた結果) + 修正済み画像
   stage5_final/      — Canva 仕上げ完成画像 3 枚
                        └── synth/  — Gemini マルチ参照合成の中間出力 (Canva 前)
   pipeline_summary.json
@@ -550,7 +550,7 @@ python -m src.batch_generate --nums 15,22,49,57 --forms both --provider both --s
 | 2.5  | `[参照N｜役割]` (API 送信時・各画像の直前)             | 添付画像ごとに「起点画像（前回生成）」「下絵・ラフ」「公式原典」の役割ラベルをテキストパートとして挟む。原典以外の配色・崩れ・蛇足を引き継がせないための明示。Stage 5 の清書では、白黒で渡したラフ・レンダー・構図ガイドを「白黒」と明記し、色付きで渡したものには描き込みを借りる旨を書き、合同では各キャラクターの「公式画像: 作風・線・塗り・配色の正典」を添える | `gemini/generate.py` の `REF_LABEL_*` / `extra_ref_label` (プロンプト本文ではなく `contents` に差し込む) |
 | 3    | `[素体特徴]`                                          | 不変特徴 (耳・尻尾・髪色・瞳色)                                                                               | `ai_hints.common.immutable_traits` / `identity_tags`                           |
 | 4    | `[今回の姿]`                                          | 現在形態のタグ（未収録時のみ旧自然文記述） | `ai_hints.forms.{form}.ai_tags` → `natural_language_description` |
-| 5    | **`[番号印字仕様 (必須・最優先)]`**                   | 番号の位置・個数・色・原典の字形（線幅・間隔・切れ目・装飾）を保持。NumberTales のみ（他作品は出さない）。`Num` が数字だけでないレコード（`2-alt` など）では、識別子を番号として渡さず、「表記は原典指定のとおり。識別子は描かない」と指定する。番号の表示箇所が原典で別の形態にだけある子（58・85・333。番号が人型の衣装にだけ付く）は、その形態では「番号を描かない」と指定し、`[形態固定ルール]` と Stage 4 の維持項目からも番号を外す | AppearanceDetail の NumberMark / identity_tags / immutable_traits / ai_tags（未収録時は outfit_features / silhouette_notes）から抽出 |
+| 5    | **`[番号印字仕様 (必須・最優先)]`**                   | 番号の位置・個数・色・原典の字形（線幅・間隔・切れ目・装飾）を保持。NumberTales のみ（他作品は出さない）。`Num` が数字だけでないレコード（`2-alt` など）では、識別子を番号として渡さず、「表記は原典指定のとおり。識別子は描かない」と指定する。番号の表示箇所が原典で別の形態にだけある子（58・85・333。番号が人型の衣装にだけ付く）は、その形態では「番号を描かない」と指定し、`[形態固定ルール]` と Stage 4 の維持項目からも番号を外す。原典が「この形態では番号の印字なし」と宣言している子（29・58・85・92・333 のコアフォルダ。位置・色・表記を持たない NumberMark の行）も同じ扱い | AppearanceDetail の NumberMark / identity_tags / immutable_traits / ai_tags（未収録時は outfit_features / silhouette_notes）から抽出 |
 | 6    | `[形態固定ルール]`                                    | 形態固有の immutable_constraints / 形態共通データセット (`required_shape_keywords[]`)                         | `Works_NumberTales.json` + `ai_hints.forms.{form}.immutable_constraints`       |
 | 6.8  | **`[配色仕様 (DB実測値・遵守すること)]`**             | 作者が設定画に描いたカラーチップ由来の HEX を Role (主色/補助色/差し色/副色) 別に列挙し、`AppliesTo` の適用部位を併記 (例: `- 主色 #E8F152 : arm, foot`)。参照画像と矛盾して見える場合は参照画像を優先させる | `db_record.ColorPalette` / `data.ColorPalette`（不在時は `ai_hints.common.palette_priority` へフォールバック） |
 | 7    | `[現在形態の重点要素]`                                | `ai_tags` 未収録時のみ旧 `outfit_features` / `silhouette_notes` を提示 | `ai_hints.forms.{form}.outfit_features` / `silhouette_notes` |
