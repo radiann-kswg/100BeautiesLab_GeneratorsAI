@@ -126,6 +126,7 @@ class MultiCharPipelineResult:
     stage5_unverified: dict[str, str] = field(default_factory=dict)
     stage5_inspection: dict[str, dict] = field(default_factory=dict)
     stage5_retries: list[dict] = field(default_factory=list)
+    style_gate: dict[str, dict] = field(default_factory=dict)   # 清書に渡したラフの作風の採点 (final_generator.style_gate)
     input_images: list[dict] = field(default_factory=list)   # 依頼者が渡した入力画像の記録 (役割・出所・渡したステージ)
     content_screening: dict | None = None   # 原著作者のガイドラインの禁止事項の判定 (src/utils/content_policy.py)
     status: str = "pending"
@@ -150,6 +151,7 @@ class PipelineResult:
     stage5_unverified: dict[str, str] = field(default_factory=dict)
     stage5_inspection: dict[str, dict] = field(default_factory=dict)
     stage5_retries: list[dict] = field(default_factory=list)
+    style_gate: dict[str, dict] = field(default_factory=dict)   # 清書に渡したラフの作風の採点 (final_generator.style_gate)
     input_images: list[dict] = field(default_factory=list)   # 依頼者が渡した入力画像の記録 (役割・出所・渡したステージ)
     content_screening: dict | None = None   # 原著作者のガイドラインの禁止事項の判定 (src/utils/content_policy.py)
     status: str = "pending"
@@ -1269,6 +1271,7 @@ def _record_final_review(result: "PipelineResult | MultiCharPipelineResult", log
     result.stage5_unverified = log.get("stage5_unverified", {})
     result.stage5_inspection = log.get("stage5_inspection", {})
     result.stage5_retries = log.get("stage5_retries", [])
+    result.style_gate = log.get("style_gate", result.style_gate)
     for image, reason in result.stage5_unverified.items():
         result.errors.append(f"Stage 5: {image} — {reason}")
 
@@ -1681,6 +1684,7 @@ def _run_combined_pipeline(
 
     result.stage4_paths = all_stage4_paths
     result.stage4_paths["best_per_char"] = [str(p) for p in per_char_best]
+    result.style_gate = render_style
     if render_style:
         (pipeline_dir / "stage5_final").mkdir(parents=True, exist_ok=True)
         (pipeline_dir / "stage5_final" / "style_gate.json").write_text(

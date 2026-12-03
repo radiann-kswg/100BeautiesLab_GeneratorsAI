@@ -295,6 +295,8 @@ def generate_final_images(
     style = style_gate(all_stage4, official_style_refs(prompts or {}))
     synth_dir.mkdir(parents=True, exist_ok=True)
     (synth_dir / "style_gate.json").write_text(json.dumps(style, ensure_ascii=False, indent=2), encoding="utf-8")
+    if review_log is not None:      # GCS に上がる pipeline_summary.json に残す（style_gate.json は Cloud Run の中にしか残らない）
+        review_log["style_gate"] = style
     synth_images = _synthesize_with_gemini(
         record, form,
         rough_paths=all_stage4,

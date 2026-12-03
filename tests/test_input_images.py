@@ -172,15 +172,17 @@ def test_each_stage_gets_only_the_images_for_its_role(tmp_path, monkeypatch, pai
     assert corrected["inspected_passed"] == rough["gemini"]
 
     # Stage 5: 起点はラフ案の前、参考画像は公式の後ろ。赤入れと構図参考は渡さない
+    log = {}
     final = final_generator.generate_final_images(
         record, "corefolder", corrected_results=corrected, pipeline_dir=tmp_path, skip_canva=True,
-        prompts=prompts, count=1, inputs=inputs)
+        prompts=prompts, count=1, inputs=inputs, review_log=log)
     stage5 = painter.calls[-1]
     # 合成には、加筆の起点も赤入れも添えない（どちらにも消したい物が写っていて、描き戻すため）
     # 作風を採点できなければ、ラフ案は削減前と同じく色付きで先頭に渡す。参考画像は後ろ（白黒の場合は下の別テスト）
     assert final["all"] and _names(stage5["extra_ref_locals"]) == ["num057_corefolder_01.png"]
     assert _names(stage5["trailing_ref_locals"]) == ["reference_01.png"]
     assert (tmp_path / "stage5_final" / "synth" / "style_gate.json").is_file()
+    assert list(log["style_gate"]) == [str(path) for path in corrected["all"]]     # GCS に上がる summary にも残す
 
     # 赤入れ付きの検査に通ったラフ案があれば、未検査の修正や再生成は合成に使わない（赤入れの要件が抜けないように）
     unchecked = tmp_path / "unchecked_regen.png"

@@ -96,10 +96,12 @@ def test_mcp_reports_joint_stage4_and_stage5_details(tmp_path, monkeypatch):
     result.stage4_paths = {"char_025": ["25.png"], "char_052": ["52.png"], "best_per_char": ["25.png", "52.png"]}
     result.stage5_inspection = {"final.png": {"members": {"25": _CLEAN, "52": _CLEAN}}}
     result.stage5_retries = [{"accepted": False}]
+    result.style_gate = {"25.png": {"score": 2, "colour": False}}
     response = server._run_and_publish(result)
     assert response["stage_summary"]["stage4"]["count"] == 2
     assert response["stage5_inspection"] == result.stage5_inspection
     assert response["stage5_retries"] == result.stage5_retries
+    assert response["style_gate"] == result.style_gate
 
 
 @pytest.mark.parametrize("official_marks", [[], [{"MarkPosition_EN": "halo, brooch, and wings"}]])
