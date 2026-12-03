@@ -118,11 +118,40 @@ _COUNT_WORD_RE = re.compile(r"\d\s*[本束]|本数")
 # 別の対象を足す言い回し（「ベルトも無い」「袖も足りない」）
 _ALSO_RE = re.compile(r"も\s*(?:欠|無|な[いくかし]|違|異|足り|多|少|余)")
 # 尾の本数の話に出てくる語。これ以外の漢字・カタカナ・英字の語（「ベルトが 1 本余分」の「ベルト」）が残る指摘は、
-# 数の言葉があっても本数だけの指摘に数えない。ひらがなは助詞・活用として読み飛ばす
+# 数の言葉があっても本数だけの指摘に数えない
 _COUNT_VOCAB_RE = re.compile(
     r"尻尾|検査対象|過不足|本数|構成|上段|中段|下段|正典|原典|設定|公式|資料|対象|検査|清書|生成|画像|実際"
-    r"|合計|全部|不足|余分|余計|過剰|超過|一致|確認|[尾本束段計上下多少足合違異誤見描無欠]")
+    r"|合計|全部|不足|余分|余計|過剰|超過|一致|確認|通り|[尾本束段計上下多少足合違異誤見描無欠]")
 _OTHER_WORD_RE = re.compile(r"[A-Za-zＡ-Ｚａ-ｚァ-ヺー㐀-鿿々]")
+# ひらがなの並びは、上の語や数字に続く助詞・活用として読めるものだけを通す。ひらがなで書いた別の物
+# （「ひもが 1 本多い」「…しかなくひもがない」）を読み飛ばさないため。が・は・を・も は語や数字の直後だけ、
+# 句の頭のひらがなは「この」「その」だけ
+_KANA_RUN_RE = re.compile(r"[ぁ-ゖ]+")
+_KANA_AFTER_RE = re.compile(r"[0-9０-９㐀-鿿々)）」』]")
+_KANA_GRAMMAR_RE = re.compile(
+    r"(?:かった|って|った|けて|[いうくきしりなえわ])?[がはをも]?"
+    r"(?:には|では|とは|のは|のが|のに|ので|にも|でも|とも|ても|かは|かが|より|から|まで|しか|だけ|ほど|など|ずつ|のみ|うち|として|どおり"
+    r"|だが|たが|ですが|ますが|けれど|ものの|です|である|だった|でした"
+    r"|ありません|あった|ある|あり|なかった|ない|なく|なし|いない|いません|います|いる|いた|おらず|おり"
+    r"|ていない|ています|ている|ていた|ており|ました|ません|ます"
+    r"|されて|される|され|られる|られ|れる|れて|れた|かれ|えない|える|えた|えて|えず|なって|なった|なる|なり|する|して|した|ず"
+    r"|[にでとのかだてた])*")
+
+
+def _kana_is_grammar(clause: str) -> bool:
+    """句の中のひらがなが、どれも本数の話の助詞・活用として読めるなら True。"""
+    clause = re.sub(r"\s+", "", clause).replace("しっぽ", "尻尾")
+    for run in _KANA_RUN_RE.finditer(clause):
+        kana = run.group()
+        if run.start() == 0 or not _KANA_AFTER_RE.match(clause[run.start() - 1]):
+            if kana not in ("この", "その"):
+                return False
+            continue
+        if run.end() == len(clause) and len(kana) > 1 and kana.endswith("が"):
+            kana = kana[:-1]  # 句の終わりの接続の「が」（「描かれているが、」）
+        if not _KANA_GRAMMAR_RE.fullmatch(kana):
+            return False
+    return True
 
 
 def tail_count_issue(issue: str, subjects: tuple[str, ...] = ()) -> bool:
@@ -140,7 +169,7 @@ def tail_count_issue(issue: str, subjects: tuple[str, ...] = ()) -> bool:
             or _TAIL_COUNT_AGREES_RE.search(text)):
         return False
     clauses = [clause for clause in _CLAUSE_SPLIT_RE.split(text) if clause.strip()]
-    if not all(_COUNT_WORD_RE.search(clause) for clause in clauses):
+    if not all(_COUNT_WORD_RE.search(clause) and _kana_is_grammar(clause) for clause in clauses):
         return False
     if _OTHER_WORD_RE.search(_COUNT_VOCAB_RE.sub("", text)):
         return False
