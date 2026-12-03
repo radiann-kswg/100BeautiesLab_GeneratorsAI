@@ -68,3 +68,27 @@ def test_excluded_image_is_recognised_in_any_spelling():
     assert dataset.is_ai_excluded_image("catalog\\chr-dsgn-alt_wipNTS-61-idol")
     assert not dataset.is_ai_excluded_image("data/x/corefolder/61/emstk_corefolderNTS-61-1.png")
     assert not dataset.is_ai_excluded_image(None)
+
+
+def test_ai_generated_images_are_never_used_as_references(monkeypatch):
+    """上流が ai_generation の印を付けた画像（AI 生成物）は、参照画像の候補から外す（CreationsDB #98）。"""
+    record = {
+        "work_key": "#Works_UnauthedLogica",
+        "images": {"design_alt": [
+            {"path": "data/Works_UnauthedLogica/Images/DB_PrimaryMobs/designAlt/rough_gpt.png", "ai_generation": True},
+            {"path": "data/Works_UnauthedLogica/Images/DB_PrimaryMobs/designAlt/official.png"},
+        ]},
+    }
+    line = '{"images": {"design_alt": [{"path": "rough_gpt.png", "ai_generation": true}]}}'
+    result = dataset._strip_ai_excluded(record, line)
+    assert [e["path"].rsplit("/", 1)[-1] for e in result["images"]["design_alt"]] == ["official.png"]
+    assert len(record["images"]["design_alt"]) == 2          # 元のレコードは変えない
+
+    # 画像の項目でも、image-index.json の印でも判定する。印が無いものは AI 生成物として扱わない
+    monkeypatch.setattr(dataset, "_image_meta",
+                        lambda path: {"ai_generation": True} if "rough" in path else {})
+    assert dataset.is_ai_generated_image({"path": "x/official.png", "ai_generation": True})
+    assert dataset.is_ai_generated_image("data/x/designAlt/rough_gemini.png")
+    assert not dataset.is_ai_generated_image("data/x/designAlt/official.png")
+    assert not dataset.is_ai_generated_image({"path": "data/x/designAlt/official.png", "ai_generation": False})
+    assert not dataset.is_ai_generated_image(None)

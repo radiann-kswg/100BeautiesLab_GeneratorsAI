@@ -61,6 +61,7 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 | `--costume TEXT` | `""` | 衣装の指定。DB にある衣装の名前 (例: `miko`) ならその衣装の項目を描き、それ以外の文 (例: `"黒いワンピース姿の差分"`) は Stage 1 でデフォルト衣装を上書きする衣装差分になる。不変特徴（耳・尻尾・髪色・瞳色）は維持される |
 | `--state TEXT` | `""` | 状態の指定。DB にある状態の名前 (例: `afterChanged`, `beasted`) ならその状態の項目を描き、それ以外の文は体型と着用物だけを変える指定になる（下の「状態と衣装の指定」） |
 | `--states A;B` | `""` | `--nums` の各キャラクターの状態（`--nums` と同じ順に `;` 区切り。空欄は既定） |
+| `--design-brief TEXT\|FILE` | `""` | 作者指定の設計メモ（文、または UTF-8 のテキストファイルのパス。4000 字まで）。単体生成だけで使える。DB に外見の記述や設定画がまだ無いキャラクターを、その実行のあいだだけ文章で指定する。プロンプト・Stage 2 の観察・Stage 4 の検査に `[作者指定の設計メモ]` として同じ文面を渡し、リポジトリや DB には保存しない |
 | `--correction-mode` | `t2i` | Stage 4 重度違反時の対処モード。`t2i`: Stage 4 内で T2I 再生成 / `stage3`: Stage 3 に差し戻してラフを再生成 |
 | `--iterate-from PATH` | None | 前回生成画像を起点に Stage 3 を **i2i モード**で実行。Stage 4/5 は通常通り走る。詳細は [`usage-iterate.md`](usage-iterate.md) |
 | `--revisions TEXT` | None | 修正指示（`; `/改行区切り）。`--iterate-from` と組み合わせて使用 |
@@ -89,6 +90,8 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 - NumberTales 以外の作品はコアフォルダ形態を持たないため、`--form` の指定にかかわらず `humanoid` として扱う。プロンプトからコアフォルダ・私服の区別などの固定文言を外し、作品名も切り替える。
 - AIHints を持たない作品では、`AppearanceDetail` の文面を外見の正典として Stage 2 の観察へ進む（NumberTales は従来どおり AIHints が正典で、無ければ確認待ち）。バッチの `skip_no_hints` も同じ基準で判定する。
 - `Formation` が形態名でない項目（豹変系女子の `beforeChange` / `afterChanged`、獣爾騎兵の `normal` / `beasted`）は作品内の状態として扱う。`beforeChange` と `normal` は通常の項目、それ以外は「別状態だけの特徴。シーンがこの状態を指定した場合だけ描く」と付けて `[DB部位別仕様]` に残す。
+- インデックスが複数キーで、先頭の値だけでは一意にならない作品（アンオースドロジカ `#DB_PrimaryMobs` の `Logic.LogicSeries` `74x` と `Logic.Num` `181`）は、先頭のレコード以外をバッジ（`74x181`）で指す。`74x` だけを渡すと先頭のレコードになる。
+- 人型とは限らない種族（アンオースドロジカのオートマトンなど）は、作品別の形態共通データセットの `race_profiles.<RaceType>`（[`tools.md`](tools.md) の 3 章）で `[形態固定ルール]`・体のつくりの禁止語・保つ特徴を置き換える。宣言の無い作品・種族は従来の人型の規則のまま。
 - 出力フォルダーは `…_{provider}_humanoid_num{識別子}`（例: `…_pipeline_humanoid_numMouse`）。作品キーは `run_meta.json` に残る。
 - 対象外: `--natural` / `--story` での他作品の名前解決、作品をまたぐ合同生成（`--nums` は 1 作品）、豹変後の姿を選ぶ専用オプション、SDXL（NumberTales 用 LoRA）。
 
@@ -545,13 +548,14 @@ python -m src.batch_generate --nums 15,22,49,57 --forms both --provider both --s
 | 0    | **`[画像内テキスト規則]`**             | 資料の説明文・注釈・署名は禁止。公式番号・紋章・衣装文字は例外として字形と指定位置を再現し、汎用フォントへ置換しない | (固定文、`build_gemini_prompt` 先頭 + `gemini/generate.py` 末尾サフィックスで二重適用) |
 | 1    | 導入文                                                | 「このキャラクターを描いてください」「同じキャラクターを別ポーズで〜」                                        | (固定文)                                                                       |
 | 1.4  | `[入力画像の扱い]` (入力画像があるときのみ) | 依頼者が渡した画像の役割ごとの使い方。外見は公式の参照画像と設定資料を正とする。詳細は [`usage-iterate.md`](usage-iterate.md) | `--images` |
+| 1.6  | `[作者指定の設計メモ]` (`--design-brief` 指定時のみ) | 原作者がその実行のために書いた設計メモ。DB の外見記述が無い部分は、これを外見の正典とする。書かれていない名前・文字・紋章は足さない。`[DB部位別仕様]` の直前に置き、Stage 2 の観察と Stage 4 の検査にも同じ文面を渡す | `--design-brief` |
 | 1.5  | `[修正指示]` (i2i 時のみ)                             | iterate-from の修正項目を最優先で適用させる。詳細は [`usage-iterate.md`](usage-iterate.md)                    | `--revisions`                                                                  |
 | 2    | `[参照画像]` / `[参照画像URL]` / `[参照画像ローカル]` | URL とローカル添付の存在告知 (尾構造参考画像 `images.tails_unit` も含む。humanoid は全体図の枠、corefolder は 2026-11-22 から部位図の枠で渡す)                       | `ai_hints.*.reference_images`, レコード `images`（`concept`/`corefolder`/`humanoid`/`arts`/`design_alt`/`catalog`/`tails_unit`）および `AppearanceDetail[].img_PNGName` |
 | 2.5  | `[参照N｜役割]` (API 送信時・各画像の直前)             | 添付画像ごとに「起点画像（前回生成）」「下絵・ラフ」「公式原典」の役割ラベルをテキストパートとして挟む。原典以外の配色・崩れ・蛇足を引き継がせないための明示。Stage 5 の清書では、白黒で渡したラフ・レンダー・構図ガイドを「白黒」と明記し、色付きで渡したものには描き込みを借りる旨を書き、合同では各キャラクターの「公式画像: 作風・線・塗り・配色の正典」を添える | `gemini/generate.py` の `REF_LABEL_*` / `extra_ref_label` (プロンプト本文ではなく `contents` に差し込む) |
 | 3    | `[素体特徴]`                                          | 不変特徴 (耳・尻尾・髪色・瞳色)                                                                               | `ai_hints.common.immutable_traits` / `identity_tags`                           |
 | 4    | `[今回の姿]`                                          | 現在形態のタグ（未収録時のみ旧自然文記述） | `ai_hints.forms.{form}.ai_tags` → `natural_language_description` |
 | 5    | **`[番号印字仕様 (必須・最優先)]`**                   | 番号の位置・個数・色・原典の字形（線幅・間隔・切れ目・装飾）を保持。NumberTales のみ（他作品は出さない）。`Num` が数字だけでないレコード（`2-alt` など）では、識別子を番号として渡さず、「表記は原典指定のとおり。識別子は描かない」と指定する。番号の表示箇所が原典で別の形態にだけある子（58・85・333。番号が人型の衣装にだけ付く）は、その形態では「番号を描かない」と指定し、`[形態固定ルール]` と Stage 4 の維持項目からも番号を外す。原典が「この形態では番号の印字なし」と宣言している子（29・58・85・92・333 のコアフォルダ。位置・色・表記を持たない NumberMark の行）も同じ扱い | AppearanceDetail の NumberMark / identity_tags / immutable_traits / ai_tags（未収録時は outfit_features / silhouette_notes）から抽出 |
-| 6    | `[形態固定ルール]`                                    | 形態固有の immutable_constraints / 形態共通データセット (`required_shape_keywords[]`)                         | `Works_NumberTales.json` + `ai_hints.forms.{form}.immutable_constraints`       |
+| 6    | `[形態固定ルール]`                                    | 形態固有の immutable_constraints / 形態共通データセット (`required_shape_keywords[]`)。NumberTales 以外は共通の文言で、`race_profiles.<RaceType>.form_lock` があればそれに置き換える | `Works_NumberTales.json` + `ai_hints.forms.{form}.immutable_constraints` / `Works_{Work}.json` の `race_profiles` |
 | 6.8  | **`[配色仕様 (DB実測値・遵守すること)]`**             | 作者が設定画に描いたカラーチップ由来の HEX を Role (主色/補助色/差し色/副色) 別に列挙し、`AppliesTo` の適用部位を併記 (例: `- 主色 #E8F152 : arm, foot`)。参照画像と矛盾して見える場合は参照画像を優先させる | `db_record.ColorPalette` / `data.ColorPalette`（不在時は `ai_hints.common.palette_priority` へフォールバック） |
 | 7    | `[現在形態の重点要素]`                                | `ai_tags` 未収録時のみ旧 `outfit_features` / `silhouette_notes` を提示 | `ai_hints.forms.{form}.outfit_features` / `silhouette_notes` |
 | 8    | `[禁止語]` / negative                                 | 形態共通データセットの `disallow_cross_form_keywords[]` + `negative_keywords`                                 | `Works_NumberTales.json` + `ai_hints.forms.{form}.negative_keywords`           |

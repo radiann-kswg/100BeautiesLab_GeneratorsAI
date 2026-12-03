@@ -1,0 +1,16 @@
+{
+  "version": "2026-12-03.1",
+  "work_key": "#Works_UnauthedLogica",
+  "_note": "race_profiles は原作者の説明 (2026-12-03) だけで書く。7274 オートマトンは 7400 シリーズの論理 IC をモチーフにした機体で、人型とは限らない。形態・武装・番号の位置など機体ごとの設計は --design-brief か DB の AppearanceDetail で渡し、ここへ書かない。",
+  "race_profiles": {
+    "Automaton": {
+      "form_lock": [
+        "7400 シリーズの論理 IC をモチーフにした機械の体で、人型とは限らない。腕・脚の数と形は [作者指定の設計メモ]・[DB部位別仕様]・参照画像に従い、そこに無い人型の手足・顔・髪を補って描かないこと",
+        "装備と付属物は [作者指定の設計メモ]・[DB部位別仕様] と参照画像のとおりに描くこと"
+      ],
+      "negative_keywords": [],
+      "preserved_traits_ja": "機体の型番とロジック番号の表示、配色、腕・脚の数と形",
+      "preserved_traits_en": "model number and logic number markings, color scheme, number and shape of arms and legs"
+    }
+  }
+}

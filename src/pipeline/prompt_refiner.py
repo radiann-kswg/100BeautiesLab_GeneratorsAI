@@ -26,7 +26,7 @@ from src.utils import (  # noqa: E402
     describe_ambiguous_field_resolutions,
     extract_char_name,
 )
-from src.utils.dataset import generation_ai_hints, work_title  # noqa: E402
+from src.utils.dataset import generation_ai_hints, preserved_traits, work_title  # noqa: E402
 
 _RANDOM_SCENE_SYSTEM = (
     "あなたはナンバーテールズシリーズのクリエイティブディレクターです。"
@@ -98,12 +98,13 @@ def _random_scene_gemini(system: str, user_msg: str) -> str:
     return response.text or ""
 
 
-def _system_instruction(char_name: str, form: str, series: str = "NumberTales") -> str:
+def _system_instruction(char_name: str, form: str, series: str = "NumberTales",
+                        traits: str = "ear type, tail count, hair color, eye color") -> str:
     return (
         f"You are an expert image generation prompt engineer for the {series} series character "
         f"'{char_name}' in {form} form. "
         "Optimize the given base prompt for high-quality character image generation. "
-        "CRITICAL: preserve all immutable traits — ear type, tail count, hair color, eye color. "
+        f"CRITICAL: preserve all immutable traits — {traits}. "
         "CRITICAL: reproduce every HEX color code and its body-part assignment from the "
         "color palette section verbatim. These are the author's measured colors — never "
         "drop, reword, or substitute them with color names. "
@@ -177,7 +178,8 @@ def refine_with_openai(
         response = client.chat.completions.create(
             model=gpt_model,
             messages=[
-                {"role": "system", "content": _system_instruction(char_name, form, work_title(record, "en"))},
+                {"role": "system", "content": _system_instruction(
+                    char_name, form, work_title(record, "en"), preserved_traits(record, "en"))},
                 {"role": "user", "content": _user_message(
                     base_prompt, scene, style, composition, background, costume)},
             ],
@@ -237,7 +239,8 @@ def _refine_gemini(
             model=text_model,
             contents=_user_message(base_prompt, scene, style, composition, background, costume),
             config=genai_types.GenerateContentConfig(
-                system_instruction=_system_instruction(char_name, form, work_title(record, "en")),
+                system_instruction=_system_instruction(
+                    char_name, form, work_title(record, "en"), preserved_traits(record, "en")),
                 # 長い公式仕様を英訳する枠を確保する。2.5 Flash の思考も同じ枠を消費する。
                 max_output_tokens=2048,
                 thinking_config=(genai_types.ThinkingConfig(thinking_budget=0)
