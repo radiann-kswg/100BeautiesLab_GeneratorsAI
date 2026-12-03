@@ -49,6 +49,35 @@ def test_stage5_keeps_only_a_completed_improvement(tmp_path, monkeypatch, joint,
     assert all(bool(name) is joint for name in seen)
 
 
+@pytest.mark.parametrize("first_accepted", [False, True])
+def test_stage5_stops_redrawing_after_a_rejected_redraw(tmp_path, monkeypatch, first_accepted):
+    # 描き直しが 1 回採用されなかった実行では、残りの清書を描き直さない（指摘は残す）。採用が続く間は描き直す
+    finals = [tmp_path / "a.png", tmp_path / "b.png", tmp_path / "c.png"]
+    flawed = dict(_CLEAN, missing=["耳: 設定の狐耳"])
+    redrawn = []
+
+    def inspect(image, spec, **_):
+        return _CLEAN if first_accepted and image.name.startswith("retry_") else flawed
+
+    def redraw(image, method, prompt):
+        redrawn.append(image.name)
+        return [tmp_path / f"retry_{image.name}"]
+
+    monkeypatch.setattr(correction, "_analyze_rough_with_openai", inspect)
+    monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: _COUNTED)
+    log = {}
+    member = final_review.Member({"data": {"Num": 25}}, "corefolder", {}, {})
+    kept = final_review.review_images(finals, [member], tmp_path, log, redraw)
+    assert redrawn == (["a.png", "b.png", "c.png"] if first_accepted else ["a.png"])
+    assert [path.name for path in kept] == ([f"retry_{name}" for name in redrawn] if first_accepted
+                                            else ["a.png", "b.png", "c.png"])
+    assert ["skipped" in entry for entry in log["stage5_retries"]] == [False, not first_accepted, not first_accepted]
+    assert set(log.get("stage5_checks", {})) == (set() if first_accepted else {"a.png", "b.png", "c.png"})
+    # 合同は構図ごとに入り直す。同じログなら、次の呼び出しでも打ち切りが続く
+    final_review.review_images([tmp_path / "d.png"], [member], tmp_path, log, redraw)
+    assert ("d.png" in redrawn) == first_accepted
+
+
 def test_stage5_rejects_side_edit_when_composition_changes(tmp_path, monkeypatch):
     original, candidate = tmp_path / "original.png", tmp_path / "changed.png"
     spec = final_review.Member({}, "corefolder", {}, {})
@@ -96,10 +125,12 @@ def test_mcp_reports_joint_stage4_and_stage5_details(tmp_path, monkeypatch):
     result.stage4_paths = {"char_025": ["25.png"], "char_052": ["52.png"], "best_per_char": ["25.png", "52.png"]}
     result.stage5_inspection = {"final.png": {"members": {"25": _CLEAN, "52": _CLEAN}}}
     result.stage5_retries = [{"accepted": False}]
+    result.style_gate = {"25.png": {"score": 2, "colour": False}}
     response = server._run_and_publish(result)
     assert response["stage_summary"]["stage4"]["count"] == 2
     assert response["stage5_inspection"] == result.stage5_inspection
     assert response["stage5_retries"] == result.stage5_retries
+    assert response["style_gate"] == result.style_gate
 
 
 @pytest.mark.parametrize("official_marks", [[], [{"MarkPosition_EN": "halo, brooch, and wings"}]])

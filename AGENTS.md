@@ -125,6 +125,7 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 - **生成の事前確認**では、入力画像の出所を1枚ずつ依頼者に確認する。明示バッジ・合同・改稿では `--dry-run`（MCP は `dry_run: true`）の場面、状態・衣装、参照画像、入力画像の役割を共有し、承認後に課金を伴う本実行へ進む。バッチは RUN/SKIP と capability も共有する。自然文・ストーリーの解釈には LLM を使う場合があるため、課金なしの確認には明示バッジと場面指定を使う。
 - **生成パイプラインの確認・引き継ぎ**は [Codex での確認手順](docs/agent-config.md#6-codex-で生成パイプラインを確認する) を参照し、実装・CLI・ローカルデータ・既存ログで確かめた範囲と実生成で残る確認を報告する。
 - **形状変化絵（TF）**は ShapeChangerAI の `100btys-lab-tf-imagegen` を使う。実行環境と運用手順は ShapeChangerAI 側で確認する。
+- **3D 化**（完成画像から Tripo Studio で 3D モデル・リグ・モーションを作る）は、[Tripo 連携ガイド](docs/usage-mcp-tripo.md) の手順と素材の条件に従う。キャラクターを渡すのは有料プランのアカウントだけ。
 - **環境準備**は [セットアップ](docs/setup.md) を参照する。データセットの再生成は `_creations-ai/` で `node scripts/build-dataset.js --verbose`、原典 DB のテストは `_creations-ai/creations-db/` で `npm test`（Windows で解決できなければ `npm.cmd test`）。
 
 ---
