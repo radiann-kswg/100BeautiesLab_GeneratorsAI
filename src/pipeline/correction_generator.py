@@ -88,10 +88,14 @@ _NON_SHAPE_PREFIXES = (*_SIDE_PREFIXES, "左右：", "配色", "重複", "蛇足
 # 当て損ねても従来どおり描き直すだけなので、迷う書き方は当てない側に倒す。
 _TAIL_COUNT_RE = re.compile(
     r"(?:尾|しっぽ)(?:"
-    r"[のは:：\s]{0,3}本数(?!\s*[はも]\s*(?:合|正し|一致|同じ|設定(?:どおり|通り)))"
+    r"[のは:：\s]{0,3}本数"
     r"|[^。]*?\d+\s*本\s*(?:しか\s*(?:ない|無い|なく|見え|描かれ|確認でき)|足りな|不足|余分|多い|少ない)"
     r"|[^。]*?(?:設定|原典|正典|公式)[^。、]*?\d+\s*本\s*(?:だが|ですが|なのに|に対し|のところ|のはず|[。、）)]|$)"
     r")")
+# 尾の本数は合っていると述べた指摘（「尾の本数は 8 本で合っているが、先端の色が違う」）。打ち消し（「合っていない」）は除く
+_TAIL_COUNT_AGREES_RE = re.compile(
+    r"(?:尾|しっぽ)[のは:：\s]{0,3}本数[^。]*?(?:合って(?!い?な)|正し(?!くな)|一致(?!しな|せ)|同じ(?!で)"
+    r"|(?:設定|原典|正典|公式)(?:どおり|通り))")
 # 検査が本数以外の種類として書いた指摘（先頭か、人物名の直後の区分）
 _OTHER_CATEGORY_RE = re.compile(r"(?:^|[:：]\s*)(?:配色|蛇足|禁止事項|重複|取り違え)\s*[:：]")
 
@@ -99,7 +103,9 @@ _OTHER_CATEGORY_RE = re.compile(r"(?:^|[:：]\s*)(?:配色|蛇足|禁止事項|�
 def tail_count_issue(issue: str) -> bool:
     """尾の本数の指摘なら True。清書の検査では結果に残し、これだけでは描き直さない（final_review.review_images）。"""
     text = str(issue)
-    return bool(_TAIL_COUNT_RE.search(text)) and not _OTHER_CATEGORY_RE.search(text)
+    if _OTHER_CATEGORY_RE.search(text) or _TAIL_COUNT_AGREES_RE.search(text):
+        return False
+    return bool(_TAIL_COUNT_RE.search(text))
 
 
 def inspection_model() -> str:
