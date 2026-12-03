@@ -59,13 +59,16 @@ _AI_EXCLUDED_IMAGE_STEMS = frozenset({
 
 def is_ai_excluded_image(path: Any) -> bool:
     """AI に渡さない画像か。パス・URL・拡張子なしの DB 記載名のどれでも受ける。"""
-    return isinstance(path, str) and Path(path.replace("\\", "/")).stem in _AI_EXCLUDED_IMAGE_STEMS
+    return isinstance(path, str) and Path(path.replace("\\", "/").split("?", 1)[0]).stem in _AI_EXCLUDED_IMAGE_STEMS
 
 
 # AI で生成した画像 (CreationsDB の ``isAIGeneration`` / ``Images_AIGeneration``) は公式のデザインではないので、
 # 参照画像にも観察にも使わない。判定は上流が行い、CreationsAI が画像の項目と image-index.json に
 # ``ai_generation: true`` を付ける。ここでは印を読むだけで、DB の宣言を読み直さない。
 _AI_GENERATION_KEY = "ai_generation"
+# 画像の項目だけに印があった画像の相対パス。_strip_ai_excluded が項目を外すときにレコードへ残し、
+# ローカルの再走査や部位図（AppearanceDetail[].img_PNGName）から同じ画像が戻るのを防ぐ（GeneratorsAI #77 のレビュー）。
+_AI_GENERATED_RELS_KEY = "_ai_generated_images"
 
 
 def is_ai_generated_image(entry: Any) -> bool:
@@ -80,6 +83,15 @@ def is_ai_generated_image(entry: Any) -> bool:
 def _usable_reference(path: Any) -> bool:
     """参照画像に使ってよいか（権利上 AI に渡さない画像と、AI 生成の印がある画像を除く）。"""
     return not is_ai_excluded_image(path) and not is_ai_generated_image(path)
+
+
+def _flagged_by_record(record: dict[str, Any], path: Any) -> bool:
+    """レコードが覚えている AI 生成画像（項目だけに印があったもの）を指すか。パス・URL のどちらでも受ける。"""
+    rels = record.get(_AI_GENERATED_RELS_KEY) or ()
+    if not rels or not isinstance(path, str):
+        return False
+    norm = path.replace("\\", "/").split("?", 1)[0]
+    return any(norm == rel or norm.endswith("/" + rel) for rel in rels)
 
 
 def _entry_texts(entry: dict) -> set[str]:
@@ -179,6 +191,8 @@ def _strip_ai_excluded(record: dict[str, Any], raw_line: str = "") -> dict[str, 
         for key in ("images", "preferred_reference_images", "ai_hints"):
             if record.get(key):
                 record[key] = _drop_excluded_images(record[key], flagged)
+        if flagged:
+            record[_AI_GENERATED_RELS_KEY] = sorted(flagged)
     return record
 
 
@@ -379,7 +393,8 @@ def _image_index_meta(index_path: str) -> dict[str, tuple[tuple[str, dict[str, A
 
 def _image_meta(path_text: str) -> dict[str, Any]:
     """image-index.json が持つ画像メタ (category / 解像度 / 言語変種) を返す。索引外は空辞書。"""
-    norm = path_text.replace("\\", "/")
+    # 公開 URL のクエリ (``?v=1`` など) は索引のファイル名に無いので外して照合する（GeneratorsAI #77 のレビュー）
+    norm = path_text.replace("\\", "/").split("?", 1)[0]
     for rel, meta in _image_index_meta(_image_index_path()).get(norm.rsplit("/", 1)[-1], ()):
         if norm == rel or norm.endswith("/" + rel):
             return meta
@@ -1102,7 +1117,7 @@ def _collect_work_common_reference_images(
         if not isinstance(item, str):
             continue
         text = item.strip()
-        if not text or not _usable_reference(text):
+        if not text or not _usable_reference(text) or _flagged_by_record(record, text):
             continue
         if text.startswith(("http://", "https://")):
             if not _is_path_compatible_with_form(text, form):
@@ -1196,7 +1211,8 @@ def collect_reference_images(
                    } if state else set()
 
     def _allow_path(path: str) -> bool:
-        if not _usable_reference(path) or not _is_path_compatible_with_form(path, form):
+        if (not _usable_reference(path) or _flagged_by_record(record, path)
+                or not _is_path_compatible_with_form(path, form)):
             return False
         if other_state and any(path.replace("\\", "/").endswith(rel) for rel in other_state):
             return False
@@ -1255,7 +1271,7 @@ def collect_reference_images(
                     path = str(Path(creations_db_base) / rel)
                     # 人物は下の characters で判定するので _allow_path は通さない。AI 生成 (項目か索引の印)
                     # と権利上外す画像だけは、順位付け・枚数制限の前にここで落とす (GeneratorsAI #77 のレビュー)。
-                    if is_ai_generated_image(entry) or not _usable_reference(path):
+                    if is_ai_generated_image(entry) or not _usable_reference(path) or _flagged_by_record(record, path):
                         continue
                     if not _is_path_compatible_with_form(path, form):
                         continue

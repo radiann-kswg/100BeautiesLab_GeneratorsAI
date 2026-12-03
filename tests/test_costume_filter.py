@@ -1,4 +1,6 @@
 """課金なし: 別衣装の記述を生成に混ぜず、AI に渡さない衣装と画像を外す。"""
+import json
+
 from src.utils import dataset
 
 
@@ -109,6 +111,60 @@ def test_hint_references_to_an_image_flagged_only_on_its_item_are_dropped():
     assert result["images"]["design_alt"] == []
     assert result["preferred_reference_images"]["common"] == {"main": "data/x/concept/official.png"}
     assert list(result["ai_hints"]["common"]["reference_images"]) == ["official"]
+
+
+def test_index_flags_are_read_for_urls_with_a_query_string(tmp_path, monkeypatch):
+    """公開 URL にクエリ (?v=1 など) が付いていても、索引の AI 生成の印で外す（GeneratorsAI #77 のレビュー）。"""
+    rel = "data/Works_UnauthedLogica/Images/DB_PrimaryMobs/designAlt/74x181/rough.png"
+    index = tmp_path / "image-index.json"
+    index.write_text(json.dumps({"works": {"#Works_UnauthedLogica": {"images": [
+        {"path": rel, "ai_generation": True},
+        {"path": rel.replace("rough", "official")},
+    ]}}}), encoding="utf-8")
+    monkeypatch.setenv("IMAGE_INDEX_PATH", str(index))
+    dataset._image_index_meta.cache_clear()
+    try:
+        url = "https://database.numbertales-radiann.net/" + rel
+        assert dataset._image_meta(url + "?v=1") == {"path": rel, "ai_generation": True}
+        assert dataset.is_ai_generated_image(url + "?v=1")
+        assert dataset.is_ai_generated_image({"path": url + "?v=2#top"})
+        assert not dataset.is_ai_generated_image(url.replace("rough", "official") + "?v=1")
+        assert dataset.is_ai_excluded_image(
+            "https://database.example/data/x/emstk_corefolderNTS-61-idol2.png?v=3")
+    finally:
+        dataset._image_index_meta.cache_clear()
+
+
+def test_images_flagged_only_on_their_item_stay_out_after_the_item_is_removed(tmp_path, monkeypatch):
+    """項目だけに印がある画像は、項目を外したあとも再走査や部位図から戻さない（GeneratorsAI #77 のレビュー）。"""
+    base = tmp_path / "cdb"
+    rel_rough = "data/Works_UnauthedLogica/Images/DB_PrimaryMobs/designAlt/74x181/rough.png"
+    rel_official = "data/Works_UnauthedLogica/Images/DB_PrimaryMobs/designAlt/74x181/official.png"
+    for rel in (rel_rough, rel_official):
+        (base / rel).parent.mkdir(parents=True, exist_ok=True)
+        (base / rel).write_bytes(b"x")
+    record = {
+        "work_key": "#Works_UnauthedLogica",
+        "data": {"Num": 181},
+        "images": {"design_alt": [{"path": rel_rough, "characters": [181], "ai_generation": True},
+                                  {"path": rel_official, "characters": [181]}]},
+    }
+    stripped = dataset._strip_ai_excluded(record, '"ai_generation": true')
+    assert [e["path"] for e in stripped["images"]["design_alt"]] == [rel_official]
+    assert stripped["_ai_generated_images"] == [rel_rough]
+    assert "_ai_generated_images" not in record                # 元のレコードは変えない
+
+    # 索引には印が無い（項目だけの印）。総当たりの再走査と部位図の照合が同じ画像を拾っても戻さない
+    monkeypatch.setattr(dataset, "_image_meta", lambda path: {})
+    rough_abs = str(base / rel_rough)
+    monkeypatch.setattr(dataset, "_collect_forced_local_images", lambda *a, **k: [rough_abs])
+    monkeypatch.setattr(dataset, "_collect_appearance_detail_images", lambda *a, **k: [rough_abs])
+    refs = dataset.collect_reference_images(stripped, "humanoid", str(base))
+    names = [p.replace("\\", "/").rsplit("/", 1)[-1] for p in refs["local_paths"]]
+    assert "official.png" in names
+    assert "rough.png" not in names
+    assert not dataset._flagged_by_record(stripped, rel_official)
+    assert dataset._flagged_by_record(stripped, "https://database.example/" + rel_rough + "?v=1")
 
 
 def test_arts_and_work_common_references_skip_images_flagged_in_the_index(tmp_path, monkeypatch):
