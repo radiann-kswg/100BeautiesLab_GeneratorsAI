@@ -61,7 +61,7 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 | `--costume TEXT` | `""` | 衣装の指定。DB にある衣装の名前 (例: `miko`) ならその衣装の項目を描き、それ以外の文 (例: `"黒いワンピース姿の差分"`) は Stage 1 でデフォルト衣装を上書きする衣装差分になる。不変特徴（耳・尻尾・髪色・瞳色）は維持される |
 | `--state TEXT` | `""` | 状態の指定。DB にある状態の名前 (例: `afterChanged`, `beasted`) ならその状態の項目を描き、それ以外の文は体型と着用物だけを変える指定になる（下の「状態と衣装の指定」） |
 | `--states A;B` | `""` | `--nums` の各キャラクターの状態（`--nums` と同じ順に `;` 区切り。空欄は既定） |
-| `--design-brief TEXT\|FILE` | `""` | 作者指定の設計メモ（文、または UTF-8 のテキストファイルのパス。4000 字まで）。単体生成だけで使える。DB に外見の記述や設定画がまだ無いキャラクターを、その実行のあいだだけ文章で指定する。プロンプト・Stage 2 の観察・Stage 4 の検査に `[作者指定の設計メモ]` として同じ文面を渡し、リポジトリや DB には保存しない |
+| `--design-brief TEXT\|FILE` | `""` | 作者指定の設計メモ（文、または UTF-8 のテキストファイルのパス。4000 字まで）。単体生成だけで使える。DB に外見の記述や設定画がまだ無いキャラクターを、その実行のあいだだけ文章で指定する。プロンプト・Stage 2 の観察・Stage 4 の検査に `[作者指定の設計メモ]` として同じ文面を渡し、リポジトリや DB には保存しない。コネクタでは `numbertales_generate_character` の `design_brief`（文だけ。ファイルのパスは受け付けない） |
 | `--correction-mode` | `t2i` | Stage 4 重度違反時の対処モード。`t2i`: Stage 4 内で T2I 再生成 / `stage3`: Stage 3 に差し戻してラフを再生成 |
 | `--iterate-from PATH` | None | 前回生成画像を起点に Stage 3 を **i2i モード**で実行。Stage 4/5 は通常通り走る。詳細は [`usage-iterate.md`](usage-iterate.md) |
 | `--revisions TEXT` | None | 修正指示（`; `/改行区切り）。`--iterate-from` と組み合わせて使用 |

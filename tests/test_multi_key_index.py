@@ -75,3 +75,45 @@ def test_design_brief_reaches_the_record_and_prompt_block(tmp_path, monkeypatch)
     assert "_design_brief" not in dataset.find_character("74x181", _UAL, str(manifest))   # スコープの外では付かない
     with pytest.raises(ValueError):
         dataset.load_design_brief("x" * (dataset.DESIGN_BRIEF_MAX_CHARS + 1))
+
+
+def test_connector_passes_design_brief_to_dry_run_and_job(monkeypatch):
+    # コネクタからも CLI の --design-brief と同じ設計メモを渡せる。ジョブは別スレッドで動くので、
+    # その中で設計メモが有効になっていること（文そのものだけを使い、サーバーのファイルは読まない）
+    pytest.importorskip("mcp")
+    import asyncio
+    import threading
+    from types import SimpleNamespace
+
+    from src.mcp_server import server
+    from src.pipeline import image_pipeline
+
+    brief = "テスト用の設計メモ: 胸に番号を描く"
+    plan = json.loads(asyncio.run(server.numbertales_generate_character(
+        server.GenerateCharacterInput(num=57, scene="窓辺で振り返る", design_brief=brief, dry_run=True))))
+    base = plan["characters"][0]["base_prompt"]
+    assert "[作者指定の設計メモ]" in base and brief in base
+    plain = json.loads(asyncio.run(server.numbertales_generate_character(
+        server.GenerateCharacterInput(num=57, scene="窓辺で振り返る", dry_run=True))))
+    assert "[作者指定の設計メモ]" not in plain["characters"][0]["base_prompt"]
+    with pytest.raises(ValueError):
+        server.GenerateCharacterInput(num=57, design_brief="x" * (dataset.DESIGN_BRIEF_MAX_CHARS + 1))
+
+    seen = {}
+
+    def fake_pipeline(**kwargs):
+        seen["brief"] = dataset.find_character(kwargs["num"], kwargs["work_key"]).get("_design_brief")
+        return {}
+
+    def submit(kind, params, fn, job_id=None):
+        worker = threading.Thread(target=fn)
+        worker.start()
+        worker.join()
+        return SimpleNamespace(job_id=job_id, status="done", kind=kind)
+
+    monkeypatch.setattr(image_pipeline, "run_image_pipeline", fake_pipeline)
+    monkeypatch.setattr(server, "_run_and_publish", lambda result: result)
+    monkeypatch.setattr(server.MANAGER, "submit", submit)
+    asyncio.run(server.numbertales_generate_character(server.GenerateCharacterInput(num=57, design_brief=brief)))
+    assert seen["brief"] == brief
+    assert "_design_brief" not in dataset.find_character(57)    # 呼び出しの外では付かない

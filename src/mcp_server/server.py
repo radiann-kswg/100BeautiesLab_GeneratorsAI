@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import sys
@@ -39,7 +40,7 @@ from mcp.server.fastmcp import FastMCP
 from src.mcp_server import output_sink, state_store
 from src.mcp_server.auth import SimpleOAuthProvider, register_consent_route
 from src.mcp_server.jobs import MANAGER
-from src.utils.dataset import resolve_badge
+from src.utils.dataset import DESIGN_BRIEF_MAX_CHARS, design_brief_scope, resolve_badge, resolve_target
 
 # ── サーバ設定 ──────────────────────────────────────────────────
 SERVER_NAME = "numbertales_mcp"
@@ -197,6 +198,14 @@ class GenerateCharacterInput(_GenerateInput):
         ),
     )
     work_key: str = Field(default=DEFAULT_WORK_KEY, description="作品キー", max_length=100)
+    design_brief: str = Field(
+        default="", max_length=DESIGN_BRIEF_MAX_CHARS,
+        description=(
+            "作者指定の設計メモ（文そのもの）。DB に外見の記述や設定画がまだ無いキャラクターを、この実行のあいだだけ"
+            "文章で指定する。プロンプト・Stage 2 の観察・Stage 4 の検査に同じ文面を渡し、DB には保存しない。"
+            "原作者の説明だけを書き、推測で設定を足さない"
+        ),
+    )
     images: list[InputImage] = Field(default_factory=list, max_length=6, description=_IMAGES_DESCRIPTION)
     dry_run: bool = Field(default=False, description=_DRY_RUN_DESCRIPTION)
 
@@ -464,6 +473,18 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
     }
 
 
+def _design_brief_scope(params: Any) -> contextlib.AbstractContextManager:
+    """設計メモをこの呼び出しのあいだ有効にする。文そのものだけを使い、サーバーのファイルは読まない。"""
+    brief = str(getattr(params, "design_brief", "") or "").strip()
+    if not brief:
+        return contextlib.nullcontext()
+    try:
+        num, _, work_key = resolve_target(params.num, params.form.value, params.work_key)
+    except (ValueError, KeyError):
+        return contextlib.nullcontext()   # 指定の誤りは、この後のパイプラインの検証が利用者へ返す
+    return design_brief_scope({(work_key, num): brief})
+
+
 def _images(params: Any) -> list[dict[str, Any]]:
     """入力モデルの images を、パイプラインへ渡す辞書のリストにする。"""
     return [image.model_dump() for image in params.images]
@@ -567,6 +588,7 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
             - correction_mode (CorrectionMode): 't2i' | 'stage3'
             - rough_provider (RoughProvider): 'gemini'(既定) | 'sdxl-guide'(SDXLアタリをGemini構図参照に使う・GCE VM課金)
             - work_key (str): 作品キー
+            - design_brief (str): 作者指定の設計メモ（この実行だけ。DB に保存しない）
 
     Returns:
         str: JSON 文字列。スキーマ::
@@ -579,33 +601,36 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
     """
     p = params
     if p.dry_run:
-        return await _dry_run(
-            nums=[p.num], forms=[p.form.value], work_key=p.work_key, scene=p.scene, style=p.style,
-            composition=p.composition, background=p.background, costume=p.costume, states=[p.state],
-            field_overrides=p.field_overrides, images=_images(p), skip_canva=p.skip_canva, tripo_check=p.tripo_check, permits=list(p.permits))
+        with _design_brief_scope(p):
+            return await _dry_run(
+                nums=[p.num], forms=[p.form.value], work_key=p.work_key, scene=p.scene, style=p.style,
+                composition=p.composition, background=p.background, costume=p.costume, states=[p.state],
+                field_overrides=p.field_overrides, images=_images(p), skip_canva=p.skip_canva, tripo_check=p.tripo_check,
+                permits=list(p.permits))
     _job_id = uuid.uuid4().hex[:12]
 
     def _job() -> dict[str, Any]:
         from src.pipeline.image_pipeline import run_image_pipeline
 
-        result = run_image_pipeline(
-            num=p.num,
-            form=p.form.value,
-            work_key=p.work_key,
-            scene=p.scene,
-            style=p.style,
-            composition=p.composition,
-            background=p.background,
-            costume=p.costume,
-            state=p.state,
-            field_overrides=p.field_overrides,
-            skip_canva=p.skip_canva, tripo_check=p.tripo_check, permits=list(p.permits),
-            correction_mode=p.correction_mode.value,
-            rough_provider=p.rough_provider.value,
-            stage_callback=_make_stage_callback(_job_id),
-            reference_confirmation=lambda warning: MANAGER.confirm_reference(_job_id, warning),
-            images=_images(p),
-        )
+        with _design_brief_scope(p):   # ジョブは別スレッドで動くので、そのスレッドの中で有効にする
+            result = run_image_pipeline(
+                num=p.num,
+                form=p.form.value,
+                work_key=p.work_key,
+                scene=p.scene,
+                style=p.style,
+                composition=p.composition,
+                background=p.background,
+                costume=p.costume,
+                state=p.state,
+                field_overrides=p.field_overrides,
+                skip_canva=p.skip_canva, tripo_check=p.tripo_check, permits=list(p.permits),
+                correction_mode=p.correction_mode.value,
+                rough_provider=p.rough_provider.value,
+                stage_callback=_make_stage_callback(_job_id),
+                reference_confirmation=lambda warning: MANAGER.confirm_reference(_job_id, warning),
+                images=_images(p),
+            )
         return _run_and_publish(result)
 
     job = await asyncio.to_thread(
