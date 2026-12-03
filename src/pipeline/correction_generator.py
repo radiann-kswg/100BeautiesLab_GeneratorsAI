@@ -262,12 +262,13 @@ _NUMBER_PLACE_PROMPT = (
     "この画像に描かれた次の数字が、それぞれ何に描かれているかを、見えているとおりに答えてください。"
     "推測や、キャラクターの設定についての知識は使わないでください。\n"
     "- character: キャラクターの体、着ている衣装、身に着けている物に描かれている\n"
+    "- reflection: 鏡・水面・窓ガラスなどに映ったキャラクターの像に描かれている\n"
     "- background: 背景や、置かれた物・手に持った物（時計、暦、看板、本、札など）に描かれている\n"
-    "- unclear: どちらとも見分けられない\n"
+    "- unclear: どれとも見分けられない\n"
     "対象の数字:\n{rows}\n"
     '次の JSON だけを返してください: {{"numbers": [{{"index": 1, "on": "character"}}]}}'
 )
-_NUMBER_PLACES = ("character", "background", "unclear")
+_NUMBER_PLACES = ("character", "reflection", "background", "unclear")
 
 
 def _own_number(item: object, marking: str) -> bool:
@@ -317,14 +318,17 @@ def counted_number_issues(measured: dict, record: dict, form: str) -> list[str]:
     設定を知っている検査は、隠れているはずの番号が描かれていても見逃すことがある。数えた結果で決める。
     見るのは、本人の番号の字で、本人に描かれていると確かめた数字（``place_own_numbers`` の ``on``）だけ。
     場面にある時計やカードの数字は、本人の番号と同じ字でも指摘しない。
+    鏡や水面に映った像の番号（``reflection``）は、隠れているはずの番号が見えているかどうかには数え、
+    重複には数えない（同じ印字が映っているだけなので。PR #76 のレビュー）。
     """
     marking = str(record_num(record))
     if "error" in measured or not marking.isdigit():
         return []
-    positions = [str(item.get("position") or "位置不明") for item in measured.get("numbers") or []
-                 if _own_number(item, marking) and item.get("on") == "character"]
-    if positions and form_without_number(record, form):
-        return [f"番号: この形態では隠れている番号 {marking} が見える"]
+    own = [item for item in measured.get("numbers") or [] if _own_number(item, marking)]
+    if form_without_number(record, form):
+        shown = any(item.get("on") in ("character", "reflection") for item in own)
+        return [f"番号: この形態では隠れている番号 {marking} が見える"] if shown else []
+    positions = [str(item.get("position") or "位置不明") for item in own if item.get("on") == "character"]
     # 原典が表示箇所を指定するキャラクター（666 の光輪・ブローチ・翼など）は複数箇所がありうるので、
     # 数え上げでは重複を判定せず、原典の指定を受け取る人物別の検査に任せる
     if len(positions) > 1 and not form_number_marks(record, form):

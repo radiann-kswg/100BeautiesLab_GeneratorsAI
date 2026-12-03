@@ -156,6 +156,8 @@ def test_counted_duplicate_numbers_respect_official_locations(tmp_path, monkeypa
     ({"numbers": [{"index": 1, "on": "character"}, {"index": 2, "on": "unclear"}]},
      "数えた番号が本人のものか見分けられない: 壁の時計"),
     ({"numbers": [{"index": 1, "on": "background"}, {"index": 2, "on": "unclear"}]}, None),
+    # 鏡や水面に映った同じ印字は、2 か所目として数えない
+    ({"numbers": [{"index": 1, "on": "character"}, {"index": 2, "on": "reflection"}]}, None),
 ])
 def test_counted_numbers_off_the_character_are_not_duplicates(tmp_path, monkeypatch, answer, unverified):
     original = tmp_path / "first.png"
@@ -188,6 +190,20 @@ def test_an_unclear_hidden_number_is_reported_only_when_it_could_be_a_finding(mo
     shown = {"numbers": [*unclear["numbers"], {"text": "58", "position": "胸", "on": "character"}]}
     assert correction.unclear_own_numbers(shown, record, "corefolder") == []
     assert correction.unclear_own_numbers({"numbers": [{"text": "58", "on": "background"}]}, record, "corefolder") == []
+
+
+def test_a_reflected_number_shows_a_hidden_number_but_is_not_a_second_print(monkeypatch):
+    record = {"data": {"Num": 58}}
+    chest = {"text": "58", "position": "胸", "on": "character"}
+    mirror = {"text": "58", "position": "鏡の中の胸", "on": "reflection"}
+    monkeypatch.setattr(correction, "form_number_marks", lambda *_: [])
+    monkeypatch.setattr(correction, "form_without_number", lambda *_: False)
+    assert correction.counted_number_issues({"numbers": [chest, mirror]}, record, "humanoid") == []
+    assert correction.counted_number_issues({"numbers": [chest, chest]}, record, "humanoid") == ["番号: 58 が 胸、胸 に重複"]
+    # 番号の隠れる形態では、映った像に見えている番号も「見えている」と数える
+    monkeypatch.setattr(correction, "form_without_number", lambda *_: True)
+    assert correction.counted_number_issues({"numbers": [mirror]}, record, "corefolder") == [
+        "番号: この形態では隠れている番号 58 が見える"]
 
 
 def test_joint_redraw_puts_the_final_first_and_uses_the_matching_prompt(tmp_path, monkeypatch):
