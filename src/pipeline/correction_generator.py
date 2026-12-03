@@ -102,20 +102,34 @@ _TAIL_COUNT_AGREES_RE = re.compile(
     r"|一致(?!(?:し(?:て(?:は|も)?(?:い|お)?)?|せ)?(?:な|らず|りませ|ませ|ず))"
     rf"|同じ(?!で{_NOT})"
     rf"|(?:設定|原典|正典|公式)(?:どおり|通り)(?!で{_NOT}))")
-# 検査が本数以外の種類として書いた指摘（先頭か、人物名の直後の区分）
-_OTHER_CATEGORY_RE = re.compile(r"(?:^|[:：]\s*)(?:配色|蛇足|禁止事項|重複|取り違え)\s*[:：]")
-# 本数と一緒に色・形・位置や、尾以外の部位も述べた指摘（「尾の本数と形: 9 本あり、原典にある枝分かれがない」
-# 「尾が 9 本で 1 本多く、左耳も欠けている」）。描き直しの対象に残す
+# 検査が本数以外の種類として書いた指摘（先頭か、人物名の直後の区分。final_review._category と同じ区分名）
+_OTHER_CATEGORY_RE = re.compile(r"(?:^|[:：]\s*)(?:配色|蛇足|禁止事項|重複|取り違え|体数|番号|左右)\s*[:：]")
+# 本数と一緒に色・形・位置や、尾以外の部位・小物・体数も述べた指摘（「尾の本数と形: 9 本あり、原典にある枝分かれがない」
+# 「尾が 9 本で 1 本多い。指が 6 本ある」）。描き直しの対象に残す
 _TAIL_OTHER_ASPECT_RE = re.compile(
-    r"形(?!態)|色|模様|先端|枝分かれ|太さ|長さ|丸[みい]|位置|向き"
-    r"|耳|髪|瞳|顔|表情|衣装|服|番号|数字|ラベル|タグ|手足|腕|脚|胴")
+    r"形(?!態)|色|模様|先端|枝分かれ|太さ|長さ|丸[みい]|位置|向き|左|右"
+    r"|耳|髪|瞳|目|顔|口|鼻|眉|表情|衣装|服|番号|数字|ラベル|タグ"
+    r"|手|指|腕|脚|(?<!不)足(?!り)|胴|翼|羽|角|爪|牙|ひげ|髭|首輪|リボン|帽子|靴|装飾|小物|アクセサリ|持ち物"
+    r"|体数|\d\s*[体人]|背景|ポーズ")
+# 指摘を句に分ける区切り。本数の話は句ごとに数の言葉（「9 本」「2 束」「本数」）を伴うので、数の言葉の無い句
+# （「左耳も欠けている」「また首輪がない」）が 1 つでもあれば、本数だけの指摘ではないとみなす
+_CLAUSE_SPLIT_RE = re.compile(r"[。、，,；;\n]|また|さらに|加えて|および|及び|ほか(?:に|、)|他に")
+_COUNT_WORD_RE = re.compile(r"\d\s*[本束]|本数")
+# 別の対象を足す言い回し（「ベルトも無い」「袖も足りない」）
+_ALSO_RE = re.compile(r"も\s*(?:欠|無|な[いくかし]|違|異|足り|多|少|余)")
 
 
 def tail_count_issue(issue: str) -> bool:
-    """尾の本数だけを述べた指摘なら True。清書の検査では結果に残し、これだけでは描き直さない（final_review.review_images）。"""
+    """尾の本数だけを述べた指摘なら True。清書の検査では結果に残し、これだけでは描き直さない（final_review.review_images）。
+
+    当て損ねても従来どおり描き直すだけなので、本数以外も述べていそうな指摘は False に倒す。
+    """
     text = str(issue)
-    if (_OTHER_CATEGORY_RE.search(text) or _TAIL_OTHER_ASPECT_RE.search(text)
+    if (_OTHER_CATEGORY_RE.search(text) or _TAIL_OTHER_ASPECT_RE.search(text) or _ALSO_RE.search(text)
             or _TAIL_COUNT_AGREES_RE.search(text)):
+        return False
+    clauses = [clause for clause in _CLAUSE_SPLIT_RE.split(text) if clause.strip()]
+    if not all(_COUNT_WORD_RE.search(clause) for clause in clauses):
         return False
     return bool(_TAIL_COUNT_RE.search(text))
 
