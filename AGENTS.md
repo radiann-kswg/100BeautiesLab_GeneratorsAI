@@ -128,6 +128,12 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 - **3D 化**（完成画像から Tripo Studio で 3D モデル・リグ・モーションを作る）は、[Tripo 連携ガイド](docs/usage-mcp-tripo.md) の手順と素材の条件に従う。キャラクターを渡すのは有料プランのアカウントだけ。
 - **環境準備**は [セットアップ](docs/setup.md) を参照する。データセットの再生成は `_creations-ai/` で `node scripts/build-dataset.js --verbose`、原典 DB のテストは `_creations-ai/creations-db/` で `npm test`（Windows で解決できなければ `npm.cmd test`）。
 
+## VisionReview の運用
+
+- 画像の検査・採点・比較を追加する前に、[VisionReview](https://github.com/radiann-kswg/100BeautiesLab_VisionReview) に同等の処理があるか確かめる。同等の処理があれば `beauty_review` の既存 API を使う。合同の識別要素検査、左右修正の比較、清書の採否、画像に見える個数の計測など、両パイプラインで共通に使う処理は VisionReview に置く。
+- VisionReview へは利用側から Vision 関数を渡す。API 接続、モデル選択、作品・形状ごとの検査条件、実行ログは利用側で管理する。
+- `requirements.txt` では VisionReview の公開コミット SHA を固定する。共通処理を変えたときは、VisionReview と両パイプラインの関連する回帰テストを実行する。
+
 ---
 
 ## 出力パス規則
