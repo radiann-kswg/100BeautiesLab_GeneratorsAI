@@ -167,13 +167,21 @@ def export_via_canva(
     dry_run: bool = False,
     *,
     raise_on_limit: bool = False,
+    failures: list[str] | None = None,
 ) -> list[Path]:
     """生成済み画像を Canva デザイン化して書き出す。
+
+    ``failures`` を渡すと、書き出せなかった理由（HTTP の状態や例外の型と短い文）を追記する。
+    呼び出し元（パイプライン）が、Canva の仕上げを省いた理由を実行記録に残すために使う。
 
     Returns
     -------
     保存したファイルパスのリスト。
     """
+    def _fail(reason: str) -> None:
+        if failures is not None:
+            failures.append(reason[:200])
+
     token = os.environ.get("CANVA_ACCESS_TOKEN")
     fmt = (os.environ.get("CANVA_EXPORT_FORMAT", "png") or "png").lower()
 
@@ -241,12 +249,17 @@ def export_via_canva(
             if raise_on_limit:
                 raise CanvaLimitError(reason) from err
             print(f"[INFO] {reason}。Canva の仕上げを省略します。")
+            _fail(reason)
             return []
         finalize_run_logs(output_dir, status="failed", results=[], errors=[{"messages": [str(err)]}])
         print(f"[ERROR] Canva 処理に失敗: {err}")
+        # 401 はアクセストークンが無効か期限切れ（src.tools.refresh_canva_token で取り直す）
+        _fail(f"Canva の API が HTTP {err.code} を返しました"
+              + ("（アクセストークンが無効か期限切れ）" if err.code == 401 else ""))
         return []
     except Exception as err:
         print(f"[ERROR] Canva 処理に失敗: {err}")
+        _fail(f"Canva の処理に失敗しました（{type(err).__name__}）")
         finalize_run_logs(
             output_dir, status="failed",
             results=[{"status": "failed"}], errors=[{"messages": [str(err)]}],
@@ -255,6 +268,7 @@ def export_via_canva(
 
     if not urls:
         print("[WARN] 書き出しURLが空でした。")
+        _fail("Canva の書き出し URL が空でした")
         finalize_run_logs(
             output_dir, status="failed",
             results=[{"status": "failed"}], errors=[{"messages": ["empty export urls"]}],
@@ -279,6 +293,7 @@ def export_via_canva(
         except Exception as err:
             print(f"[WARN] 書き出し {i + 1} のDLに失敗: {err}")
             results.append({"index": i + 1, "status": "failed"})
+            _fail(f"Canva が書き出した画像を取得できませんでした（{type(err).__name__}）")
 
     finalize_run_logs(
         output_dir,

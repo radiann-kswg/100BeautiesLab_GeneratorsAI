@@ -128,7 +128,7 @@ def review_images(
     # 描き直しは同じ参照からの引き直しで、採用には指摘が減り、どの区分も増えないことが要る。2026-12-02〜03 の
     # 本番 8 実行では 18 回すべて不採用で、333 では Gemini が 3 回と所要時間が 177 秒から 645 秒に増えただけだった。
     # 合同は構図ごとにこの関数へ入り直すので、打ち切りは呼び出しをまたいで共有するログから引き継ぐ
-    redraw_rejected = any(entry["method"] == "redraw" and not entry["accepted"]
+    redraw_rejected = any(entry["method"] == "redraw" and not entry["accepted"] and "skipped" not in entry
                           for entry in log.get("stage5_retries", []))
     for original in images:
         report, inspection = _inspect(original, members, renders, scene, markup)
@@ -138,13 +138,21 @@ def review_images(
                                          if member.spec.get("content_policy_line")))
         # 左右の反転だけなら部分修正。ほかの指摘もあれば描き直し、残った左右の反転を採用中の清書から部分修正する。
         # 描き直しだけで終えると、ほかの指摘と一緒に出た左右の反転が残り続けた（2026-12-02 の 25 の番号）
-        methods = ["side_edit"] if len(report.side_reasons) == len(report.reasons) else ["redraw", "side_edit"]
+        other = [reason for reason in report.reasons if reason not in report.side_reasons]
+        methods = ["redraw", "side_edit"] if other else ["side_edit"]
+        # 尾の本数の指摘は結果に残すが、それだけでは描き直さない。2026-12-03 の 58 の本番実行では、検査・目隠しの
+        # 数え上げ・Tripo の 3 つが 9 本（設定は 8 本）で一致したが、描き直しても 9 本のままで不採用になった
+        subjects = tuple(inspection["members"])
+        redraw_worthy = any(not correction.tail_count_issue(reason, subjects) for reason in other)
         for method in methods if report.complete and report.reasons else []:
             if method == "side_edit" and not (report.complete and report.side_reasons):
                 continue
             issues = report.side_reasons if method == "side_edit" else report.reasons
             entry = {"from": key(kept), "method": method, "reason": issues, "accepted": False, "kept": key(kept)}
             log.setdefault("stage5_retries", []).append(entry)
+            if method == "redraw" and not redraw_worthy:
+                entry["skipped"] = "尾の本数の指摘だけのため、描き直しを省略"
+                continue
             if method == "redraw" and redraw_rejected:
                 entry["skipped"] = "この実行で先の描き直しが採用されなかったため、描き直しを省略"
                 continue

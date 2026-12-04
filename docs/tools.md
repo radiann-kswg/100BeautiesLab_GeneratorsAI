@@ -112,7 +112,8 @@ python -m src.tools.migrate_output_layout --stages-only --dry-run
 ```text
 _ideas/
 └── form_common_datasets/
-    └── Works_NumberTales.json    # ナンバーテールズ用
+    ├── Works_NumberTales.json    # ナンバーテールズ用
+    └── Works_UnauthedLogica.json # アンオースドロジカ用 (race_profiles だけ)
 ```
 
 新作品を増やすときは `Works_{作品名}.json` を 1 枚追加すればよい。
@@ -161,6 +162,29 @@ _ideas/
 }
 ```
 
+#### 種族プロファイル (`race_profiles`、2026-12-03)
+
+人型とは限らない種族の描き方を、レコードの `RaceType` ごとに宣言する（NumberTales では読まない）。
+
+```jsonc
+{
+  "race_profiles": {
+    "Automaton": {
+      "form_lock": ["..."],              // [形態固定ルール] の行をこれに置き換える
+      "negative_keywords": [],           // 体のつくりの禁止語 (既定: extra arms など)。空配列なら何も足さない
+      "preserved_traits_ja": "...",      // 状態・衣装の指定でも保つ特徴 (既定: 耳・尾・髪・瞳・番号)
+      "preserved_traits_en": "...",      // Stage 1 のプロンプト整形に渡す同じ内容の英語
+      "inspection_violations": ["..."],  // Stage 4 の検査で違反とする要素 (既定: 2本腕・2本脚を超える手足など)
+      "inspection_correction_ja": "..."  // 違反時の修正指示 (無ければ form_lock の行)
+    }
+  }
+}
+```
+
+- 書いてよいのは原作者の説明だけ。機体ごとの形・武装・番号の位置は `--design-brief` か DB の `AppearanceDetail` で渡し、ここへ書かない。
+- 宣言のある種族では、Stage 2 の `character_spec` の `violation_features` / `correction_instruction` もこれで置き換え、人型の手足の本数で検査しない（コアフォルダ形態は従来どおり）。
+- 実装: `race_profile()` / `other_work_form_lock()` / `body_negatives()` / `preserved_traits()`、検査は `db_collector._build_character_spec()`。回帰テストは `tests/test_multi_key_index.py`。
+
 ### よく触るフィールド
 
 | フィールド                       | 目的                                                             | 編集の指針                                                                 |
@@ -205,6 +229,8 @@ _ideas/
    - 収集上限は従来の `max_images=6`。モデルへ添付するときは部位図の枚数分だけ通常の参照枠を拡張する。
      部位図を全身と誤解させないよう、Gemini・Stage 2 観察・Stage 4 検査で役割を明示する。
      Gemini は公式URLのローカル対応画像を再利用し、同じ画像を二重添付しない。
+
+**AI 生成物は参照に使わない（2026-12-03）:** CreationsDB で AI 生成と指定された画像（`isAIGeneration` / `Images_AIGeneration`）は公式のデザインではないので、参照画像・Stage 2 の観察・Stage 4 の検査に渡さない。判定は上流が行い、CreationsAI が画像の項目と `image-index.json` に付ける `ai_generation: true` を読むだけにする（DB の宣言をここで読み直さない）。実装は `is_ai_generated_image()`（`collect_reference_images()` の候補判定）と `_strip_ai_excluded()`（読み込み時に画像の項目から外す）。印が無い画像は AI 生成物として扱わない。回帰テストは `tests/test_costume_filter.py`。
 
 `tests/test_detail_references.py` は93の番号字形、28の複数部位図、髪飾り・紋章、形態分離、
 Stage 2/4、Gemini/OpenAI の送信画像バイト、合同分割CLIを API 課金なしで確認する。

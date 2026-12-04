@@ -21,7 +21,7 @@ MCP (Adobe / Canva) との連携は [`usage-mcp-canva-adobe.md`](usage-mcp-canva
 | Stage 2 | キャラクター選定 + 創作 DB から原典画像・特徴を取得 | manifest.jsonl + 参照画像索引 |
 | Stage 3 | ラフ生成 (単体: **5 案** / 合同: キャラ別 **3 枚×N 人** + **全体構図ラフ 2 枚**) | Adobe 非 Firefly (構図ガイド) + Gemini Imagen |
 | Stage 4 | 違反特徴の除去 + 構図修正 (単体・合同ともキャラ別に実行。体数が 1 体でない、同じ番号・ラベルが重複している場合も指摘する) | OpenAI Vision (違反分析) + Gemini i2i (修正適用) |
-| Stage 5 | 完成画像（単体 **3 枚**、合同 **最大 2 枚**）を生成し、人物ごとに検査する。指摘があれば画像ごとに 1 回描き直し、左右の反転が残れば左右だけを 1 回部分修正する。描き直しが 1 回採用されなかった実行では、残りの清書を描き直さない。採用した清書を Canva に渡す | Gemini (マルチ参照合成) + OpenAI Vision + Canva Connect API |
+| Stage 5 | 完成画像（単体 **3 枚**、合同 **最大 2 枚**）を生成し、人物ごとに検査する。指摘があれば画像ごとに 1 回描き直し、左右の反転が残れば左右だけを 1 回部分修正する。描き直しが 1 回採用されなかった実行では、残りの清書を描き直さない。尾の本数の指摘だけの清書は描き直さず、指摘を記録に残す。採用した清書を Canva に渡す | Gemini (マルチ参照合成) + OpenAI Vision + Canva Connect API |
 
 ```bash
 # 基本実行（キャラクター番号直接指定・シーンは自動生成）
@@ -61,6 +61,7 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 | `--costume TEXT` | `""` | 衣装の指定。DB にある衣装の名前 (例: `miko`) ならその衣装の項目を描き、それ以外の文 (例: `"黒いワンピース姿の差分"`) は Stage 1 でデフォルト衣装を上書きする衣装差分になる。不変特徴（耳・尻尾・髪色・瞳色）は維持される |
 | `--state TEXT` | `""` | 状態の指定。DB にある状態の名前 (例: `afterChanged`, `beasted`) ならその状態の項目を描き、それ以外の文は体型と着用物だけを変える指定になる（下の「状態と衣装の指定」） |
 | `--states A;B` | `""` | `--nums` の各キャラクターの状態（`--nums` と同じ順に `;` 区切り。空欄は既定） |
+| `--design-brief TEXT\|FILE` | `""` | 作者指定の設計メモ（文、または UTF-8 のテキストファイルのパス。4000 字まで）。単体生成だけで使える。DB に外見の記述や設定画がまだ無いキャラクターを、その実行のあいだだけ文章で指定する。プロンプト・Stage 2 の観察・Stage 4 の検査に `[作者指定の設計メモ]` として同じ文面を渡し、リポジトリや DB には保存しない。コネクタでは `numbertales_generate_character` の `design_brief`（文だけ。ファイルのパスは受け付けない） |
 | `--correction-mode` | `t2i` | Stage 4 重度違反時の対処モード。`t2i`: Stage 4 内で T2I 再生成 / `stage3`: Stage 3 に差し戻してラフを再生成 |
 | `--iterate-from PATH` | None | 前回生成画像を起点に Stage 3 を **i2i モード**で実行。Stage 4/5 は通常通り走る。詳細は [`usage-iterate.md`](usage-iterate.md) |
 | `--revisions TEXT` | None | 修正指示（`; `/改行区切り）。`--iterate-from` と組み合わせて使用 |
@@ -89,6 +90,8 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 - NumberTales 以外の作品はコアフォルダ形態を持たないため、`--form` の指定にかかわらず `humanoid` として扱う。プロンプトからコアフォルダ・私服の区別などの固定文言を外し、作品名も切り替える。
 - AIHints を持たない作品では、`AppearanceDetail` の文面を外見の正典として Stage 2 の観察へ進む（NumberTales は従来どおり AIHints が正典で、無ければ確認待ち）。バッチの `skip_no_hints` も同じ基準で判定する。
 - `Formation` が形態名でない項目（豹変系女子の `beforeChange` / `afterChanged`、獣爾騎兵の `normal` / `beasted`）は作品内の状態として扱う。`beforeChange` と `normal` は通常の項目、それ以外は「別状態だけの特徴。シーンがこの状態を指定した場合だけ描く」と付けて `[DB部位別仕様]` に残す。
+- インデックスが複数キーで、先頭の値だけでは一意にならない作品（アンオースドロジカ `#DB_PrimaryMobs` の `Logic.LogicSeries` `74x` と `Logic.Num` `181`）は、先頭のレコード以外をバッジ（`74x181`）で指す。`74x` だけを渡すと先頭のレコードになる。
+- 人型とは限らない種族（アンオースドロジカのオートマトンなど）は、作品別の形態共通データセットの `race_profiles.<RaceType>`（[`tools.md`](tools.md) の 3 章）で `[形態固定ルール]`・体のつくりの禁止語・保つ特徴を置き換える。宣言の無い作品・種族は従来の人型の規則のまま。
 - 出力フォルダーは `…_{provider}_humanoid_num{識別子}`（例: `…_pipeline_humanoid_numMouse`）。作品キーは `run_meta.json` に残る。
 - 対象外: `--natural` / `--story` での他作品の名前解決、作品をまたぐ合同生成（`--nums` は 1 作品）、豹変後の姿を選ぶ専用オプション、SDXL（NumberTales 用 LoRA）。
 
@@ -204,7 +207,7 @@ python -m src.pipeline.text_pipeline --badge 57 --mode caption \
 > Stage 4 では同じ画像で1回だけ聞き直せます。出力上限に達した場合は500から1500トークンに広げ、検査を拒否された場合は創作イラストの品質検査であることを補足します。
 > `--correction-mode stage3` では形状の重い誤りがあるラフを再生成し、再検査に合格した代替画像を清書候補にします。左右だけの誤りは部分修正し、構図が保たれたか比較します。修正に失敗したラフは差し戻し、候補は検査済みで指摘の少ない順に選びます。分割 CLI は差し戻しが残った人物の `stage4` を再実行できます。
 >
-> Stage 5 は、公式設定画と Stage 4 の残存指摘を利用します。清書の作風と配色は公式画像から取ります。清書はラフの線と塗りを写すため（2026-12-02 に本番を GPT で見比べた結果）、Stage 4 のラフ候補を人物ごとにまとめて公式画像と比べ、作風を採点します（VisionReview の `beauty_review.style`。点は人物の描き方だけ）。3 点以上のラフ（合同は単体レンダー）は色付きのまま描き込みも渡し、2 点以下は色を抜いた白黒にして形・構図・ポーズだけを渡します。採点できなければ色付きで渡します。構図ガイドは採点せず白黒です。採点は `stage5_final/synth/style_gate.json`（合同は `stage5_final/style_gate.json`）と、`pipeline_summary.json`・コネクタの結果・`numbertales_get_run_logs` の `style_gate` に残します。ラフの選択は Stage 4 の並びのままで、作風の点では並べ替えません。単体は白黒のラフを公式参照の後ろに、合同は各キャラクターの公式の全体図をレンダーの後ろに添付します。合同では人物ごとの検査に加えて識別要素の取り違えと配色を見ます。配色は検査を通った単体レンダーを使い、人物別に不足する場合は該当形態の公式設定画を使います。描き直しは検査が完了し、全体の指摘が減り、人物ごとに各種類の指摘が増えた箇所がない場合に採用します。描き直しが 1 回採用されなかったら、同じ実行の残りの清書は描き直さず、指摘を記録に残します（左右の部分修正は続けます。2026-12-02〜03 の本番 8 実行では描き直し 18 回がすべて不採用で、Gemini の呼び出しと所要時間だけが増えていました）。指摘が左右の反転だけなら部分修正だけを、ほかの指摘もあれば描き直しのあとに、採用中の清書に残った左右の反転を部分修正します。部分修正は、位置と文字の向きが正しく構図も保たれたものを採用します。清書の参照にする Stage 4 のラフは、左右の反転が残るものを後ろへ回し、そのうえで指摘の少ない順に選びます（左右の反転はラフから清書へ写り、描き直しで直りにくいため）。[出力とログ](output-and-logs.md#6-パイプライン固有のディレクトリ構造)
+> Stage 5 は、公式設定画と Stage 4 の残存指摘を利用します。清書の作風と配色は公式画像から取ります。清書はラフの線と塗りを写すため（2026-12-02 に本番を GPT で見比べた結果）、Stage 4 のラフ候補を人物ごとにまとめて公式画像と比べ、作風を採点します（VisionReview の `beauty_review.style`。点は人物の描き方だけ）。3 点以上のラフ（合同は単体レンダー）は色付きのまま描き込みも渡し、2 点以下は色を抜いた白黒にして形・構図・ポーズだけを渡します。採点できなければ色付きで渡します。構図ガイドは採点せず白黒です。採点は `stage5_final/synth/style_gate.json`（合同は `stage5_final/style_gate.json`）と、`pipeline_summary.json`・コネクタの結果・`numbertales_get_run_logs` の `style_gate` に残します。ラフの選択は Stage 4 の並びのままで、作風の点では並べ替えません。単体は白黒のラフを公式参照の後ろに、合同は各キャラクターの公式の全体図をレンダーの後ろに添付します。合同では人物ごとの検査に加えて識別要素の取り違えと配色を見ます。配色は検査を通った単体レンダーを使い、人物別に不足する場合は該当形態の公式設定画を使います。描き直しは検査が完了し、全体の指摘が減り、人物ごとに各種類の指摘が増えた箇所がない場合に採用します。描き直しが 1 回採用されなかったら、同じ実行の残りの清書は描き直さず、指摘を記録に残します（左右の部分修正は続けます。2026-12-02〜03 の本番 8 実行では描き直し 18 回がすべて不採用で、Gemini の呼び出しと所要時間だけが増えていました）。尾の本数の指摘は記録に残しますが、それだけでは描き直しません（ほかの指摘で描き直すときは、尾の本数の指摘も一緒に渡します。2026-12-03 の 58 の本番実行では、検査・目隠しの数え上げ・Tripo が 9 本で一致し、描き直しても 9 本のままでした。尾の色・形・配置の指摘、区分が体数・番号などの指摘、本数と一緒に色・形や尾以外の部位・小物（耳・髪・手指・翼・首輪・番号など）を述べた指摘は本数の指摘に数えず、描き直しの対象に残します。本数の指摘に数えるのは、どの句も、尾・本数・束構成・正典や検査対象・上中下段・数（「9 本」「2 束」）に過不足の言い回し（「しかない」「足りない」「多い」「一致しない」など）がこの順で続く決まった形で書かれた指摘だけです。「ベルトが 1 本余分」「ひもが 1 本多い」「1 本だけたれている」「9 本とも上段ではなく下段に描かれている」「上段の 1 本が下段にある」のように、この形に合わない句が 1 つでもあれば描き直しの対象に残します）。指摘が左右の反転だけなら部分修正だけを、ほかの指摘もあれば描き直しのあとに、採用中の清書に残った左右の反転を部分修正します。部分修正は、位置と文字の向きが正しく構図も保たれたものを採用します。清書の参照にする Stage 4 のラフは、左右の反転が残るものを後ろへ回し、そのうえで指摘の少ない順に選びます（左右の反転はラフから清書へ写り、描き直しで直りにくいため）。[出力とログ](output-and-logs.md#6-パイプライン固有のディレクトリ構造)
 
 ---
 
@@ -395,7 +398,7 @@ python -m src.adobe.image_ops --badge 57 --form corefolder \
 python -m src.adobe.generate --badge 57 --form corefolder --count 1 --dry-run
 ```
 
-通常の単体・合同では清書を標準でCanvaに書き出す。認証未設定またはHTTP 402・429の利用制限時は元の清書を返す。今回だけ省くには `--skip-canva` を使う。分割CLIの `stage5` も `--skip-canva` と `--no-tripo-check` を受け付ける。
+通常の単体・合同では清書を標準でCanvaに書き出す。認証未設定、HTTP 402・429の利用制限、書き出しの失敗（アクセストークンの期限切れなど）では元の清書を返し、理由を `pipeline_summary.json` の `stage5_canva_skipped` に残す。今回だけ省くには `--skip-canva` を使う。分割CLIの `stage5` も `--skip-canva` と `--no-tripo-check` を受け付ける。
 
 ### 3-5-2. Canva — `src.canva.generate` (デザイン化・書き出し)
 
@@ -545,13 +548,14 @@ python -m src.batch_generate --nums 15,22,49,57 --forms both --provider both --s
 | 0    | **`[画像内テキスト規則]`**             | 資料の説明文・注釈・署名は禁止。公式番号・紋章・衣装文字は例外として字形と指定位置を再現し、汎用フォントへ置換しない | (固定文、`build_gemini_prompt` 先頭 + `gemini/generate.py` 末尾サフィックスで二重適用) |
 | 1    | 導入文                                                | 「このキャラクターを描いてください」「同じキャラクターを別ポーズで〜」                                        | (固定文)                                                                       |
 | 1.4  | `[入力画像の扱い]` (入力画像があるときのみ) | 依頼者が渡した画像の役割ごとの使い方。外見は公式の参照画像と設定資料を正とする。詳細は [`usage-iterate.md`](usage-iterate.md) | `--images` |
+| 1.6  | `[作者指定の設計メモ]` (`--design-brief` 指定時のみ) | 原作者がその実行のために書いた設計メモ。DB の外見記述が無い部分は、これを外見の正典とする。書かれていない名前・文字・紋章は足さない。`[DB部位別仕様]` の直前に置き、Stage 2 の観察と Stage 4 の検査にも同じ文面を渡す | `--design-brief` |
 | 1.5  | `[修正指示]` (i2i 時のみ)                             | iterate-from の修正項目を最優先で適用させる。詳細は [`usage-iterate.md`](usage-iterate.md)                    | `--revisions`                                                                  |
 | 2    | `[参照画像]` / `[参照画像URL]` / `[参照画像ローカル]` | URL とローカル添付の存在告知 (尾構造参考画像 `images.tails_unit` も含む。humanoid は全体図の枠、corefolder は 2026-11-22 から部位図の枠で渡す)                       | `ai_hints.*.reference_images`, レコード `images`（`concept`/`corefolder`/`humanoid`/`arts`/`design_alt`/`catalog`/`tails_unit`）および `AppearanceDetail[].img_PNGName` |
 | 2.5  | `[参照N｜役割]` (API 送信時・各画像の直前)             | 添付画像ごとに「起点画像（前回生成）」「下絵・ラフ」「公式原典」の役割ラベルをテキストパートとして挟む。原典以外の配色・崩れ・蛇足を引き継がせないための明示。Stage 5 の清書では、白黒で渡したラフ・レンダー・構図ガイドを「白黒」と明記し、色付きで渡したものには描き込みを借りる旨を書き、合同では各キャラクターの「公式画像: 作風・線・塗り・配色の正典」を添える | `gemini/generate.py` の `REF_LABEL_*` / `extra_ref_label` (プロンプト本文ではなく `contents` に差し込む) |
 | 3    | `[素体特徴]`                                          | 不変特徴 (耳・尻尾・髪色・瞳色)                                                                               | `ai_hints.common.immutable_traits` / `identity_tags`                           |
 | 4    | `[今回の姿]`                                          | 現在形態のタグ（未収録時のみ旧自然文記述） | `ai_hints.forms.{form}.ai_tags` → `natural_language_description` |
 | 5    | **`[番号印字仕様 (必須・最優先)]`**                   | 番号の位置・個数・色・原典の字形（線幅・間隔・切れ目・装飾）を保持。NumberTales のみ（他作品は出さない）。`Num` が数字だけでないレコード（`2-alt` など）では、識別子を番号として渡さず、「表記は原典指定のとおり。識別子は描かない」と指定する。番号の表示箇所が原典で別の形態にだけある子（58・85・333。番号が人型の衣装にだけ付く）は、その形態では「番号を描かない」と指定し、`[形態固定ルール]` と Stage 4 の維持項目からも番号を外す。原典が「この形態では番号の印字なし」と宣言している子（29・58・85・92・333 のコアフォルダ。位置・色・表記を持たない NumberMark の行）も同じ扱い | AppearanceDetail の NumberMark / identity_tags / immutable_traits / ai_tags（未収録時は outfit_features / silhouette_notes）から抽出 |
-| 6    | `[形態固定ルール]`                                    | 形態固有の immutable_constraints / 形態共通データセット (`required_shape_keywords[]`)                         | `Works_NumberTales.json` + `ai_hints.forms.{form}.immutable_constraints`       |
+| 6    | `[形態固定ルール]`                                    | 形態固有の immutable_constraints / 形態共通データセット (`required_shape_keywords[]`)。NumberTales 以外は共通の文言で、`race_profiles.<RaceType>.form_lock` があればそれに置き換える | `Works_NumberTales.json` + `ai_hints.forms.{form}.immutable_constraints` / `Works_{Work}.json` の `race_profiles` |
 | 6.8  | **`[配色仕様 (DB実測値・遵守すること)]`**             | 作者が設定画に描いたカラーチップ由来の HEX を Role (主色/補助色/差し色/副色) 別に列挙し、`AppliesTo` の適用部位を併記 (例: `- 主色 #E8F152 : arm, foot`)。参照画像と矛盾して見える場合は参照画像を優先させる | `db_record.ColorPalette` / `data.ColorPalette`（不在時は `ai_hints.common.palette_priority` へフォールバック） |
 | 7    | `[現在形態の重点要素]`                                | `ai_tags` 未収録時のみ旧 `outfit_features` / `silhouette_notes` を提示 | `ai_hints.forms.{form}.outfit_features` / `silhouette_notes` |
 | 8    | `[禁止語]` / negative                                 | 形態共通データセットの `disallow_cross_form_keywords[]` + `negative_keywords`                                 | `Works_NumberTales.json` + `ai_hints.forms.{form}.negative_keywords`           |

@@ -82,6 +82,58 @@ def _identity_tags(record: dict, form: str, limit: int = 8) -> str:
 _SIDE_PREFIXES = (*laterality.PREFIXES, "左右:", "左右：")
 _NON_SHAPE_PREFIXES = (*_SIDE_PREFIXES, "左右：", "配色", "重複", "蛇足", "禁止事項", "番号")
 
+# 尾の本数の食い違いを述べた指摘。当てるのは「尾の本数」、数に続く過不足（「1 本足りない」「3 本しかない」）、
+# 原典の本数で言い切った比較（「設定は 8 本」）だけ。色・形・装飾の指摘（「尾の先端が 1 本しかオレンジでない」
+# 「尾の丸みが足りない」「正典は 8 本とも白」）と、本数は合っていると述べた指摘は当てない。
+# 当て損ねても従来どおり描き直すだけなので、迷う書き方は当てない側に倒す。
+_TAIL_COUNT_RE = re.compile(
+    r"(?:尾|しっぽ)(?:"
+    r"[のは:：\s]{0,3}本数"
+    r"|[^。]*?\d+\s*本\s*(?:しか\s*(?:ない|無い|なく|見え|描かれ|確認でき)|足りな|不足|余分|多い|少ない)"
+    r"|[^。]*?(?:設定|原典|正典|公式)[^。、]*?\d+\s*本\s*(?:だが|ですが|なのに|に対し|のところ|のはず|[。、）)]|$)"
+    r")")
+# 本数だけの指摘と数えるのは、どの句も下の決まった並び（尾 → 正典/検査対象 → 段 → 数 → 過不足の述語）で
+# 書かれている指摘だけ。各要素は省けるが、順番は入れ替えられず、段は 1 句に 1 つ、数のあとに続けられるのは
+# 数と述語だけ。許す形を並べる方式なので、色・形・配置の話（「1 本だけたれている」「9 本とも上段ではなく
+# 下段に描かれている」「上段の 1 本が下段にある」）、本数は合っているという話、尾以外の物（「ベルトが 1 本余分」
+# 「ひもが 1 本多い」）、区分が体数・番号などの指摘は、どれもこの形に合わず False になる
+_CLAUSE_SPLIT_RE = re.compile(r"[。、，,；;\n（）()]")
+_COUNT_WORD_RE = re.compile(r"\d[本束]|本数")
+_ID_PREFIX_RE = re.compile(r"^#[0-9A-Za-z_-]+\s*[:：]\s*")
+_COUNT_QTY = r"(?:合計|計|全部で)?\d+[本束]"
+_COUNT_CLAUSE_RE = re.compile(
+    r"(?:(?:(?:この|その)?(?:尾|尻尾|しっぽ)(?:の本数(?:と束の?構成)?)?|本数)(?:は|が|[:：])?)?"
+    r"(?:(?:正典|原典|設定|公式(?:設定|資料)?|検査対象|清書|生成画像|画像|実際)(?:には|では|より|は|の|に|と)?)?"
+    r"(?:(?:上段|中段|下段)(?:には|は|が|に|の)?)?"
+    rf"(?:{_COUNT_QTY}(?:(?:で|の|と|より)?{_COUNT_QTY})*(?:で|と|より|が|は)?)?"
+    r"(?:しか(?:ない|無い|なく|ありません|見えない|見えず|描かれていない|描かれておらず|確認できない|確認できず)"
+    r"|足りない|足りず|足りません|不足(?:している|しており|です)?|余分|多い|多く|少ない|少なく"
+    r"|ある|あり|あります|描かれている|描かれており|見える"
+    r"|違う|違っている|異なる|異なっている"
+    r"|合っていない|合っていません|合っておらず"
+    r"|一致しない|一致しません|一致していない|一致していません|一致しておらず"
+    r"|(?:どおり|通り)では(?:ない|ありません))?"
+    r"(?:が|だが|ですが|です|だ|のに)?")
+
+
+def tail_count_issue(issue: str, subjects: tuple[str, ...] = ()) -> bool:
+    """尾の本数だけを述べた指摘なら True。清書の検査では結果に残し、これだけでは描き直さない（final_review.review_images）。
+
+    subjects は指摘の先頭に付く人物名（「58(イソヤ): 」）。判定の前に外す。
+    当て損ねても従来どおり描き直すだけなので、決まった形に合わない句が 1 つでもあれば False に倒す。
+    """
+    text = str(issue)
+    for subject in subjects:
+        if subject and text.startswith(f"{subject}: "):
+            text = text[len(subject) + 2:]
+            break
+    text = _ID_PREFIX_RE.sub("", text)
+    clauses = [re.sub(r"\s+", "", clause) for clause in _CLAUSE_SPLIT_RE.split(text)]
+    clauses = [clause for clause in clauses if clause]
+    if not all(_COUNT_WORD_RE.search(clause) and _COUNT_CLAUSE_RE.fullmatch(clause) for clause in clauses):
+        return False
+    return bool(_TAIL_COUNT_RE.search(text))
+
 
 def inspection_model() -> str:
     return os.environ.get("GENERATORS_VISION_MODEL") or "gpt-6.2-sol"

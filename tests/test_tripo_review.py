@@ -96,6 +96,50 @@ def test_canva_limit_preserves_every_remaining_original(monkeypatch, tmp_path):
     assert export.call_count == 2
 
 
+@pytest.mark.parametrize("case, expected", [
+    ("by_request", []),
+    ("no_token", ["CANVA_ACCESS_TOKEN が未設定のため、清書 2 枚は Canva で仕上げていません"]),
+    ("limit", ["1 枚目: 429。この清書から後ろの 2 枚は元画像のまま"]),
+    ("failed", ["1 枚目: HTTP 401。元画像のまま", "2 枚目: HTTP 401。元画像のまま"]),
+])
+def test_canva_records_why_a_requested_finish_was_left_out(monkeypatch, tmp_path, case, expected):
+    # 2026-12-03 の 58 の本番実行で、仕上げを依頼したのに書き出しが 0 枚になり、理由が記録に無かった
+    from src.canva.generate import CanvaLimitError
+    from src.pipeline import final_generator
+
+    def export(cast, src, stage_dir, work_key, index, failures):
+        if case == "limit":
+            raise CanvaLimitError("429")
+        failures.extend(["HTTP 401", "HTTP 401"])
+        return []
+
+    monkeypatch.setattr(final_generator, "_export_canva", export)
+    if case == "no_token":
+        monkeypatch.delenv("CANVA_ACCESS_TOKEN", raising=False)
+    else:
+        monkeypatch.setenv("CANVA_ACCESS_TOKEN", "test-only")
+    log = {}
+    result = final_generator.finish_canva(["one", "two"], [({}, "corefolder")], tmp_path, "test",
+                                          case == "by_request", log)
+    assert result == {"synth": ["one", "two"], "canva": [], "all": ["one", "two"]}
+    assert log.get("stage5_canva_skipped", []) == expected
+
+
+def test_canva_export_reports_a_rejected_token(monkeypatch, tmp_path):
+    import urllib.error
+    from src.canva import generate
+
+    monkeypatch.setenv("CANVA_ACCESS_TOKEN", "test-only")
+    image = tmp_path / "final.png"
+    Image.new("RGB", (8, 8)).save(image)
+    rejected = urllib.error.HTTPError("https://example.invalid", 401, "Unauthorized", {}, None)
+    monkeypatch.setattr(generate, "_upload_asset", Mock(side_effect=rejected))
+    failures = []
+    assert generate.export_via_canva(num=57, out_dir=str(tmp_path / "out"), from_image=str(image),
+                                     failures=failures) == []
+    assert failures == ["Canva の API が HTTP 401 を返しました（アクセストークンが無効か期限切れ）"]
+
+
 def test_joint_canva_title_names_both_characters(monkeypatch, tmp_path):
     from src.pipeline import final_generator
     from src.utils.dataset import find_character, extract_char_name
