@@ -340,6 +340,8 @@ def test_joint_check_has_room_to_answer_and_records_why_it_failed(tmp_path, monk
         raise ValueError("合同検査の応答が未完了です (length)")
 
     monkeypatch.setattr(cg, "_ask_openai_json", ask)
+    # キーが無い環境では検査そのものを省くので、ダミーのキーを置いて検査の経路を通す
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     result = cg.check_joint_identity_mixing(image, characters)
     assert limits == [1500]
     assert result["skipped"] and "length" in result["error"]
