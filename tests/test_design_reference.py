@@ -110,7 +110,7 @@ def test_multi_character_prompt_uses_record_num_for_form_and_part_spec(monkeypat
     }
     monkeypatch.setattr(ip, "record_num", lambda value: "Mouse")
     prompt = ip._build_multi_char_composition_prompt(
-        [record], {"Mouse": "humanoid"}, "scene",
+        [record], ["humanoid"], "scene",
     )
     assert "- #Mouse: humanoid 形態" in prompt
     assert "#Mouse の部位仕様" in prompt

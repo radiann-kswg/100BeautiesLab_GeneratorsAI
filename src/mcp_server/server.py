@@ -213,7 +213,10 @@ class GenerateCharacterInput(_GenerateInput):
 class GenerateJointInput(_GenerateInput):
     """合同生成（複数キャラを 1 枚に）の入力。"""
 
-    nums: list[Union[int, str]] = Field(..., description="キャラクターのバッジ/番号のリスト (DB の Num_Badge, 例: [25, 57] / ['25', '2B'])", min_length=2, max_length=6)
+    nums: list[Union[int, str]] = Field(
+        ..., description="キャラクターのバッジ/番号のリスト。作品をまたぐ場合は全員に作品コードを付ける (例: ['NTS-78', 'SCG-NNE'])",
+        min_length=2, max_length=6,
+    )
     forms: Optional[list[str]] = Field(
         default=None,
         description=(
@@ -239,14 +242,21 @@ class GenerateJointInput(_GenerateInput):
     )
     skip_canva: bool = Field(default=False, description="True で Stage 5 をスキップ")
     correction_mode: CorrectionMode = Field(default=CorrectionMode.T2I, description="重度違反時の対処モード")
-    work_key: str = Field(default=DEFAULT_WORK_KEY, description="作品キー", max_length=100)
+    work_key: str = Field(
+        default=DEFAULT_WORK_KEY,
+        description="作品コードのないバッジを解決する既定の作品キー。先頭のバッジに作品コードがあれば、その作品を既定にする。",
+        max_length=100,
+    )
     images: list[InputImage] = Field(default_factory=list, max_length=6, description=_IMAGES_DESCRIPTION)
     dry_run: bool = Field(default=False, description=_DRY_RUN_DESCRIPTION)
 
     @field_validator("nums")
     @classmethod
     def _validate_nums(cls, v: list[Union[int, str]]) -> list[Union[int, str]]:
-        v = [resolve_badge(n) for n in v]
+        # 文字列のバッジは作品が確定してから解決する。0 / 00 / 000 の表記も保つ。
+        v = [n.strip() if isinstance(n, str) else n for n in v]
+        v = [int(n) if isinstance(n, str) and n.isascii() and n.isdecimal() and not n.startswith("0") else n
+             for n in v]
         for n in v:
             if isinstance(n, int) and n < 1:
                 raise ValueError(f"整数キャラクター番号は 1 以上です: {n}")
@@ -652,14 +662,14 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
     },
 )
 async def numbertales_generate_joint(params: GenerateJointInput) -> str:
-    """複数のナンバーテールズを 1 枚に合同生成する（非同期ジョブ）。
+    """百花繚乱研究所の複数キャラクターを 1 枚に合同生成する（非同期ジョブ）。
 
     Stage 3-4 をキャラ別に実行し、Stage 5 で全員を 1 枚に合成する。
     完成画像のリンクは numbertales_job_status で取得すること。
 
     Args:
         params (GenerateJointInput):
-            - nums (list[int | str]): キャラクター番号のリスト（2-6 体）。
+            - nums (list[int | str]): キャラクター番号のリスト（2-6 体）。異作品は ["NTS-78", "SCG-NNE"] のように指定。
               整数 (例: [25, 57]) または文字列 ID (例: ["2-alt", 25]) を混在可。
               **「2-alt」のような alt キャラは必ず文字列で渡すこと。整数 2 は別キャラ (ツグ) にマッチする。**
             - form (Form), scene/style/composition/background (str)
@@ -669,9 +679,13 @@ async def numbertales_generate_joint(params: GenerateJointInput) -> str:
         str: JSON 文字列 {"job_id", "status": "pending", "kind", "message"}
     """
     p = params
+    fallback_form = p.form.value
+    if p.forms and "form" not in p.model_fields_set:
+        # 部分的な forms を送った既存のクライアントは、先頭の指定を残りにも使う。
+        fallback_form = p.forms[0].strip().lower() or fallback_form
     if p.dry_run:
         return await _dry_run(
-            nums=list(p.nums), forms=[f.lower() for f in p.forms] if p.forms else [p.form.value] * len(p.nums),
+            nums=list(p.nums), forms=p.forms, form=fallback_form,
             work_key=p.work_key, scene=p.scene, style=p.style, composition=p.composition,
             background=p.background, costume=p.costume, states=list(p.states),
             field_overrides=p.field_overrides, images=_images(p), skip_canva=p.skip_canva, tripo_check=p.tripo_check, permits=list(p.permits))
@@ -680,11 +694,10 @@ async def numbertales_generate_joint(params: GenerateJointInput) -> str:
     def _job() -> dict[str, Any]:
         from src.pipeline.image_pipeline import run_combined_pipeline
 
-        resolved_forms = [f.lower() for f in p.forms] if p.forms else None
         result = run_combined_pipeline(
             nums=list(p.nums),
-            forms=resolved_forms,
-            form=resolved_forms[0] if resolved_forms else p.form.value,
+            forms=p.forms,
+            form=fallback_form,
             work_key=p.work_key,
             scene=p.scene,
             style=p.style,
@@ -775,6 +788,7 @@ async def numbertales_generate_from_natural(params: GenerateFromNaturalInput) ->
                 forms=nat_forms,
                 form=nat_forms[0],
                 work_key=char_params[0].get("work_key", DEFAULT_WORK_KEY),
+                work_keys=[cp.get("work_key", DEFAULT_WORK_KEY) for cp in char_params],
                 scene=char_params[0].get("scene", ""),
                 style=char_params[0].get("style", ""),
                 composition=char_params[0].get("composition", ""),

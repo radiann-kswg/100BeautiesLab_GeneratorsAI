@@ -1,5 +1,7 @@
 """NumberTales 以外の作品 (獣爾騎兵・豹変系女子) をバッジで指定して生成経路へ通す回帰テスト (課金なし)。"""
+import asyncio
 import json
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +15,11 @@ from src.utils.dataset import (
 from src.utils.paths import build_run_output_dir
 
 _NTS, _SAR, _SCG = "#Works_NumberTales", "#Works_ShauErRiders", "#Works_SinisterChangingGirls"
+_JOINT_SCENE = "月明かりの下でタロットカードをめくる"
+_JOINT_CAST = [
+    ("NTS-78", 78, "corefolder", _NTS, "char_NTS-078"),
+    ("SCG-NNE", "NNE", "humanoid", _SCG, "char_SCG-NNE"),
+]
 
 
 def _manifest_ready() -> bool:
@@ -125,8 +132,6 @@ def test_stage2_uses_appearance_detail_as_canon_only_for_works_without_ai_hints(
 
 def test_pipeline_carries_an_other_work_badge_through_the_stages(tmp_path, monkeypatch):
     """作品コード付きのバッジ 1 語で、Stage 1〜3 の入口まで作品・識別子・形態が揃って届く (API は偽物)。"""
-    from pathlib import Path
-
     from src.pipeline import image_pipeline as ip
 
     monkeypatch.setattr(dr, "_observe", lambda prompt, refs: {
@@ -148,6 +153,159 @@ def test_pipeline_carries_an_other_work_badge_through_the_stages(tmp_path, monke
     assert run_dir.name.endswith("_pipeline_humanoid_numMouse")
     summary = json.loads((run_dir / "stage2_db" / "db_summary.json").read_text(encoding="utf-8"))
     assert (summary["num"], summary["num_badge"], summary["form"]) == ("Mouse", "EZ1", "humanoid")
+
+
+@pytest.fixture
+def joint_without_apis(monkeypatch):
+    from src.gemini import generate
+    from src.pipeline import image_pipeline, stage_cli
+
+    monkeypatch.setenv("GEMINI_INTER_CHAR_SLEEP", "0")
+    monkeypatch.setenv("GEMINI_IMAGE_SLEEP", "0")
+    monkeypatch.setattr(dr, "_observe", lambda prompt, refs: {
+        "observations": ["公式の外見"], "unknowns": [], "conflicts": [], "sources": ["official.png"]})
+
+    def refine(record, form, **kwargs):
+        return {"base_gemini": f"{record['work_key']} / {form}"}
+
+    monkeypatch.setattr(image_pipeline, "refine_prompt_dual", refine)
+    monkeypatch.setattr(stage_cli, "refine_prompt_dual", refine)
+    rough_calls = []
+    correction_calls = []
+
+    def rough(**kwargs):
+        out_dir = Path(kwargs["out_dir"])
+        rough_calls.append((
+            kwargs["num"], kwargs["form"], kwargs["work_key"], out_dir.parent.name,
+        ))
+        return [out_dir / "rough.png"]
+
+    def correct(record, form, *, char_spec, pipeline_dir, work_key, **kwargs):
+        assert (char_spec["char_num"], char_spec["form"]) == (record_num(record), form)
+        correction_calls.append((record_num(record), form, work_key, pipeline_dir.name))
+        return {"all": []}  # 清書候補を返さず Stage 4 で止める
+
+    monkeypatch.setattr(generate, "generate_image", rough)
+    monkeypatch.setattr(image_pipeline, "correct_rough_images", correct)
+    monkeypatch.setattr(image_pipeline, "_compose_multi_char", lambda *args, **kwargs: [])
+    return rough_calls, correction_calls
+
+
+@pytest.mark.parametrize("cast, explicit_forms", [
+    (_JOINT_CAST, True), (_JOINT_CAST[::-1], False),
+], ids=["nts-first-explicit-forms", "scg-first-default-forms"])
+def test_joint_mcp_dry_run_uses_each_badges_work(cast, explicit_forms):
+    pytest.importorskip("mcp")
+    from src.mcp_server import server
+
+    params = server.GenerateJointInput(
+        nums=[char[0] for char in cast], forms=[char[2] for char in cast] if explicit_forms else None,
+        scene=_JOINT_SCENE, dry_run=True,
+    )
+    plan = json.loads(asyncio.run(server.numbertales_generate_joint(params)))
+
+    assert plan["status"] == "dry_run", plan.get("message")
+    assert plan["scene"] == _JOINT_SCENE
+    assert [(c["num"], c["form"], c["work_key"]) for c in plan["characters"]] == [
+        (num, form, work) for _, num, form, work, _ in cast
+    ]
+    for char, (badge, *_) in zip(plan["characters"], cast):
+        assert f"cnsp_img{badge}.png" in char["official_references"]
+
+
+def test_joint_dry_run_retains_first_badges_work_for_bare_badges():
+    from src.pipeline.image_pipeline import plan_pipeline
+
+    plan = plan_pipeline(["SAR-EZ1", "EZ4"], scene=_JOINT_SCENE)
+    assert plan["work_key"] == _SAR
+    assert [(c["num"], c["form"]) for c in plan["characters"]] == [("Mouse", "humanoid"), ("Rabbit", "humanoid")]
+
+
+def test_joint_mcp_dry_run_retains_legacy_form_fallback_for_short_list():
+    pytest.importorskip("mcp")
+    from src.mcp_server import server
+
+    params = server.GenerateJointInput(nums=[25, 57], forms=["humanoid"], dry_run=True, scene=_JOINT_SCENE)
+    plan = json.loads(asyncio.run(server.numbertales_generate_joint(params)))
+
+    assert plan["status"] == "dry_run", plan.get("message")
+    assert [c["form"] for c in plan["characters"]] == ["humanoid", "humanoid"]
+
+
+def _assert_stage2_summaries(run_dir, cast):
+    for _, num, form, work, char_dir in cast:
+        stage2 = run_dir / char_dir / "stage2_db"
+        summary = json.loads((stage2 / "db_summary.json").read_text(encoding="utf-8"))
+        assert (summary["num"], summary["form"]) == (num, form)
+        design_log = json.loads((stage2 / "design_reference" / "run_meta.json").read_text(encoding="utf-8"))
+        assert design_log["work_key"] == work
+
+
+def test_joint_pipeline_passes_each_work_to_stages2_through4(tmp_path, joint_without_apis):
+    from src.pipeline.image_pipeline import run_combined_pipeline
+
+    result = run_combined_pipeline(
+        nums=[char[0] for char in _JOINT_CAST], scene=_JOINT_SCENE, out_dir=str(tmp_path), skip_canva=True,
+    )
+
+    assert result.status == "partial", result.errors
+    rough_calls, correction_calls = joint_without_apis
+    assert rough_calls == correction_calls == [char[1:] for char in _JOINT_CAST]
+    run_dir = Path(result.pipeline_dir)
+    _assert_stage2_summaries(run_dir, _JOINT_CAST)
+    summary = json.loads((run_dir / "pipeline_summary.json").read_text(encoding="utf-8"))
+    assert summary["work_keys"] == [_NTS, _SCG]
+
+
+def test_joint_pipeline_keeps_equal_ids_from_different_works_separate(tmp_path, monkeypatch, joint_without_apis):
+    pytest.importorskip("mcp")
+    from src.mcp_server.server import GenerateJointInput
+    from src.pipeline.image_pipeline import run_combined_pipeline
+    from src.utils import dataset
+
+    records = [
+        {
+            "_type": "character", "work_key": work,
+            "data": {"Num": "001", "Num_Badge": "001", "Name_JP": name},
+            "ai_hints": {"common": {"identity_tags": [name]}},
+            "ai_training": {"allowed": True},
+        }
+        for name, work in [("SCG sample", _SCG), ("NTS sample", _NTS)]
+    ]
+    monkeypatch.setattr(dataset, "load_manifest", lambda *args, **kwargs: records)
+    params = GenerateJointInput(nums=["001", "NTS-001"], work_key=_SCG)
+    result = run_combined_pipeline(
+        nums=params.nums, work_key=params.work_key, scene=_JOINT_SCENE,
+        out_dir=str(tmp_path), skip_canva=True,
+    )
+
+    assert result.status == "partial", result.errors
+    rough_calls, correction_calls = joint_without_apis
+    assert rough_calls == correction_calls == [
+        ("001", "humanoid", _SCG, "char_SCG-001"),
+        ("001", "corefolder", _NTS, "char_NTS-001"),
+    ]
+
+
+def test_joint_stage_cli_resumes_each_character_by_qualified_badge(tmp_path, joint_without_apis):
+    from src.pipeline.stage_cli import build_parser
+
+    parser = build_parser()
+
+    def run(*args):
+        parsed = parser.parse_args(args)
+        parsed.func(parsed)
+
+    cast = _JOINT_CAST[::-1]
+    run("stage1", "--nums", ",".join(char[0] for char in cast), "--scene", _JOINT_SCENE, "--out", str(tmp_path))
+    run_dir, = tmp_path.glob("*/*")
+    run("stage2", "--run-dir", str(run_dir))
+    for badge, *_ in cast:
+        run("stage3", "--run-dir", str(run_dir), "--badge", badge)
+
+    _assert_stage2_summaries(run_dir, cast)
+    rough_calls, _ = joint_without_apis
+    assert rough_calls == [char[1:] for char in cast]
 
 
 def test_run_names_and_batch_plan_use_the_resolved_identity(tmp_path, capsys):

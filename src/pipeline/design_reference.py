@@ -188,7 +188,7 @@ def collect_design_reference(
                 "ModuleNotFoundError": "画像観察に必要なライブラリがありません",
             }.get(type(exc).__name__, f"画像観察に失敗しました ({type(exc).__name__})")
             warning = {"status": "awaiting_confirmation", "num": record_num(record),
-                       "form": form, "reason": reason, "log_dir": str(log_dir),
+                       "form": form, "work_key": record.get("work_key"), "reason": reason, "log_dir": str(log_dir),
                        "question": "画像観察に失敗しました。AIHints と既存参照画像だけで続行しますか？"}
             write_run_meta(log_dir, {"status": "awaiting_confirmation", "warning": warning})
         else:
@@ -198,7 +198,7 @@ def collect_design_reference(
         warning = saved.get("warning") or {
             "status": "awaiting_confirmation", "reason": "前回の画像観察が未完了です",
             "num": record_num(record), "form": form, "log_dir": str(log_dir)}
-    approved = (confirm or confirm_in_terminal)(warning)
+    approved = (confirm or confirm_in_terminal)({**warning, "work_key": record.get("work_key")})
     if approved is not True:
         write_run_meta(log_dir, {"status": "cancelled",
                                 "user_decision": "cancel" if approved is False else "not_received"})

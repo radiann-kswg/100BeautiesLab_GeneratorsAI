@@ -4,11 +4,13 @@
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from src.mcp_server import server
 from src.pipeline import image_pipeline
-from src.utils import content_policy
+from src.utils import content_policy, find_character
 
 
 def _item(ja: str, en: str, raw: str) -> dict:
@@ -75,6 +77,32 @@ def test_prompt_and_inspection_lines():
     line = content_policy.inspection_line(restriction)
     assert "全作品共通の違反行為（R18G" in line and "禁止事項" in line
     assert content_policy.prompt_block(None) == "" and content_policy.inspection_line(None) == ""
+
+
+def test_joint_synthesis_preserves_and_logs_both_works_restrictions(policy, tmp_path, monkeypatch):
+    from google import genai
+    from PIL import Image
+    from src.gemini import generate as gemini
+
+    image = tmp_path / "fixture.png"
+    Image.new("RGB", (4, 4)).save(image)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-not-a-real-key")
+    monkeypatch.setattr(genai, "Client", lambda **kwargs: object())
+    monkeypatch.setattr(gemini, "_generate_content_with_retry", lambda *args: (object(), None))
+    monkeypatch.setattr(gemini, "_extract_generated_image_bytes", lambda response: [image.read_bytes()])
+    other_work = "#Works_SinisterChangingGirls"
+    records = [find_character(78), find_character("NNE", other_work)]
+    output = image_pipeline._compose_multi_char(
+        records[0], "corefolder", [image], "二人でタロット", tmp_path / "synth", "#Works_NumberTales",
+        count=1, cast_records=records,
+    )
+
+    run_dir = output[0].parent
+    prompt = (run_dir / "prompt.txt").read_text(encoding="utf-8")
+    meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+    assert "性器・精液に関わる表現" in prompt and "排泄表現" in prompt
+    assert meta["content_restrictions"]["work_key"] == "#Works_NumberTales"
+    assert [item["work_key"] for item in meta["joint_content_restrictions"]] == [other_work]
 
 
 def test_malformed_screening_answer_is_not_approval():

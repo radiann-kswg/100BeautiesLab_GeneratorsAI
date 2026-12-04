@@ -128,18 +128,24 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 - **3D 化**（完成画像から Tripo Studio で 3D モデル・リグ・モーションを作る）は、[Tripo 連携ガイド](docs/usage-mcp-tripo.md) の手順と素材の条件に従う。キャラクターを渡すのは有料プランのアカウントだけ。
 - **環境準備**は [セットアップ](docs/setup.md) を参照する。データセットの再生成は `_creations-ai/` で `node scripts/build-dataset.js --verbose`、原典 DB のテストは `_creations-ai/creations-db/` で `npm test`（Windows で解決できなければ `npm.cmd test`）。
 
+## VisionReview の運用
+
+- 画像の検査・採点・比較を追加する前に、[VisionReview](https://github.com/radiann-kswg/100BeautiesLab_VisionReview) に同等の処理があるか確かめる。同等の処理があれば `beauty_review` の既存 API を使う。合同の識別要素検査、左右修正の比較、清書の採否、画像に見える個数の計測など、両パイプラインで共通に使う処理は VisionReview に置く。
+- VisionReview へは利用側から Vision 関数を渡す。API 接続、モデル選択、作品・形状ごとの検査条件、実行ログは利用側で管理する。
+- `requirements.txt` では VisionReview の公開コミット SHA を固定する。共通処理を変えたときは、VisionReview と両パイプラインの関連する回帰テストを実行する。
+
 ---
 
 ## 出力パス規則
 
-- 既定は `output/{YYYYMMDD}/{ts}_{provider}_{form}_num{NNN}[_suffix]/`（日付フォルダと実行フォルダの2階層）。合同は `nums{AAA}_{BBB}`、NumberTales 以外は作品内の識別子を使う。1実行につき1フォルダを使い、各ステージの子生成は `date_group=False` で日付階層を省く。
+- 既定は `output/{YYYYMMDD}/{ts}_{provider}_{form}_num{NNN}[_suffix]/`（日付フォルダと実行フォルダの2階層）。合同は `nums{AAA}_{BBB}`、NumberTales 以外は作品内の識別子を使う。作品をまたぐ合同では実行名と人物別フォルダー名に作品コードを付ける。1実行につき1フォルダを使い、各ステージの子生成は `date_group=False` で日付階層を省く。
 - `OUTPUT_BASE_DIR`（互換の `OUTPUT_DIR`）や `--out` を使うときも [出力とログ](docs/output-and-logs.md) に従い、`src/utils/paths.py` の `build_run_output_dir()` を使う。再生成は新規 run に保存し、不要になった run はレビュー後に手動で削除する。
 
 ## 実行ログ規約
 
 - Stage 4 の初回検査・修正後再検査が未完了のラフは `stage4_paths.unverified` に記録する。清書候補と分割 CLI の再開方法は [出力とログ](docs/output-and-logs.md) を参照。
 - 単体・合同の清書検査は人物別の指摘、修正候補の採否、未確認理由を [出力とログ](docs/output-and-logs.md) に従って記録する。
-- 原著作者のガイドラインの禁止事項は、生成ごとの `run_meta.json` の `content_restrictions`（プロンプトに足した制限）と、`pipeline_summary.json` の `content_screening`（生成前の判定）に残す。上流に宣言が無い版ではどちらも `null`。判定で当たった・判定できなかった実行は生成せず `status: "failed"` と `errors` に理由を残す（[出力とログ](docs/output-and-logs.md)）。
+- 原著作者のガイドラインの禁止事項は、生成ごとの `run_meta.json` の `content_restrictions`（プロンプトに足した制限）と、`pipeline_summary.json` の `content_screening`（生成前の判定）に残す。作品をまたぐ合同合成では先頭以外の作品の制限も `joint_content_restrictions` に残す。上流に宣言が無い版では `content_restrictions` と `content_screening` は `null`。判定で当たった・判定できなかった実行は生成せず `status: "failed"` と `errors` に理由を残す（[出力とログ](docs/output-and-logs.md)）。
 
 ### Stage 2 のデザイン参照と確認待ち
 
