@@ -18,13 +18,14 @@ import json
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Any, Callable, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from .dataset import _project_root
 
 Ask = Callable[[str], dict[str, Any]]
 _RESTRICTED = ("prohibited", "permit_required", "see_notes")
 _PERMITS: ContextVar[tuple[str, ...]] = ContextVar("content_permits", default=())
+_IDEOLOGY_LABEL = "思想／政治／宗教への関与"
 
 
 def load() -> dict[str, Any] | None:
@@ -113,6 +114,18 @@ def restriction_for(record: dict[str, Any] | None) -> dict[str, Any] | None:
     return for_work(record["work_key"], _PERMITS.get(), load())
 
 
+def _ideology_scope(items: Iterable[dict[str, Any]]) -> str:
+    """制限の段階を保ったまま、原著作者が示した項目の適用範囲を伝える。"""
+    if any(item["label_ja"] == _IDEOLOGY_LABEL for item in items):
+        return (
+            f"- 「{_IDEOLOGY_LABEL}」は、特定の思想・政治的立場・宗教の宣伝、勧誘、"
+            "支持や信仰の強制など、具体的な過剰な関与の描写に適用する。"
+            "趣味や娯楽としてのタロット占いは通常の創作場面として扱う。"
+            "タロットを使う場面でも、入信の勧誘などの描写があれば、その描写を判定する。\n"
+        )
+    return ""
+
+
 def prompt_block(restriction: dict[str, Any] | None) -> str:
     """生成のプロンプトに足す段落（制限が無ければ空）。注釈で条件が決まる項目も、描かない側に倒す。"""
     if not restriction:
@@ -120,16 +133,19 @@ def prompt_block(restriction: dict[str, Any] | None) -> str:
     items = "、".join(_label(item) for item in restriction["restricted"])
     return ("[原著作者のガイドライン]\n"
             f"- 禁止の内容は描かない: {'；'.join(restriction['violations'])}\n"
-            + (f"- この作品で描かない表現: {items}\n" if items else ""))
+            + (f"- この作品で描かない表現: {items}\n" if items else "")
+            + _ideology_scope(restriction["restricted"]))
 
 
 def inspection_line(restriction: dict[str, Any] | None) -> str:
-    """検査の指示に足す 1 行（violations に「禁止事項: 〜」で入れさせる）。"""
+    """検査に付ける指示（violations に「禁止事項: 〜」で入れさせる）。"""
     if not restriction:
         return ""
     items = "、".join(_label(item) for item in restriction["restricted"]) or "なし"
+    scope = _ideology_scope(restriction["restricted"])
     return ("原著作者のガイドラインの全作品共通の違反行為（" + "；".join(restriction["violations"]) + "）か、"
-            "この作品で描かない表現（" + items + "）に当たる描写があれば、violations に「禁止事項: <内容>」と追加してください。")
+            "この作品で描かない表現（" + items + "）に当たる描写があれば、violations に「禁止事項: <内容>」と追加してください。"
+            + ("\n" + scope.rstrip() if scope else ""))
 
 
 def screen(requests: list[str], restrictions: list[dict[str, Any]], ask: Ask) -> list[dict[str, str]]:
@@ -155,7 +171,8 @@ def screen(requests: list[str], restrictions: list[dict[str, Any]], ask: Ask) ->
         "[判定のしかた]\n"
         "- 依頼の内容が描かせようとしている表現だけを見る。公式の設定どおりの姿を全年齢向けに描くこと自体は問題にしない。\n"
         "- see_notes の項目は、注釈から許されると明らかに読めるときだけ問題にしない。\n"
-        "- 当たる項目ごとに、item に項目名か違反行為の文、reason に依頼のどの部分が当たるかを日本語で短く書く。\n"
+        + _ideology_scope(item for restriction in restrictions for item in restriction["restricted"])
+        + "- 当たる項目ごとに、item に項目名か違反行為の文、reason に依頼のどの部分が当たるかを日本語で短く書く。\n"
         '次の JSON だけを返してください（当たらなければ空配列）: {"hits": [{"item": "", "reason": ""}]}'
     )
     hits = (ask(text) or {}).get("hits")

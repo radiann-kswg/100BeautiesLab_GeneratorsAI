@@ -262,6 +262,7 @@ i2i 用フラグ (`--iterate-from` / `--revisions`) は [`usage-iterate.md`](usa
 | 記録 | `pipeline_summary.json` の `content_screening`、各生成の `run_meta.json` の `content_restrictions`、dry_run の `characters[].content_restrictions` |
 
 - 禁止（`prohibited`）は常に描かない。許可が必要（`permit_required`）と、注釈で条件が決まる項目（`see_notes`）は既定で禁止と同じに扱う。
+- 「思想／政治／宗教への関与」は、特定の立場や信仰の宣伝・勧誘・強制など、描写に含まれる過剰な関与で判定する。趣味や娯楽としてのタロット占いは通常の創作場面として扱う。この判断基準を生成前の判定、描画指示、画像検査で共有する。
 - 原著作者の許可を得た項目だけ `--permit 項目名`（日本語か英語の項目名。繰り返して指定。MCP は `permits`）で外す。
   禁止の項目や、描く作品に無い項目はエラー。作品をまたぐ合同では、その項目が要許可の作品にだけ効く。
 - 単体プロバイダの CLI（`src.gemini.generate` など）とバッチは、プロンプトへの追加と記録だけ行う（生成前の判定と `--permit` はパイプラインだけ）。
