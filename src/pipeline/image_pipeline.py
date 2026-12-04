@@ -78,8 +78,8 @@ from src.pipeline.prompt_refiner import refine_prompt_dual, generate_random_scen
 from src.pipeline.tripo_review import DESCRIPTION as TRIPO_DESCRIPTION, check_first_final
 from src.pipeline.db_collector import collect_character_data  # noqa: E402
 from src.utils.dataset import (  # noqa: E402
-    IMAGE_TEXT_POLICY, build_appearance_detail_block, is_detail_reference, normalize_form, record_num,
-    resolve_target,
+    IMAGE_TEXT_POLICY, _load_works_code, build_appearance_detail_block, is_detail_reference,
+    record_num, resolve_target,
 )
 from src.pipeline.design_reference import add_design_reference  # noqa: E402
 from src.pipeline.rough_generator import generate_rough_images  # noqa: E402
@@ -110,6 +110,45 @@ def _fmt_num(num: int | str | None) -> str:
     return str(num).strip()
 
 
+@dataclass(frozen=True)
+class _CastTarget:
+    num: int | str
+    form: str
+    work_key: str
+    prefix: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.prefix}{_fmt_num(self.num)}" if self.prefix else str(self.num)
+
+    @property
+    def directory(self) -> str:
+        return f"char_{self.prefix}{_fmt_num(self.num)}"
+
+
+def _resolve_cast(
+    nums: list[int | str], form: str, work_key: str,
+    forms: list[str] | None = None, work_keys: list[str] | None = None,
+) -> list[_CastTarget]:
+    """バッジごとに作品と形態を解決する。作品コードのない指定は従来どおり先頭の作品を使う。"""
+    _, _, fallback_work = resolve_target(nums[0], form, work_key)
+    resolved = [
+        resolve_target(
+            raw,
+            (str(forms[i]).strip().lower() or form) if forms and i < len(forms) else form,
+            work_keys[i] if work_keys else fallback_work,
+        )
+        for i, raw in enumerate(nums)
+    ]
+    works = {work for _, _, work in resolved}
+    prefixes = {
+        work: f"{_load_works_code(work) or work.removeprefix('#')}-"
+        for work in works
+    } if len(works) > 1 else {}
+    return [_CastTarget(num, target_form, work, prefixes.get(work, ""))
+            for num, target_form, work in resolved]
+
+
 @dataclass
 class MultiCharPipelineResult:
     """複数キャラクターを1枚に合同生成するパイプラインの結果。"""
@@ -135,6 +174,7 @@ class MultiCharPipelineResult:
     errors: list[str] = field(default_factory=list)
     elapsed_seconds: float = 0.0
     tripo_review: dict | None = None
+    work_keys: list[str] = field(default_factory=list)   # nums / forms と同順
 
 
 @dataclass
@@ -248,6 +288,8 @@ def plan_pipeline(
     forms: "list[str] | None" = None,
     work_key: str = "#Works_NumberTales",
     *,
+    form: str | None = None,
+    work_keys: list[str] | None = None,
     scene: str = "",
     style: str = "",
     composition: str = "",
@@ -279,14 +321,11 @@ def plan_pipeline(
     from src.utils.iterate import parse_revisions
 
     joint = len(nums) > 1
-    chosen_forms = list(forms or [])
     chosen_states = list(states or []) + [""] * len(nums)
-    _, first_form, work_key = resolve_target(nums[0], chosen_forms[0] if chosen_forms else "corefolder", work_key)
-    targets = []
-    for index, raw in enumerate(nums):
-        form = chosen_forms[index] if index < len(chosen_forms) else first_form
-        num, form, _ = resolve_target(raw, form, work_key)
-        targets.append((num, form, chosen_states[index]))
+    targets = _resolve_cast(nums, form or (forms[0] if forms else "corefolder"), work_key, forms, work_keys)
+    primary_work = targets[0].work_key
+    policy = content_policy.load()
+    content_policy.check_permits(permits, [target.work_key for target in targets], policy)
     revision_items = parse_revisions(revisions) if isinstance(revisions, str) else list(revisions or [])
 
     inputs, _ = _resolve_inputs(images, iterate_from, out_dir, joint)      # 本番と同じ検証を通す
@@ -308,10 +347,9 @@ def plan_pipeline(
                 raise ValueError(f"改稿の起点を読めません: {err}") from err
             iterate_from = str(source)
         base, _, _ = input_images.split(inputs, 3)
-        with character_selection({(work_key, targets[0][0]): {
-            "state": targets[0][2], "costume": costume,
-        }}):
-            num, form, state = targets[0]
+        target = targets[0]
+        num, form, work_key, state = target.num, target.form, target.work_key, chosen_states[0]
+        with character_selection({(work_key, num): {"state": state, "costume": costume}}):
             record = find_character(num, work_key)
             if record is None:
                 raise ValueError(f"キャラクター #{num} ({work_key}) が見つかりません。")
@@ -328,9 +366,10 @@ def plan_pipeline(
                 record, form, scene=_KEEP_SCENE, field_overrides=overrides, resolve_llm=False,
             )
             character = {
-                "num": num, "form": form, "name": extract_char_name(record, fallback=f"#{_fmt_num(num)}"),
+                "num": num, "form": form, "work_key": work_key,
+                "name": extract_char_name(record, fallback=f"#{_fmt_num(num)}"),
                 "ai_training_gate": gate, "state": state, "state_names": state_names(record),
-                "content_restrictions": _plan_restriction(work_key, permits),
+                "content_restrictions": content_policy.for_work(work_key, permits or [], policy),
                 "costume": costume, "costume_names": costume_names(num, work_key),
                 "free_costume_note": "" if costume in costume_names(num, work_key) else costume,
                 "base_prompt": prompt, "field_overrides": overrides,
@@ -353,9 +392,11 @@ def plan_pipeline(
         }
 
     characters = []
-    selection = {(work_key, num): {"state": state, "costume": costume} for num, _, state in targets}
+    selection = {(target.work_key, target.num): {"state": state, "costume": costume}
+                 for target, state in zip(targets, chosen_states)}
     with character_selection(selection):
-        for num, form, state in targets:
+        for target, state in zip(targets, chosen_states):
+            num, form, work_key = target.num, target.form, target.work_key
             record = find_character(num, work_key)
             if record is None:
                 raise ValueError(f"キャラクター #{num} ({work_key}) が見つかりません。")
@@ -373,9 +414,10 @@ def plan_pipeline(
                 prompt = _solo_rough_note(extract_char_name(record, fallback=f"#{_fmt_num(num)}")) + "\n\n" + prompt
             references = collect_reference_images(record, form)
             characters.append({
-                "num": num, "form": form, "name": extract_char_name(record, fallback=f"#{_fmt_num(num)}"),
+                "num": num, "form": form, "work_key": work_key,
+                "name": extract_char_name(record, fallback=f"#{_fmt_num(num)}"),
                 "ai_training_gate": gate,
-                "content_restrictions": _plan_restriction(work_key, permits),
+                "content_restrictions": content_policy.for_work(work_key, permits or [], policy),
                 "state": state, "state_names": state_names(record),
                 "costume": costume, "costume_names": costume_names(num, work_key),
                 "free_costume_note": free_costume,
@@ -393,7 +435,7 @@ def plan_pipeline(
         "pipeline": "joint-five-stage" if joint else "five-stage",
         "canva_finishing": not skip_canva,
         "tripo_review": TRIPO_DESCRIPTION if tripo_check else None,
-        "work_key": work_key,
+        "work_key": primary_work,
         "scene": scene or "（未指定。本番で Stage 1 がランダムに決めます）",
         "iterate_from": iterate_from or "",
         "revisions": revision_items,
@@ -451,12 +493,6 @@ def _quick_edit_prompt(
         prompt,
     ]
     return "\n\n".join(block for block in blocks if block)
-
-
-def _plan_restriction(work_key: str, permits: "list[str] | None") -> dict | None:
-    """dry_run に出す、作品の制限（許可の名前もここで確かめる。外せない名前は ValueError）。"""
-    content_policy.check_permits(permits, [work_key])
-    return content_policy.for_work(work_key, permits or [], content_policy.load())
 
 
 def _screen_content(result: Any, records: list[dict], permits: "list[str] | None", *, scene: str = "",
@@ -913,7 +949,7 @@ def _run_image_pipeline(
 
 def _build_multi_char_composition_prompt(
     records: list[dict],
-    forms_map: dict[int | str, str],
+    forms: list[str],
     scene: str,
     has_comp_rough: bool = False,
     ref_offset: int = 0,
@@ -923,12 +959,11 @@ def _build_multi_char_composition_prompt(
     shape_only=True（Stage 5）は、構図ガイドとレンダーを色を抜いた白黒で渡し、作風と配色は後ろに添付する
     各キャラクターの公式画像から取る、と指示する。
     skip_db_refs=True と組み合わせ、全体はレンダー、部位は明示した公式部位図を参照する。
-    forms_map は {キャラ番号: "corefolder" | "humanoid"} のマッピング。
+    forms は records と同じ順の形態リスト。
     has_comp_rough=True のとき、参照1 を構図ガイドとして扱い参照2以降をキャラデザインに割り当てる。
     ref_offset は、これらの前に添付する入力画像（加筆の起点・赤入れ・構図参考）の枚数。参照の番号をその分ずらす。
     """
     def _char_label(r: dict) -> str:
-        d = r.get("data") or {}
         raw_num = record_num(r)
         return extract_char_name(r, fallback=f"#{_fmt_num(raw_num)}")
 
@@ -942,16 +977,8 @@ def _build_multi_char_composition_prompt(
         ]
         return ", ".join(keywords)
 
-    def _get_num_key(r: dict) -> int | str:
-        raw = record_num(r)
-        if isinstance(raw, float):
-            return int(raw)
-        return raw
-
     form_rules: list[str] = []
-    for r in records:
-        n = _get_num_key(r)
-        char_form = forms_map.get(n, "corefolder")
+    for r, char_form in zip(records, forms):
         label = _char_label(r)
         if char_form == "humanoid":
             form_rules.append(
@@ -1033,8 +1060,15 @@ def _build_multi_char_composition_prompt(
     if scene:
         lines += [f"[シーン]", f"- {scene}", ""]
     lines.extend(f"[{_char_label(r)} の部位仕様]\n"
-                 + build_appearance_detail_block(r, forms_map.get(_get_num_key(r), "corefolder"))
-                 for r in records)
+                 + build_appearance_detail_block(r, char_form)
+                 for r, char_form in zip(records, forms))
+    # Gemini は先頭キャラの制限を自動で足す。残りの作品の制限も合成へ渡す。
+    other_works = {r.get("work_key"): r for r in records[1:]
+                   if r.get("work_key") != records[0].get("work_key")} if records else {}
+    for record in other_works.values():
+        block = content_policy.prompt_block(content_policy.restriction_for(record))
+        if block:
+            lines.append(f"{_char_label(record)} の作品（{record['work_key']}）\n{block}")
     lines.append(IMAGE_TEXT_POLICY)
     return "\n".join(lines)
 
@@ -1305,16 +1339,16 @@ def run_combined_pipeline(*args: Any, states: "list[str] | None" = None, **kwarg
     bound = inspect.signature(_run_combined_pipeline).bind(*args, **kwargs)
     bound.apply_defaults()
     params = bound.arguments
-    # 指定は、本体と同じ規則（先頭のバッジが作品を決める）で解決した番号と作品キーに結び付ける
-    _, form, work_key = resolve_target(params["nums"][0], params["form"], params["work_key"])
-    nums = [resolve_target(n, form, work_key)[0] for n in params["nums"]]
+    cast = _resolve_cast(params["nums"], params["form"], params["work_key"],
+                         params.get("forms"), params.get("work_keys"))
     chosen = list(states or [])
-    if len(chosen) > len(nums):
+    if len(chosen) > len(cast):
         raise ValueError("states の件数が nums のキャラクター数より多くなっています。")
-    chosen += [""] * (len(nums) - len(chosen))
-    selection = {(work_key, num): {"state": state, "costume": params["costume"]} for num, state in zip(nums, chosen)}
+    chosen += [""] * (len(cast) - len(chosen))
+    selection = {(target.work_key, target.num): {"state": state, "costume": params["costume"]}
+                 for target, state in zip(cast, chosen)}
     with character_selection(selection), content_policy.permits_scope(params.get("permits")):
-        if any(params["costume"] in costume_names(num, work_key) for num in nums):
+        if any(params["costume"] in costume_names(target.num, target.work_key) for target in cast):
             params["costume"] = ""      # DB にある衣装は部位別仕様で描く。自由な衣装差分として LLM へ渡さない
         return _run_combined_pipeline(*bound.args, **bound.kwargs)
 
@@ -1340,6 +1374,7 @@ def _run_combined_pipeline(
     images: "list[dict] | str | None" = None,
     tripo_check: bool = True,
     permits: "list[str] | None" = None,
+    work_keys: list[str] | None = None,
 ) -> MultiCharPipelineResult:
     """複数キャラクターを 1 枚に合同生成するパイプライン (Stage 1→2→3→4→5)。
 
@@ -1354,7 +1389,8 @@ def _run_combined_pipeline(
                      長さが nums より短い場合は末尾を form で補完する。
                      例: nums=[X, 20], forms=["corefolder", "humanoid"] で
                      Xをコアフォルダ・ハツカをヒューマノイドにして1枚合成できる。
-    work_key:        作品キー
+    work_key:        作品コードのない指定に使う既定の作品キー
+    work_keys:       入口でキャラ別に取得済みの作品キー (nums と同順)
     out_dir:         出力ベースディレクトリ
     scene:           シーン (空の場合は先頭キャラから自動生成)
     skip_canva:      True なら Stage 5 Canva をスキップ
@@ -1379,39 +1415,29 @@ def _run_combined_pipeline(
     from src.utils import apply_generation_gate, find_character
     from src.gemini.generate import generate_image
 
-    # 先頭のバッジが作品コード付きなら作品を決め、全員を同じ作品の Num / 形態へ揃える。
-    _, form, work_key = resolve_target(nums[0], form, work_key)
-    nums = [resolve_target(n, form, work_key)[0] for n in nums]
-    forms = [normalize_form(str(f).strip().lower() or form, work_key) for f in forms] if forms else forms
-
-    # キャラ別形態マップを構築する。forms が指定されていればそれを優先し、
-    # 不足分は form で補完する。
-    _resolved_forms: list[str] = []
-    for i in range(len(nums)):
-        if forms and i < len(forms):
-            _resolved_forms.append(str(forms[i]).strip().lower() or form)
-        else:
-            _resolved_forms.append(form)
-    forms_map: dict[int | str, str] = {n: _resolved_forms[i] for i, n in enumerate(nums)}
+    cast = _resolve_cast(nums, form, work_key, forms, work_keys)
+    nums = [target.num for target in cast]
+    resolved_forms = [target.form for target in cast]
+    primary = cast[0]
 
     start_time = datetime.now()
-    primary_form = _resolved_forms[0]
     pipeline_dir = build_run_output_dir(
         provider="pipeline",
-        num=nums[0],
-        form=primary_form,
+        num=primary.num,
+        form=primary.form,
         base_dir=out_dir,
         timestamp=start_time,
-        nums=nums,
+        nums=[target.key for target in cast],
     )
-    nums_label = "+".join(f"#{_fmt_num(n)}" for n in nums)
-    forms_label = "+".join(_resolved_forms)
+    nums_label = "+".join(f"#{target.key}" for target in cast)
+    forms_label = "+".join(resolved_forms)
     print(f"\n[CombinedPipeline] start - {nums_label} ({forms_label}) → 1 枚合同生成 / out: {pipeline_dir}")
     print(f"[CombinedPipeline] skip_canva={skip_canva} / correction_mode={correction_mode}")
 
     result = MultiCharPipelineResult(
-        nums=nums, forms=_resolved_forms, work_key=work_key,
+        nums=nums, forms=resolved_forms, work_key=primary.work_key,
         pipeline_dir=str(pipeline_dir),
+        work_keys=[target.work_key for target in cast],
     )
 
     # 依頼者が渡した入力画像は、課金の前に検証して実行フォルダーへ書き出す。
@@ -1428,33 +1454,35 @@ def _run_combined_pipeline(
     # ── Stage 2: 全キャラクターのレコード + スペック収集 ──
     print(f"\n[=] Stage 2: {len(nums)} キャラクターのレコード + DB データ収集")
     records: list[dict] = []
-    char_data_map: dict[int | str, dict] = {}
-    for n in nums:
-        rec = find_character(n, work_key)
+    char_data_map: dict[str, dict] = {}
+    for target in cast:
+        rec = find_character(target.num, target.work_key)
         if rec is None:
             result.status = "failed"
-            result.errors.append(f"キャラクター #{n} ({work_key}) が見つかりません。")
+            result.errors.append(f"キャラクター #{target.num} ({target.work_key}) が見つかりません。")
             _save_summary(pipeline_dir, result, start_time)
             return result
         # AI 学習/生成オプトアウト・ゲート。合同絵は部分生成できないため、
         # 1 人でも権利軸オプトアウトなら合同全体を中止。充填軸は警告のうえ続行。
-        _proceed, _ai_gate = apply_generation_gate(rec, usage="image", num=n, printer=print)
+        _proceed, _ai_gate = apply_generation_gate(rec, usage="image", num=target.num, printer=print)
         if not _proceed:
             result.status = "skipped"
-            result.errors.append(f"ai_training opt-out (#{_fmt_num(n)}): {_ai_gate['reason']}")
+            result.errors.append(f"ai_training opt-out (#{target.key}): {_ai_gate['reason']}")
             _save_summary(pipeline_dir, result, start_time)
             return result
         records.append(rec)
-        char_dir = pipeline_dir / f"char_{_fmt_num(n)}"
-        char_data = collect_character_data(n, forms_map[n], char_dir, work_key, reference_confirmation)
+    for target, rec in zip(cast, records):
+        char_dir = pipeline_dir / target.directory
+        char_data = collect_character_data(target.num, target.form, char_dir, target.work_key, reference_confirmation)
         if char_data is None:
             result.status = "failed"
-            result.errors.append(f"Stage 2: #{n} DB データ取得に失敗しました。")
+            result.errors.append(f"Stage 2: #{target.key} DB データ取得に失敗しました。")
             _save_summary(pipeline_dir, result, start_time)
             return result
-        char_data_map[n] = char_data
-        print(f"  [Stage2] #{_fmt_num(n)} {extract_char_name(rec, fallback='')} ({forms_map[n]}) — OK")
+        char_data_map[target.key] = char_data
+        print(f"  [Stage2] #{target.key} {extract_char_name(rec, fallback='')} ({target.form}) — OK")
 
+    details = [char_data_map[target.key]["spec"].get("detail_reference_paths", []) for target in cast]
     result.stage2_summary = {
         "char_names": [extract_char_name(r, fallback="") for r in records],
         "num_chars": len(records),
@@ -1464,7 +1492,7 @@ def _run_combined_pipeline(
     print("\n[=] Stage 1: シーン補完 + キャラクターごとのプロンプト生成")
     scene = _scene_or_default(scene, revisions, has_start)
     if not scene:
-        scene = generate_random_scene(records[0], forms_map[nums[0]]) or ""
+        scene = generate_random_scene(records[0], primary.form) or ""
         if scene:
             print(f"[Stage1] シーン: {scene} (先頭キャラから自動生成)")
     if _screen_content(result, records, permits, scene=scene, style=style, composition=composition,
@@ -1473,29 +1501,28 @@ def _run_combined_pipeline(
         _save_summary(pipeline_dir, result, start_time)
         return result
 
-    per_char_prompts: dict[int | str, dict] = {}
-    for rec in records:
-        n = record_num(rec)
+    per_char_prompts: dict[str, dict] = {}
+    for target, rec in zip(cast, records):
         prompts = refine_prompt_dual(
-            rec, forms_map[n], scene=scene, style=style,
+            rec, target.form, scene=scene, style=style,
             composition=composition, background=background,
             costume=costume, field_overrides=field_overrides, refine_gemini=False,
         )
-        prompts = add_design_reference(prompts, char_data_map[n]["spec"])
+        prompts = add_design_reference(prompts, char_data_map[target.key]["spec"])
         # 場面は全員で共有する (「寄り添って寝る」など)。1 体ずつのラフにそのまま渡すと、ラフに 2 体描かれて
         # 番号やラベルが取り違えられる。ラフと、その修正・描き直しには「1 体だけ」を明示する。
-        solo = _solo_rough_note(extract_char_name(rec, fallback=f"#{_fmt_num(n)}"))
+        solo = _solo_rough_note(extract_char_name(rec, fallback=f"#{target.key}"))
         for key in ("base_gemini", "gemini"):
             if prompts.get(key):
                 prompts[key] = solo + "\n\n" + prompts[key]
-        per_char_prompts[n] = prompts
+        per_char_prompts[target.key] = prompts
 
     result.scene_used = scene
     result.stage1_prompts = {
         "scene": scene,
         "char_count": len(records),
         "gemini_refinement": {
-            str(n): prompts["gemini_refinement"] for n, prompts in per_char_prompts.items()
+            key: prompts["gemini_refinement"] for key, prompts in per_char_prompts.items()
             if "gemini_refinement" in prompts
         },
         "char_names": [extract_char_name(r, fallback="") for r in records],
@@ -1508,11 +1535,10 @@ def _run_combined_pipeline(
         )
     stage1_dir = pipeline_dir / "stage1_prompt"
     stage1_dir.mkdir(parents=True, exist_ok=True)
-    for rec in records:
-        n = record_num(rec)
-        char_stage1_dir = stage1_dir / f"char_{_fmt_num(n)}"
+    for target in cast:
+        char_stage1_dir = stage1_dir / target.directory
         char_stage1_dir.mkdir(parents=True, exist_ok=True)
-        _save_stage1(char_stage1_dir, per_char_prompts[n])
+        _save_stage1(char_stage1_dir, per_char_prompts[target.key])
     print(f"[Stage1] done - {len(records)} キャラクター分のプロンプト生成完了")
 
     # ── Stage 3: キャラクターごとに個別ラフ生成 (_MULTI_ROUGH_PER_CHAR 枚) ──
@@ -1532,29 +1558,25 @@ def _run_combined_pipeline(
         )
         _rev_block = _build_revision_block(_rev_items)
 
-    per_char_roughs: dict[int | str, list[Path]] = {}
+    per_char_roughs: dict[str, list[Path]] = {}
     inter_char_sleep = float(os.environ.get("GEMINI_INTER_CHAR_SLEEP", "30"))
 
-    for i, rec in enumerate(records):
-        n = record_num(rec)
-        if isinstance(n, float):
-            n = int(n)
+    for i, target in enumerate(cast):
         if i > 0:
             # 直前キャラクターの生成直後にスタートするとレートリミットで失敗するため待機する
             print(f"  [Stage3] キャラクター切り替え待機: {inter_char_sleep:.0f}秒...")
             time.sleep(inter_char_sleep)
 
-        rough_dir = pipeline_dir / f"char_{_fmt_num(n)}" / "stage3_rough"
+        rough_dir = pipeline_dir / target.directory / "stage3_rough"
         rough_dir.mkdir(parents=True, exist_ok=True)
-        base_prompt = (per_char_prompts[n].get("base_gemini", "")
-                       or per_char_prompts[n].get("gemini", ""))
+        prompts = per_char_prompts[target.key]
+        base_prompt = prompts.get("base_gemini", "") or prompts.get("gemini", "")
         if _rev_block and base_prompt:
             base_prompt = _rev_block + "\n\n" + base_prompt
-        char_form = forms_map[n]
-        print(f"  [Stage3] #{_fmt_num(n)} ({char_form}) ラフ {_MULTI_ROUGH_PER_CHAR} 枚生成中...")
+        print(f"  [Stage3] #{target.key} ({target.form}) ラフ {_MULTI_ROUGH_PER_CHAR} 枚生成中...")
         try:
             paths = generate_image(
-                num=n, form=char_form, work_key=work_key,
+                num=target.num, form=target.form, work_key=target.work_key,
                 out_dir=str(rough_dir),
                 count=_MULTI_ROUGH_PER_CHAR,
                 prompt_override=base_prompt,
@@ -1563,17 +1585,17 @@ def _run_combined_pipeline(
             )
         except (SystemExit, Exception) as err:
             paths = []
-            result.errors.append(f"Stage 3 char#{n}: {err}")
-        per_char_roughs[n] = paths
+            result.errors.append(f"Stage 3 char#{target.key}: {err}")
+        per_char_roughs[target.key] = paths
         if not paths:
             result.errors.append(
-                f"Stage 3 char#{n}: ラフ 0 枚 — API エラーまたはレートリミットの可能性"
+                f"Stage 3 char#{target.key}: ラフ 0 枚 — API エラーまたはレートリミットの可能性"
             )
-        print(f"  [Stage3] #{_fmt_num(n)} — {len(paths)} 枚生成完了")
+        print(f"  [Stage3] #{target.key} — {len(paths)} 枚生成完了")
 
     all_stage3 = [p for paths in per_char_roughs.values() for p in paths]
     result.stage3_paths = {
-        f"char_{_fmt_num(n)}": [str(p) for p in per_char_roughs.get(n, [])] for n in nums
+        target.directory: [str(p) for p in per_char_roughs[target.key]] for target in cast
     }
     result.stage3_paths["all"] = [str(p) for p in all_stage3]
     print(f"[Stage3] done - 合計 {len(all_stage3)} 枚")
@@ -1591,29 +1613,27 @@ def _run_combined_pipeline(
     # 全員の単体ラフが 1 枚以上揃っている場合のみ実行する。
     comp_rough_entries: list[tuple[Path, int]] = []
     comp_rough_paths: list[Path] = []
-    all_have_rough = all(bool(per_char_roughs.get(n)) for n in nums)
+    all_have_rough = all(per_char_roughs.values())
     if all_have_rough:
         print(f"\n  [Stage3-CompRough] 全キャラ構図ラフを同時生成 ({_STAGE3_COMP_ROUGH_COUNT} 枚, 探索)...")
         time.sleep(inter_char_sleep)  # レートリミット対策
         comp_rough_dir = pipeline_dir / "stage3_comp_rough"
         comp_rough_dir.mkdir(parents=True, exist_ok=True)
-        comp_ref_images = [per_char_roughs[n][0] for n in nums]
-        comp_rough_prompt = _build_multi_char_composition_prompt(records, forms_map, scene)
+        comp_ref_images = [per_char_roughs[target.key][0] for target in cast]
+        comp_rough_prompt = _build_multi_char_composition_prompt(records, resolved_forms, scene)
         try:
             for variant in range(_STAGE3_COMP_ROUGH_COUNT):     # 1 枚ずつ、別の構図の指示を足して描く
                 if variant:
                     time.sleep(float(os.environ.get("GEMINI_IMAGE_SLEEP", "6")))   # レートリミット対策
                 generated = _compose_multi_char(
-                    records[0], primary_form,
+                    records[0], primary.form,
                     char_renders=comp_ref_images,
                     composition_prompt=comp_rough_prompt + _comp_rough_variant_note(variant, composition),
                     synth_dir=comp_rough_dir,
-                    work_key=work_key,
+                    work_key=primary.work_key,
                     count=1,
-                    detail_refs=[p for n in nums for p in char_data_map[n]["spec"].get("detail_reference_paths", [])],
-                    ref_labels=_joint_ref_labels(
-                        records, comp_ref_images,
-                        [char_data_map[n]["spec"].get("detail_reference_paths", []) for n in nums]),
+                    detail_refs=[p for group in details for p in group],
+                    ref_labels=_joint_ref_labels(records, comp_ref_images, details),
                 )
                 comp_rough_entries.extend((path, variant) for path in generated)
                 comp_rough_paths.extend(generated)
@@ -1625,9 +1645,9 @@ def _run_combined_pipeline(
     result.stage3_paths["composition_rough"] = [str(p) for p in comp_rough_paths]
 
     # マルチキャラ合成には全キャラのラフが必要。1 人でも欠けたら中断する。
-    failed_chars = [n for n in nums if not per_char_roughs.get(n)]
+    failed_chars = [target.key for target in cast if not per_char_roughs[target.key]]
     if failed_chars:
-        failed_label = " / ".join(f"#{_fmt_num(n)}" for n in failed_chars)
+        failed_label = " / ".join(f"#{key}" for key in failed_chars)
         result.errors.append(
             f"Stage 3: {failed_label} のラフ生成に失敗しました。"
             " 全キャラクターのラフが揃わないと合同合成ができません。"
@@ -1645,48 +1665,41 @@ def _run_combined_pipeline(
     stage4_findings: dict[str, list[str]] = {}
     missing_best = []
 
-    for rec in records:
-        n = record_num(rec)
-        if isinstance(n, float):
-            n = int(n)
-        rough_paths = per_char_roughs.get(n) or []
-        if not rough_paths:
-            print(f"  [Stage4] #{_fmt_num(n)}: ラフなしのためスキップ")
-            continue
-
-        char_dir = pipeline_dir / f"char_{_fmt_num(n)}"
+    for target, rec in zip(cast, records):
+        rough_paths = per_char_roughs[target.key]
+        char_dir = pipeline_dir / target.directory
         rough_results = {"gemini": rough_paths, "adobe_guide": [], "all": rough_paths}
         corrected = correct_rough_images(
-            rec, forms_map[n],
+            rec, target.form,
             scene=scene,
             rough_results=rough_results,
-            char_spec={**char_data_map[n]["spec"], "inspection_joint_rough": True},
-            prompts=per_char_prompts[n],
+            char_spec={**char_data_map[target.key]["spec"], "inspection_joint_rough": True},
+            prompts=per_char_prompts[target.key],
             pipeline_dir=char_dir,
-            work_key=work_key,
+            work_key=target.work_key,
             correction_mode=correction_mode,
         )
-        all_stage4_paths[f"char_{_fmt_num(n)}"] = [str(p) for p in corrected.get("all") or []]
-        all_stage4_paths.setdefault("all", []).extend(all_stage4_paths[f"char_{_fmt_num(n)}"])
+        all_stage4_paths[target.directory] = [str(p) for p in corrected.get("all") or []]
+        all_stage4_paths.setdefault("all", []).extend(all_stage4_paths[target.directory])
         stage4_findings.update(corrected.get("findings", {}))
         if corrected.get("regenerated"):
             result.stage3_paths.setdefault("regen", []).extend(str(p) for p in corrected["regenerated"])
         if corrected.get("needs_regen"):
             all_stage4_paths.setdefault("needs_regen", []).extend(str(p) for p in corrected["needs_regen"])
-            result.errors.append(f"Stage 4: #{_fmt_num(n)} の差し戻し後も清書に使えないラフがあります。")
+            result.errors.append(f"Stage 4: #{target.key} の差し戻し後も清書に使えないラフがあります。")
         if corrected.get("unverified"):
             all_stage4_paths.setdefault("unverified", []).extend(str(p) for p in corrected["unverified"])
-            result.errors.append(f"Stage 4: #{_fmt_num(n)} の {len(corrected['unverified'])} 枚で検査が未確認です。")
+            result.errors.append(f"Stage 4: #{target.key} の {len(corrected['unverified'])} 枚で検査が未確認です。")
 
         best = (corrected.get("all") or [])[:1]
         if best:
             per_char_best.extend(best)
             # 清書へ色付きで渡すかを、その人物のラフ候補をまとめて公式画像と比べて決める（Stage 4 の並びは変えない）
-            scored = style_gate(corrected.get("all") or [], official_style_refs(per_char_prompts[n]))
+            scored = style_gate(corrected.get("all") or [], official_style_refs(per_char_prompts[target.key]))
             render_style[str(best[0])] = scored.get(str(best[0]), {"colour": True})
-            print(f"  [Stage4] #{_fmt_num(n)}: ベスト 1 枚選定 → {best[0].name}")
+            print(f"  [Stage4] #{target.key}: ベスト 1 枚選定 → {best[0].name}")
         else:
-            missing_best.append(_fmt_num(n))
+            missing_best.append(target.key)
         inspected = (corrected.get("inspected_passed") or [])[:1]
         per_char_inspected.extend(inspected or [None])
 
@@ -1712,22 +1725,21 @@ def _run_combined_pipeline(
 
     # ── Stage 5: ベストレンダーを Gemini マルチ参照で 1 枚に合成 ──
     # 検査を通った構図ラフを先頭参照として差し込み、構図ガイドとして Gemini に渡す。完成はガイド 1 枚につき 1 枚。
-    joint_cast = [(rec, forms_map[n]) for rec, n in zip(records, nums)]
+    joint_cast = list(zip(records, resolved_forms))
 
     def _redraw_comp_rough(variant: int, found: list[str]) -> list[Path]:
         # 検査に落ちた構図ラフを、同じ構図の指示のまま、指摘を添えて 1 回だけ描き直す。
         # 2026-11-21 の確認で、構図ラフ 2 枚のうち 1 枚が落ち、完成が 1 枚だけになった
         time.sleep(float(os.environ.get("GEMINI_IMAGE_SLEEP", "6")))   # レートリミット対策
-        details = [char_data_map[n]["spec"].get("detail_reference_paths", []) for n in nums]
         redrawn = _compose_multi_char(
-            records[0], primary_form,
+            records[0], primary.form,
             char_renders=per_char_best,
             composition_prompt=(
-                _build_multi_char_composition_prompt(records, forms_map, scene)
+                _build_multi_char_composition_prompt(records, resolved_forms, scene)
                 + _comp_rough_variant_note(variant, composition)
                 + "\n\n[前回の構図ラフで見つかった問題 (解消して描き直す)]\n" + "\n".join(f"- {item}" for item in found)),
             synth_dir=pipeline_dir / "stage3_comp_rough",
-            work_key=work_key,
+            work_key=primary.work_key,
             count=1,
             detail_refs=[p for group in details for p in group],
             ref_labels=_joint_ref_labels(records, per_char_best, details),
@@ -1745,18 +1757,20 @@ def _run_combined_pipeline(
     from src.pipeline.design_reference import design_reference_block
     stage5_dir = pipeline_dir / "stage5_final"
     synth_images: list[Path] = []
-    members = [final_review.Member(rec, forms_map[n], char_data_map[n]["spec"], per_char_prompts[n])
-               for n, rec in zip(nums, records)]
+    members = [
+        final_review.Member(rec, target.form, char_data_map[target.key]["spec"], per_char_prompts[target.key])
+        for target, rec in zip(cast, records)
+    ]
     stage5_log: dict = {}
     for plan_index, (guide, synth_count) in enumerate(plans):
         if plan_index:
             time.sleep(float(os.environ.get("GEMINI_IMAGE_SLEEP", "6")))   # レートリミット対策 (同じガイドの中は合成側で待つ)
         def joint_prompt(has_guide: bool, ref_offset: int = 0) -> str:
             text = _build_multi_char_composition_prompt(
-                records, forms_map, scene, has_comp_rough=has_guide, ref_offset=ref_offset, shape_only=True,
+                records, resolved_forms, scene, has_comp_rough=has_guide, ref_offset=ref_offset, shape_only=True,
             )
             text += "\n".join(
-                design_reference_block(char_data_map[n]["spec"]["design_reference"]) for n in nums
+                design_reference_block(char_data_map[target.key]["spec"]["design_reference"]) for target in cast
             )
             return _append_revision_instructions(text, revisions)
 
@@ -1770,18 +1784,17 @@ def _run_combined_pipeline(
         # 描き直しは修正する清書を参照1（構図ガイド）に、各キャラクターを参照2以降に添付する
         retry_prompt = joint_prompt(True) + final_review.rough_findings(per_char_best, stage4_findings, start=2)
         rendered = _compose_multi_char(
-            records[0], primary_form,
+            records[0], primary.form,
             char_renders=roughs,
             composition_prompt=composition_prompt,
             synth_dir=stage5_dir / "synth",
-            work_key=work_key,
+            work_key=primary.work_key,
             count=synth_count,
-            detail_refs=[p for n in nums for p in char_data_map[n]["spec"].get("detail_reference_paths", [])],
+            detail_refs=[p for group in details for p in group],
             inputs=inputs,
             has_revisions=bool(revisions),
             ref_labels=_joint_ref_labels(
-                records, per_char_best,
-                [char_data_map[n]["spec"].get("detail_reference_paths", []) for n in nums],
+                records, per_char_best, details,
                 guide=guide, officials=officials, forms=[member.form for member in members]),
             official_refs=[path for group in officials for path in group],
             shape_only=True,
@@ -1789,13 +1802,13 @@ def _run_combined_pipeline(
         )
         synth_images += _review_joint_finals(
             rendered, members, per_char_inspected, per_char_best, pipeline_dir,
-            work_key, retry_prompt, stage5_log, scene=scene, style=render_style,
+            primary.work_key, retry_prompt, stage5_log, scene=scene, style=render_style,
         )
     _record_final_review(result, stage5_log)
     print(f"[Stage5] done - {len(synth_images)} 枚合成完了")
 
     finished = finish_canva(synth_images, joint_cast, pipeline_dir / "stage5_final",
-                            work_key, skip_canva, stage5_log)
+                            primary.work_key, skip_canva, stage5_log)
     result.stage5_canva_skipped = stage5_log.get("stage5_canva_skipped", [])
     result.stage5_paths = {key: [str(path) for path in paths] for key, paths in finished.items()}
     if tripo_check:
@@ -1957,12 +1970,14 @@ def _maybe_prompt_ambiguous_fields_interactively(
     from src.utils.dataset import _AMBIGUOUS_FIELD_SPECS, describe_ambiguous_field_resolutions
 
     for cp in char_params:
-        form = cp.get("form", "corefolder")
+        num, form, work_key = resolve_target(
+            cp["num"], cp.get("form", "corefolder"), cp.get("work_key", default_work_key),
+        )
         applicable_specs = [s for s in _AMBIGUOUS_FIELD_SPECS if form in s.forms]
         if not applicable_specs:
             continue
 
-        record = find_character(cp["num"], cp.get("work_key", default_work_key))
+        record = find_character(num, work_key)
         if record is None:
             continue
 
@@ -2035,7 +2050,7 @@ def main() -> None:
     char_group.add_argument(
         "--nums",
         help=(
-            "複数キャラクター番号 カンマ区切り (例: 25,57)。"
+            "バッジをカンマ区切りで指定 (例: 25,57 / NTS-78,SCG-NNE)。"
             "2 件以上指定すると全員を 1 枚に合同生成する (マルチキャラクターシーン)。"
         ),
     )
@@ -2250,24 +2265,26 @@ def main() -> None:
 
     elif args.nums:
         raw_nums = [s.strip() for s in args.nums.split(",") if s.strip()]
-        nums: list[int | str] = [_resolve_num_arg(s) for s in raw_nums]
-        if not nums:
+        if not raw_nums:
             sys.exit("[ERROR] --nums に有効な番号がありません。")
+        cast = _resolve_cast(raw_nums, args.form, args.work)
         nums_states = [s.strip() for s in args.states.split(";")] if args.states else []
-        if len(nums_states) > len(nums):
+        if len(nums_states) > len(cast):
             sys.exit("[ERROR] --states の件数が --nums のキャラクター数より多くなっています。")
-        for index, n in enumerate(nums):
+        for index, target in enumerate(cast):
+            num = (_resolve_num_arg(target.num) if isinstance(target.num, str)
+                   and target.work_key == "#Works_NumberTales" else target.num)
             char_params.append({
                 "state": nums_states[index] if index < len(nums_states) else args.state,
-                "num": n,
-                "form": args.form,
+                "num": num,
+                "form": target.form,
                 "scene": args.scene,
                 "style": args.style,
                 "composition": args.composition,
                 "background": args.background,
                 "costume": args.costume,
                 "field_overrides": dict(field_override),
-                "work_key": args.work,
+                "work_key": target.work_key,
             })
 
     elif args.num:
@@ -2312,6 +2329,7 @@ def main() -> None:
             plan = plan_pipeline(
                 [cp["num"] for cp in char_params], [cp.get("form", args.form) for cp in char_params],
                 first.get("work_key", args.work),
+                work_keys=[cp.get("work_key", args.work) for cp in char_params],
                 scene=first.get("scene", "") or args.scene, style=first.get("style", args.style),
                 composition=first.get("composition", args.composition),
                 background=first.get("background", args.background), costume=first.get("costume", args.costume),
@@ -2401,6 +2419,7 @@ def main() -> None:
             forms=combined_forms,
             form=combined_forms[0],
             work_key=char_params[0].get("work_key", args.work),
+            work_keys=[cp.get("work_key", args.work) for cp in char_params],
             out_dir=args.out,
             scene=combined_scene,
             style=char_params[0].get("style", args.style),

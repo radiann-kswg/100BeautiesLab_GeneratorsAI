@@ -138,7 +138,7 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 
 ## 出力パス規則
 
-- 既定は `output/{YYYYMMDD}/{ts}_{provider}_{form}_num{NNN}[_suffix]/`（日付フォルダと実行フォルダの2階層）。合同は `nums{AAA}_{BBB}`、NumberTales 以外は作品内の識別子を使う。1実行につき1フォルダを使い、各ステージの子生成は `date_group=False` で日付階層を省く。
+- 既定は `output/{YYYYMMDD}/{ts}_{provider}_{form}_num{NNN}[_suffix]/`（日付フォルダと実行フォルダの2階層）。合同は `nums{AAA}_{BBB}`、NumberTales 以外は作品内の識別子を使う。作品をまたぐ合同では実行名と人物別フォルダー名に作品コードを付ける。1実行につき1フォルダを使い、各ステージの子生成は `date_group=False` で日付階層を省く。
 - `OUTPUT_BASE_DIR`（互換の `OUTPUT_DIR`）や `--out` を使うときも [出力とログ](docs/output-and-logs.md) に従い、`src/utils/paths.py` の `build_run_output_dir()` を使う。再生成は新規 run に保存し、不要になった run はレビュー後に手動で削除する。
 
 ## 実行ログ規約
