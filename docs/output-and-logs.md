@@ -120,6 +120,7 @@ NumberTales 以外の作品は `num{NNN}` の位置に作品内の識別子が�
 | `record_capabilities`   | キャラ/形態の AI ヒント有無、衣装語フィルタ前後件数、DB 画像存在チェック等             |
 | `ai_training_gate`      | AI 学習/生成オプトアウト・ゲートの判定 ([`usage-generation.md`](usage-generation.md) の 1-1) |
 | `content_restrictions`  | プロンプトに足した、原著作者のガイドラインの禁止事項 ([`usage-generation.md`](usage-generation.md) の 1-2)。`work_key` / `group_ja`（ガイドラインの列）/ `violations`（全作品共通の違反行為）/ `restricted[]`（`label_ja` / `label_en` / `raw` / `kind`: `prohibited` / `permit_required` / `see_notes`）/ `permitted`（依頼者が `--permit` で外した項目）/ `notes`（関係する注釈）。上流に宣言が無い版では `null`。2026-11-30 以前のログには無い |
+| `joint_content_restrictions` | 作品をまたぐ合同合成で適用した、先頭以外の作品の制限一覧。各項目は `content_restrictions` と同じ形式。 |
 | ↳ `character_badge`     | 参照画像の同定に使ったインデックスバッジ。`Num` と一致しないキャラがある (`2-alt` → `2B`) |
 | `status`                | `"ok"` / `"failed"` / `"partial"`                                                      |
 | `results[]`             | 各生成ファイルの結果。失敗時は `status: "failed"` + 簡易メッセージ                     |
@@ -217,6 +218,10 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_num{NNN}/      # ← 1 実行 = 1 フォ�
 
 ### 合同キャラクター (`--nums`)
 
+作品をまたぐ合同では、実行名の `nums` と人物別の `char_` に作品コードを含める。
+例として `…_corefolder_numsNTS-078_SCG-NNE/` の人物別フォルダーは `char_NTS-078/` と
+`char_SCG-NNE/` になる。人物別ログのキーにもこの名前を使う。
+
 ```text
 output/{YYYYMMDD}/{ts}_pipeline_{form}_nums{AAA}_{BBB}/
 ├── stage1_prompt/
@@ -242,7 +247,8 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_nums{AAA}_{BBB}/
 | フィールド         | 説明                                                                                        |
 | ------------------ | ------------------------------------------------------------------------------------------- |
 | `nums`             | 対象キャラ番号リスト                                                                        |
-| `form`             | 形態 (`corefolder` / `humanoid`)                                                            |
+| `form` / `forms` | 単体の形態、または合同の人物別形態 (`nums` と同順) |
+| `work_keys` | 合同の人物別作品キー (`nums` と同順)。従来の `work_key` には先頭の作品キーを残す。 |
 | `stage3_paths`     | Stage 3 生成パス。単体は配列、合同は `char_{NNN}` キーごとの dict + `"all"` キー。合同の `composition_rough` は全体構図ラフ (検査に落ちて描き直した分を含む)、`composition_guide` はそのうち合成のガイドに使ったもの (体数と識別要素の検査を通ったもの。最大 2 枚、無ければ空。完成画像はガイド 1 枚につき 1 枚で、ガイドが無いときはガイドなしで 2 枚) |
 | `stage4_paths` | Stage 4 の検査済み候補。合同の `all` は人物別の `char_{NNN}` を合算し、`best_per_char` は各人物の清書参照に選んだ 1 枚を記録する。 |
 | `stage5_paths`     | `synth` / `canva` / `all` の3キー                                                           |
@@ -255,7 +261,7 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_nums{AAA}_{BBB}/
 | `style_gate` | 清書に渡したラフ（合同は単体レンダー）ごとの作風の点と、色付き・白黒のどちらで渡したか。 |
 
 MCP の結果と分割 CLI の `pipeline_state.json` の `stage5` にも同じ項目を保持する。MCP のログ照会では `stages.stage5` の `checks`、`inspection`、`retries` を参照する。
-| `stage1_prompts`   | シーン / キャラ名 / `iterate_from` + `revisions` (i2i 時)。通常生成の `gemini_refinement: skipped_base_prompt` は Gemini テキスト加工を省き、公式指定を含む土台を描画に使うことを示す（合同は DB の Num ごとの辞書）。軽い加筆は `quick: true` と `prompt_source` |
+| `stage1_prompts`   | シーン / キャラ名 / `iterate_from` + `revisions` (i2i 時)。通常生成の `gemini_refinement: skipped_base_prompt` は Gemini テキスト加工を省き、公式指定を含む土台を描画に使うことを示す。合同では人物別の辞書になり、同じ作品では DB の Num、作品をまたぐ場合は `NTS-078` など作品コード付きの値をキーにする。軽い加筆は `quick: true` と `prompt_source` |
 | `content_screening` | 生成前の、原著作者のガイドラインの禁止事項の判定 ([`usage-generation.md`](usage-generation.md) の 1-2)。通ったときは `requests`（判定に渡した依頼の内容）/ `hits`（空）/ `permitted`（`--permit` で外した項目）/ `restrictions`（作品ごとの制限。形は `run_meta.json` の `content_restrictions` と同じ）。上流に宣言が無い版では `null`。当たった・判定できなかったときは生成せず、`status: "failed"` と `errors` に理由（当たった項目、または判定の失敗）を残し、`content_screening` は `null` のまま。2026-11-30 以前のログには無い |
 | `input_images`     | 依頼者が渡した入力画像の記録 (`role` / `note` / `provenance` / `source` / `bytes` / `width` / `height` / `sha256` / `stages` / `grayscale` / `file`) |
 | `status`           | `"ok"` / `"failed"` / `"partial"`                                                           |
@@ -305,4 +311,4 @@ MCP の `numbertales_get_run_logs` でも `stages.stage4.unverified` に元ラ�
   - 既存ファイルの一括検証/修正は [`tools.md`](tools.md#画像-mime-チェック-check_image_mime) を参照。
 - **不要なフォルダの削除**: レビュー済みで残しておく価値のない run は手動削除でよい。ただし notes.md に教訓を残してからにする。
 
-合同の Stage 1 は全員の加工後に `stage1_prompts.gemini_refinement` をキャラクター番号別に記録します。Tripo を残高不足・残高照会失敗・キー未設定で省いたときは `tripo_review.skipped=true` と理由を保存し、完成画像を返します。
+合同の Stage 1 は全員の加工後に `stage1_prompts.gemini_refinement` を人物別に記録します。Tripo を残高不足・残高照会失敗・キー未設定で省いたときは `tripo_review.skipped=true` と理由を保存し、完成画像を返します。

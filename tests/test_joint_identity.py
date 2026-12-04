@@ -54,7 +54,7 @@ def test_joint_references_are_labelled_with_their_owner(tmp_path, monkeypatch):
 
 def test_composition_prompt_names_the_owner_rule_and_an_explicit_reference_range():
     records = [find_character(20, WORK), find_character("2-alt", WORK)]
-    forms = {20: "corefolder", "2-alt": "corefolder"}
+    forms = ["corefolder", "corefolder"]
     for has_guide in (True, False):
         prompt = image_pipeline._build_multi_char_composition_prompt(records, forms, "ソファ", has_comp_rough=has_guide)
         assert "[識別要素の持ち主]" in prompt and "持ち主のキャラクターにだけ描く" in prompt

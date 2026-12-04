@@ -258,7 +258,7 @@ def test_joint_uses_inputs_only_in_the_final_composition(tmp_path, painter):
 
     # 前に添付する入力画像の枚数だけ、合成プロンプトの参照の番号がずれる
     records57 = [find_character(57), find_character(25)]
-    forms = {57: "corefolder", 25: "corefolder"}
+    forms = ["corefolder", "corefolder"]
     shifted = image_pipeline._build_multi_char_composition_prompt(records57, forms, "", has_comp_rough=True, ref_offset=2)
     assert "- 参照3 (構図ガイド)" in shifted and "- 参照4: " in shifted and "- 参照5: " in shifted
     assert "参照4〜5のデザインに忠実に描く" in shifted and "キャラクターの完成イラストに揃える" in shifted
@@ -450,7 +450,7 @@ def test_joint_final_uses_grayscale_renders_and_official_art_for_style(tmp_path,
     assert "作風・線・塗り・配色の正典" in overrides[officials[1][0]] and "corefolder の姿だけ" in overrides[officials[1][0]]
 
     prompt = image_pipeline._build_multi_char_composition_prompt(
-        records, {25: "corefolder", 52: "corefolder"}, "", has_comp_rough=True, shape_only=True)
+        records, ["corefolder", "corefolder"], "", has_comp_rough=True, shape_only=True)
     assert "白黒で渡したものは形と配置だけ" in prompt and "各キャラクターの公式画像に揃える" in prompt
 
     # 作風が公式に近いと採点されたレンダーは、色付きのまま描き込みも渡す（2026-12-03: 一律の白黒で描き込みが消えた）

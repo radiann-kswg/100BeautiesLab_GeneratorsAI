@@ -85,6 +85,7 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 | 豹変系女子 | `ENE` | `SCG-ENE` | 方位 (`ENE`) |
 
 - 作品コード付きのバッジなら `--work` は不要（コードから作品キーを決める）。バッジ本体だけを渡すときは `--work "#Works_ShauErRiders"` を併用する。
+- 作品をまたぐ合同では、`--nums NTS-78,SCG-NNE` のように全員を作品コード付きで指定する。各バッジを対応する作品で解決し、形態もキャラクターごとに決める。先頭だけに作品コードがある従来の指定では、コードのない残りのバッジにも先頭の作品を使う。
 - 従来の指定（`Num` の `2-alt`、作品内の識別子 `Mouse`）もそのまま使える。
 - バッジは文字列の完全一致で引く（ShapeChangerAI と同じ規則）。`0`（零 零）・`00`（零 百）・`000`（チトセ）は別のキャラクターで、数値の 0 にまとめない。内部で使う値と出力名も `0` / `00` / `000` のまま。バッジに無い数字（`057`）は従来どおり番号 57 として引く。MCP は 1 未満の整数を受け付けないので、`0` は文字列（`"0"` か `"NTS-0"`）で渡す。
 - NumberTales 以外の作品はコアフォルダ形態を持たないため、`--form` の指定にかかわらず `humanoid` として扱う。プロンプトからコアフォルダ・私服の区別などの固定文言を外し、作品名も切り替える。
@@ -93,10 +94,11 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 - インデックスが複数キーで、先頭の値だけでは一意にならない作品（アンオースドロジカ `#DB_PrimaryMobs` の `Logic.LogicSeries` `74x` と `Logic.Num` `181`）は、先頭のレコード以外をバッジ（`74x181`）で指す。`74x` だけを渡すと先頭のレコードになる。
 - 人型とは限らない種族（アンオースドロジカのオートマトンなど）は、作品別の形態共通データセットの `race_profiles.<RaceType>`（[`tools.md`](tools.md) の 3 章）で `[形態固定ルール]`・体のつくりの禁止語・保つ特徴を置き換える。宣言の無い作品・種族は従来の人型の規則のまま。
 - 出力フォルダーは `…_{provider}_humanoid_num{識別子}`（例: `…_pipeline_humanoid_numMouse`）。作品キーは `run_meta.json` に残る。
-- 対象外: `--natural` / `--story` での他作品の名前解決、作品をまたぐ合同生成（`--nums` は 1 作品）、豹変後の姿を選ぶ専用オプション、SDXL（NumberTales 用 LoRA）。
+- 作品をまたぐ合同は `--nums` から指定する。`--natural` / `--story` の名前解決と SDXL の LoRA は NumberTales 向け。
 
 ```bash
 python -m src.pipeline.image_pipeline --badge SAR-EZ1 --scene "訓練場で構えているシーン" --skip-canva
+python -m src.pipeline.image_pipeline --nums NTS-78,SCG-NNE --form corefolder --scene "月明かりの寝室でタロット占いをする" --dry-run
 python -m src.batch_generate --nums SAR-EZ1,SAR-EZ4 --forms both --provider both --dry-run
 ```
 
@@ -670,7 +672,10 @@ python -m src.pipeline.stage_cli stage2 --run-dir <run-dir> --reference-decision
 python -m src.pipeline.stage_cli stage2 --run-dir <run-dir> --reference-decision cancel
 ```
 
-合同では `--badge` で警告対象も指定する。続行回答後に Stage 3 以降を実行する。
+合同では `--badge` で警告対象も指定する。作品をまたぐ合同は、分割 CLI の `stage1` でも
+`--nums NTS-78,SCG-NNE` のように作品コード付きバッジで指定できる。
+`stage2` の個別実行・回答と `stage3` / `stage4` でも、対象を `--badge SCG-NNE` のように指定できる。
+続行回答後に Stage 3 以降を実行する。
 未提示の警告への事前回答は拒否する。回答待ちの再開では観察 API を再実行しない。
 通し CLI は対話端末で回答できるが、EOF 終了後の同一 run 再開には対応せず、再起動は新規実行になる。
 古い分割 state に観察情報がない場合は、Stage 3 の前に Stage 2 を実行し直す。

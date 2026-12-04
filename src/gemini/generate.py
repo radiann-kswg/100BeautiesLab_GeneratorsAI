@@ -280,6 +280,7 @@ def generate_image(
     extra_ref_label: str = REF_LABEL_EXTRA,
     trailing_ref_locals: list[str] | None = None,
     ref_label_overrides: dict[str, str] | None = None,
+    joint_content_restrictions: list[dict] | None = None,
 ) -> list[Path]:
     """Imagen 3 でキャラクター画像を生成して保存する。
 
@@ -297,6 +298,7 @@ def generate_image(
     trailing_ref_locals: 公式 DB 参照の後ろに添付する追加参照 (依頼者が渡した参考画像など)。
     ref_label_overrides: {パス: ラベル}。起点画像・追加参照の役割ラベルを、パスごとに差し替える
                          (依頼者が渡した入力画像の役割。src/pipeline/input_images.py)。
+    joint_content_restrictions: 合同合成で先頭以外の作品にも適用するガイドラインの禁止事項。
 
     Returns
     -------
@@ -382,9 +384,14 @@ def generate_image(
     if _no_text_suffix not in prompt_text:
         prompt_text = prompt_text + _no_text_suffix
     # 原著作者のガイドラインの禁止事項 (prompt_override でも維持)
-    content_block = content_policy.prompt_block(content_policy.restriction_for(record))
+    primary_restriction = content_policy.restriction_for(record)
+    content_block = content_policy.prompt_block(primary_restriction)
     if content_block and content_block not in prompt_text:
         prompt_text += "\n" + content_block
+    for restriction in joint_content_restrictions or []:
+        joint_block = content_policy.prompt_block(restriction)
+        if joint_block and joint_block not in prompt_text:
+            prompt_text += "\n対象作品: " + restriction["work_key"] + "\n" + joint_block
     ref_url = data["reference_image_url"]
     ref_urls = data.get("reference_image_urls") or []
     ref_locals = data.get("reference_local_paths") or []
@@ -475,7 +482,8 @@ def generate_image(
             ),
             "record_capabilities": collect_record_capabilities(record, form=form),
             "ai_training_gate": ai_gate,
-            "content_restrictions": content_policy.restriction_for(record),
+            "content_restrictions": primary_restriction,
+            **({"joint_content_restrictions": joint_content_restrictions} if joint_content_restrictions else {}),
         },
     )
     print(f"[INFO] ログ: {log_paths['meta']}")
