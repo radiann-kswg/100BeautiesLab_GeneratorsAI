@@ -1062,13 +1062,6 @@ def _build_multi_char_composition_prompt(
     lines.extend(f"[{_char_label(r)} の部位仕様]\n"
                  + build_appearance_detail_block(r, char_form)
                  for r, char_form in zip(records, forms))
-    # Gemini は先頭キャラの制限を自動で足す。残りの作品の制限も合成へ渡す。
-    other_works = {r.get("work_key"): r for r in records[1:]
-                   if r.get("work_key") != records[0].get("work_key")} if records else {}
-    for record in other_works.values():
-        block = content_policy.prompt_block(content_policy.restriction_for(record))
-        if block:
-            lines.append(f"{_char_label(record)} の作品（{record['work_key']}）\n{block}")
     lines.append(IMAGE_TEXT_POLICY)
     return "\n".join(lines)
 
@@ -1206,6 +1199,7 @@ def _compose_multi_char(
     official_refs: list[str] | None = None,
     shape_only: bool = False,
     style: dict[str, dict] | None = None,
+    cast_records: list[dict] | None = None,
 ) -> list[Path]:
     """Stage 5: 各キャラクターの単体完成レンダーを Gemini マルチ参照で 1 枚に合成する。
 
@@ -1219,6 +1213,7 @@ def _compose_multi_char(
     inputs は依頼者が渡した入力画像。合同生成ではここでだけ使う（加筆の起点・赤入れ・構図参考は
     レンダーの前、参考画像は後ろに、役割のラベルを付けて添付する）。
     ref_labels は :func:`_joint_ref_labels` が作る、レンダーと部位図の持ち主を書いたラベル。
+    cast_records に別作品があれば、その作品のガイドラインも描画と実行ログへ渡す。
     """
     from src.gemini.generate import generate_image
     from src.pipeline import input_images
@@ -1249,6 +1244,12 @@ def _compose_multi_char(
     input_block = input_images.prompt_block(inputs, 5, has_revisions=has_revisions)
     if input_block:
         composition_prompt = input_block + "\n\n" + composition_prompt
+    other_works = {record.get("work_key"): record for record in cast_records or ()
+                   if record.get("work_key") != work_key}
+    other_restrictions = [
+        restriction for record in other_works.values()
+        if (restriction := content_policy.restriction_for(record)) is not None
+    ]
     inter_sleep = float(os.environ.get("GEMINI_IMAGE_SLEEP", "6"))
 
     results: list[Path] = []
@@ -1270,6 +1271,7 @@ def _compose_multi_char(
                 extra_ref_label=render_label,
                 trailing_ref_locals=[str(image["path"]) for image in trailing] or None,
                 ref_label_overrides={**labels, **input_images.labels([*front, *trailing])} or None,
+                joint_content_restrictions=other_restrictions,
                 skip_db_refs=True,  # 先頭キャラだけの DB 全体図は混ぜず、各キャラの部位図を明示添付
             )
             results.extend(paths)
@@ -1301,7 +1303,7 @@ def _review_joint_finals(
             work_key, count=1, detail_refs=[path for group in details for path in group], ref_labels=labels,
             edit_from=original if method == "side_edit" else None,
             official_refs=[path for group in officials for path in group], shape_only=method != "side_edit",
-            style={**(style or {}), str(original): {"colour": True}},
+            style={**(style or {}), str(original): {"colour": True}}, cast_records=records,
         )
 
     return final_review.review_images(images, members, run_dir, log, redraw, renders=renders, scene=scene)
@@ -1634,6 +1636,7 @@ def _run_combined_pipeline(
                     count=1,
                     detail_refs=[p for group in details for p in group],
                     ref_labels=_joint_ref_labels(records, comp_ref_images, details),
+                    cast_records=records,
                 )
                 comp_rough_entries.extend((path, variant) for path in generated)
                 comp_rough_paths.extend(generated)
@@ -1743,6 +1746,7 @@ def _run_combined_pipeline(
             count=1,
             detail_refs=[p for group in details for p in group],
             ref_labels=_joint_ref_labels(records, per_char_best, details),
+            cast_records=records,
         )
         result.stage3_paths["composition_rough"] += [str(p) for p in redrawn]
         return redrawn
@@ -1799,6 +1803,7 @@ def _run_combined_pipeline(
             official_refs=[path for group in officials for path in group],
             shape_only=True,
             style=render_style,
+            cast_records=records,
         )
         synth_images += _review_joint_finals(
             rendered, members, per_char_inspected, per_char_best, pipeline_dir,

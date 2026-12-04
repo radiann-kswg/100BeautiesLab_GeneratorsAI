@@ -659,6 +659,7 @@ def cmd_stage5(args: argparse.Namespace) -> None:
             ref_labels=_joint_ref_labels(records, bests, details, officials=officials, forms=forms),
             official_refs=[path for group in officials for path in group],
             shape_only=True,
+            cast_records=records,
         )
         s5 = state.setdefault("stage5", {"synth": [], "canva": [], "all": []})
         cast = list(zip(records, forms))

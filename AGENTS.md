@@ -145,7 +145,7 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 
 - Stage 4 の初回検査・修正後再検査が未完了のラフは `stage4_paths.unverified` に記録する。清書候補と分割 CLI の再開方法は [出力とログ](docs/output-and-logs.md) を参照。
 - 単体・合同の清書検査は人物別の指摘、修正候補の採否、未確認理由を [出力とログ](docs/output-and-logs.md) に従って記録する。
-- 原著作者のガイドラインの禁止事項は、生成ごとの `run_meta.json` の `content_restrictions`（プロンプトに足した制限）と、`pipeline_summary.json` の `content_screening`（生成前の判定）に残す。上流に宣言が無い版ではどちらも `null`。判定で当たった・判定できなかった実行は生成せず `status: "failed"` と `errors` に理由を残す（[出力とログ](docs/output-and-logs.md)）。
+- 原著作者のガイドラインの禁止事項は、生成ごとの `run_meta.json` の `content_restrictions`（プロンプトに足した制限）と、`pipeline_summary.json` の `content_screening`（生成前の判定）に残す。作品をまたぐ合同合成では先頭以外の作品の制限も `joint_content_restrictions` に残す。上流に宣言が無い版では `content_restrictions` と `content_screening` は `null`。判定で当たった・判定できなかった実行は生成せず `status: "failed"` と `errors` に理由を残す（[出力とログ](docs/output-and-logs.md)）。
 
 ### Stage 2 のデザイン参照と確認待ち
 
