@@ -278,8 +278,18 @@ i2i 用フラグ (`--iterate-from` / `--revisions`) は [`usage-iterate.md`](usa
 - 「思想／政治／宗教への関与」は、特定の立場や信仰の宣伝・勧誘・強制など、描写に含まれる過剰な関与で判定する。趣味や娯楽としてのタロット占いは通常の創作場面として扱う。この判断基準を生成前の判定、描画指示、画像検査で共有する。
 - 原著作者の許可を得た項目だけ `--permit 項目名`（日本語か英語の項目名。繰り返して指定。MCP は `permits`）で外す。
   禁止の項目や、描く作品に無い項目はエラー。作品をまたぐ合同では、その項目が要許可の作品にだけ効く。
-- 単体プロバイダの CLI（`src.gemini.generate` など）とバッチは、プロンプトへの追加と記録だけ行う（生成前の判定と `--permit` はパイプラインだけ）。
-  `adobe` / `sdxl` とテキスト生成（`text_pipeline`）は未対応。
+- 生成経路ごとの扱い:
+
+  | 経路 | 生成前の判定・`--permit` | プロンプト | 画像の内容判定 |
+  | --- | --- | --- | --- |
+  | 通しのパイプライン（単体・合同） | あり | あり | Stage 4/5 で検査し、`clear` / `no_policy` だけ出す |
+  | 軽い加筆（`--quick`） | あり | あり | 加筆後の画像を禁止事項だけ検査する |
+  | 分割 CLI（`stage_cli`） | `stage1` で行い、`pipeline_state.json` に `content_screening` と `permits` を残す。以降の stage も同じ許可を当てる | あり | 通しと同じ（`stage5.stage5_content` / `stage5.stage5_withheld`） |
+  | 単体プロバイダの CLI（`src.gemini.generate` / `src.openai.generate`）・バッチ | なし | あり | 検査しない。`run_meta.json` の `content_review` に `unchecked`（宣言が無い版は `no_policy`）を残す。外へ出す前にパイプラインを通すこと |
+  | `adobe` / `sdxl`・テキスト生成（`text_pipeline`） | なし | なし | 未対応 |
+
+- 入力画像（`--images`・MCP の `images`・改稿の起点）は、生成前の判定では添えた説明（`note`）だけを見る。画像そのものの内容は、それを元にした出力を Stage 4/5（軽い加筆は加筆後の検査）で判定する。
+- `_creations-ai` に `content_policy` が無い版では、どの経路も判定を `no_policy` として記録し、従来どおり出力する（検査済みとは扱わない）。
 
 ---
 

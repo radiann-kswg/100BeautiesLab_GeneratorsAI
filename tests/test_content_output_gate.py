@@ -17,7 +17,7 @@ _POLICY = {
     "by_work": {"#Works_NumberTales": {
         "group_ja": "ナンバーテールズ", "prohibited": [
             {"label_ja": "暴力・攻撃的なもの", "label_en": "Violence", "raw": "NG"}],
-        "permit_required": [], "see_notes": []}},
+        "permit_required": [{"label_ja": "流血表現", "label_en": "Blood", "raw": "要許可"}], "see_notes": []}},
     "notes": [],
 }
 _NT = {"work_key": "#Works_NumberTales", "data": {"Num": 57}}
@@ -109,6 +109,39 @@ def test_quick_inspects_the_final_only_for_guideline_items(tmp_path, policy):
 def test_quick_without_policy_does_not_call_vision(tmp_path):
     judged = content_policy.inspect_image(tmp_path / "q.png", [_NT], lambda *_: pytest.fail("呼ばない"))
     assert judged["status"] == "no_policy"
+
+
+@pytest.mark.parametrize("hits", [[], [{"item": "暴力・攻撃的なもの", "reason": "殴り合い"}]])
+def test_stage_cli_screens_like_the_pipeline_and_keeps_permits_for_later_stages(tmp_path, monkeypatch, policy, hits):
+    import sys
+
+    from src.pipeline import stage_cli
+
+    monkeypatch.setattr(stage_cli, "refine_prompt_dual", lambda record, form, **kw: {"gemini": "p", "openai": "p"})
+    asked = []
+    monkeypatch.setattr(content_policy, "_ask_openai", lambda text: asked.append(text) or {"hits": hits})
+    monkeypatch.setattr(sys, "argv", ["stage_cli", "stage1", "--badge", "57", "--scene", "雨の路地",
+                                      "--permit", "流血表現", "--out", str(tmp_path)])
+    if hits:
+        with pytest.raises(SystemExit, match="暴力"):
+            stage_cli.main()
+        assert not list(tmp_path.rglob("pipeline_state.json"))       # 判定で止めた実行は先へ進めない
+        return
+    stage_cli.main()
+    state_file, = tmp_path.rglob("pipeline_state.json")
+    state = stage_cli.json.loads(state_file.read_text(encoding="utf-8"))
+    assert asked and "場面: 雨の路地" in state["content_screening"]["requests"]
+    assert state["permits"] == ["流血表現"] and state["content_screening"]["permitted"] == ["流血表現（Blood）"]
+
+    seen = []
+    monkeypatch.setattr(stage_cli, "cmd_status", lambda args: seen.append(content_policy.restriction_for(_NT)))
+    monkeypatch.setattr(sys, "argv", ["stage_cli", "status", "--run-dir", str(state_file.parent)])
+    stage_cli.main()
+    assert seen[0]["permitted"] == ["流血表現（Blood）"]     # 以降の stage も stage1 の許可で制限を引く
+
+
+def test_direct_provider_runs_record_that_the_image_was_not_inspected(policy):
+    assert content_policy.verdict([], [content_policy.restriction_for(_NT)])["status"] == "unchecked"
 
 
 def test_mcp_publishes_only_releasable_finals_and_no_pre_inspection_links(monkeypatch, tmp_path):

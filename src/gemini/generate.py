@@ -484,6 +484,8 @@ def generate_image(
             "ai_training_gate": ai_gate,
             "content_restrictions": primary_restriction,
             **({"joint_content_restrictions": joint_content_restrictions} if joint_content_restrictions else {}),
+            # この呼び出しは画像の内容を検査しない（パイプラインは Stage 4/5 で検査する）。未検査であることを残す
+            "content_review": content_policy.verdict([], [primary_restriction, *(joint_content_restrictions or [])]),
         },
     )
     print(f"[INFO] ログ: {log_paths['meta']}")

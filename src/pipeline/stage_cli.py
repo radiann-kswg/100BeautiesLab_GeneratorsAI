@@ -74,7 +74,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from src.utils import build_run_output_dir, find_character  # noqa: E402
+from src.utils import build_run_output_dir, content_policy, find_character  # noqa: E402
 from src.utils.dataset import apply_generation_gate, resolve_target  # noqa: E402
 from src.pipeline.prompt_refiner import (  # noqa: E402
     refine_prompt_dual,
@@ -98,6 +98,7 @@ from src.pipeline.image_pipeline import (  # noqa: E402
     _review_joint_finals,
     final_review,
     _fmt_num,
+    _screen_content,
     _ROUGH_COUNT,
     _MULTI_ROUGH_PER_CHAR,
     _STAGE5_SYNTH_COUNT,
@@ -180,6 +181,18 @@ def _resolve_arg_num(args: argparse.Namespace, state: dict) -> None:
 # Stage 1: プロンプト生成 + run-dir / state 作成
 # ──────────────────────────────────────────
 
+def _screen_stage1(records: list[dict], args: argparse.Namespace, scene: str,
+                   revisions: "list[str] | None") -> "dict | None":
+    """通しのパイプラインと同じ、生成前のガイドラインの判定。当たる・判定できなければ state を作らずに止める。"""
+    from types import SimpleNamespace
+
+    result = SimpleNamespace(status="ok", errors=[], content_screening=None)
+    if _screen_content(result, records, args.permit, scene=scene, style=args.style,
+                       composition=args.composition, background=args.background, revisions=revisions):
+        sys.exit(f"[ERROR] Stage1: {' / '.join(result.errors)}")
+    return result.content_screening
+
+
 def _stage1_combined(args: argparse.Namespace) -> None:
     """合同 (複数キャラ 1 枚合成) の stage1。
 
@@ -222,6 +235,7 @@ def _stage1_combined(args: argparse.Namespace) -> None:
         revisions = [
             r for r in args.revisions.replace(";", "\n").splitlines() if r.strip()
         ]
+    screening = _screen_stage1(records, args, scene, revisions)
 
     stage1_dir = run_dir / "stage1_prompt"
     chars: dict[str, dict] = {}
@@ -260,6 +274,8 @@ def _stage1_combined(args: argparse.Namespace) -> None:
         "correction_mode": args.correction_mode,
         "iterate_from": args.iterate_from,
         "revisions": revisions,
+        "permits": args.permit,
+        "content_screening": screening,
         "chars": chars,
         "stage5": {"synth": [], "canva": [], "all": []},
         "stages_done": [],
@@ -301,18 +317,19 @@ def cmd_stage1(args: argparse.Namespace) -> None:
         if scene:
             print(f"[Stage1] シーン: {scene} (自動生成)")
 
+    revisions = None
+    if args.revisions:
+        revisions = [
+            r for r in args.revisions.replace(";", "\n").splitlines() if r.strip()
+        ]
+    screening = _screen_stage1([record], args, scene, revisions)
+
     prompts = refine_prompt_dual(
         record, args.form,
         scene=scene, style=args.style,
         composition=args.composition, background=args.background, refine_gemini=False,
     )
     _save_stage1(stage1_dir, prompts)
-
-    revisions = None
-    if args.revisions:
-        revisions = [
-            r for r in args.revisions.replace(";", "\n").splitlines() if r.strip()
-        ]
 
     state = {
         "num": args.num,
@@ -326,6 +343,8 @@ def cmd_stage1(args: argparse.Namespace) -> None:
         "correction_mode": args.correction_mode,
         "iterate_from": args.iterate_from,
         "revisions": revisions,
+        "permits": args.permit,
+        "content_screening": screening,
         "prompts": prompts,
         "record": record,          # JSON シリアライズ可能 (DB 由来)
         "stage3": {},
@@ -795,6 +814,8 @@ def build_parser() -> argparse.ArgumentParser:
     p1.add_argument("--iterate-from", default=None, dest="iterate_from",
                     help="i2i 起点画像/run-dir")
     p1.add_argument("--revisions", default=None, help="i2i 修正指示 (';'/改行区切り)")
+    p1.add_argument("--permit", action="append", default=[], metavar="項目",
+                    help="原著作者の許可を得たガイドラインの要許可の項目（繰り返して指定。以降の stage にも効く）")
     p1.set_defaults(func=cmd_stage1)
 
     p2 = sub.add_parser("stage2", help="キャラクター DB データ取得")
@@ -842,8 +863,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
+    # 許可は stage1 で state に残し、以降の stage でもプロンプト・検査の制限に同じものを当てる
+    permits = getattr(args, "permit", None)
+    if getattr(args, "run_dir", None) and _state_path(Path(args.run_dir)).exists():
+        permits = _load_state(Path(args.run_dir)).get("permits")
     try:
-        args.func(args)
+        with content_policy.permits_scope(permits):
+            args.func(args)
     except (ReferenceConfirmationRequired, ReferenceCancelled) as exc:
         print(f"[確認待ち/中止] {exc}")
         sys.exit(2)
