@@ -331,6 +331,7 @@ python -m src.pipeline.image_pipeline --badge 35 --form humanoid --costume miko 
 
 - 残すもの: 権利のゲート、状態と衣装の指定、プロンプト。起点が以前のパイプライン実行の中の画像なら、その `stage1_prompt/prompt_base_gemini.txt` を使い回す。無ければ土台を組み直す。
 - 省くもの: Stage 1 の LLM 加工、Stage 2 の観察、Stage 4 の検査、Canva。
+- 加筆後の画像は、原著作者のガイドラインの禁止事項だけを Vision で 1 回検査する（上流に宣言が無い版では呼ばない）。禁止事項が残る・検査できなかった画像は `stage5_paths.all` に入れず `stage5_withheld` に理由を残し、実行は `partial` になる（[生成の使い方](usage-generation.md) の 1-2）。
 - 軽い加筆でも、連携が設定されTripoの利用可能残高が10クレジット以上なら、編集後に4視点を1組生成し、OpenAIで照合する。画像編集料に加えて両サービスの検査料金がかかる。編集だけ行うときは `--no-tripo-check`、MCPでは `tripo_check: false` を指定する。
 - 入力画像は、役割のラベルを付けて、この 1 回の編集にすべて渡す。
 

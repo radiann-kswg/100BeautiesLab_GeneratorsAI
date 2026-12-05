@@ -9,6 +9,7 @@ from beauty_review.final import FinalReview
 from beauty_review.measure import joint_tail_counts, measure
 
 from src.pipeline import correction_generator as correction
+from src.utils import content_policy
 from src.utils.dataset import extract_char_name, record_num
 
 
@@ -53,6 +54,7 @@ def _inspect(image, members, renders, scene, markup):
             "inspection_reference_paths": official[1:],
             "inspection_final": True,
             "inspection_subject": label if joint else None,
+            "content_policy_line": content_policy.inspection_line(content_policy.restriction_for(member.record)),
         }
         analysis = correction._analyze_rough_with_openai(
             image, spec, ref_image_path=official[0] if official else None,
@@ -124,6 +126,8 @@ def review_images(
         return path.relative_to(run_dir).as_posix() if path.is_relative_to(run_dir) else str(path)
 
     selected = []
+    restrictions = [content_policy.restriction_for(member.record) for member in members]
+    constraints = list(dict.fromkeys(filter(None, map(content_policy.inspection_line, restrictions))))
     # 全体の描き直しが 1 回採用されなかったら、同じ実行の残りの清書は描き直さない（指摘は stage5_checks に残る）。
     # 描き直しは同じ参照からの引き直しで、採用には指摘が減り、どの区分も増えないことが要る。2026-12-02〜03 の
     # 本番 8 実行では 18 回すべて不採用で、333 では Gemini が 3 回と所要時間が 177 秒から 645 秒に増えただけだった。
@@ -134,8 +138,6 @@ def review_images(
         report, inspection = _inspect(original, members, renders, scene, markup)
         kept = original
         log.setdefault("stage5_inspection", {})[key(original)] = inspection
-        constraints = list(dict.fromkeys(member.spec["content_policy_line"] for member in members
-                                         if member.spec.get("content_policy_line")))
         # 左右の反転だけなら部分修正。ほかの指摘もあれば描き直し、残った左右の反転を採用中の清書から部分修正する。
         # 描き直しだけで終えると、ほかの指摘と一緒に出た左右の反転が残り続けた（2026-12-02 の 25 の番号）
         other = [reason for reason in report.reasons if reason not in report.side_reasons]
@@ -186,5 +188,12 @@ def review_images(
             log.setdefault("stage5_checks", {})[key(kept)] = report.reasons
         if inspection["unverified"]:
             log.setdefault("stage5_unverified", {})[key(kept)] = " / ".join(inspection["unverified"])
-        selected.append(kept)
+        # 品質の指摘や未確認は結果に残して出すが、禁止事項が残る・内容を検査できなかった清書は外へ出さない
+        judged = content_policy.verdict(list(inspection["members"].values()), restrictions)
+        log.setdefault("stage5_content", {})[key(kept)] = judged
+        if content_policy.releasable(judged):
+            selected.append(kept)
+        else:
+            log.setdefault("stage5_withheld", {})[key(kept)] = judged["reason"]
+            print(f"[WARN] Stage5 {kept.name}: 内容判定 {judged['status']} のため出力しません ({judged['reason']})")
     return selected

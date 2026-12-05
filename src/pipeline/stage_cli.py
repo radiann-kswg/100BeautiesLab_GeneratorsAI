@@ -490,6 +490,8 @@ def _record_stage4_batch(s4: dict, corrected: dict, selected: list[str]) -> None
     unverified = _as_strs(corrected.get("unverified"))
     s4["unverified"] = [p for p in s4.get("unverified", []) if p not in selected] + unverified
     s4["needs_regen"] = [p for p in s4.get("needs_regen", []) if p not in selected] + _as_strs(corrected.get("needs_regen"))
+    blocked = s4.setdefault("content_blocked", [])     # 修正後も禁止事項が残った画像（清書に使わない）
+    blocked.extend(p for p in _as_strs(corrected.get("content_blocked")) if p not in blocked)
     for key in ("corrected", "passed"):
         bucket = s4.setdefault(key, [])
         for p in _as_strs(corrected.get(key)):

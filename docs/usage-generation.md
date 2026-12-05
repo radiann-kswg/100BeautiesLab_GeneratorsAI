@@ -258,8 +258,21 @@ i2i 用フラグ (`--iterate-from` / `--revisions`) は [`usage-iterate.md`](usa
 | --- | --- |
 | 生成前の判定 | パイプライン（単体・合同・軽い加筆）で、依頼の内容（場面〈自動生成も含む〉・画風・構図・背景・衣装・曖昧フィールドの指定・修正指示・入力画像の説明）が制限に当たるかを、画像を生成する前に LLM へ 1 回判定させる。当たる、または判定できなければ `status: failed` で止める |
 | プロンプト | `gemini.generate_image` / `openai.generate_image_dalle` のプロンプトに `[原著作者のガイドライン]`（共通の違反行為と、その作品で描かない表現）を足す。パイプラインの全段がここを通る |
-| 検査 | Stage 4 の検査で、違反行為や描かない表現に当たる描写を `禁止事項: 〜` として違反に数えさせる |
-| 記録 | `pipeline_summary.json` の `content_screening`、各生成の `run_meta.json` の `content_restrictions`、dry_run の `characters[].content_restrictions` |
+| 検査 | Stage 4 の検査・修正後の再検査と Stage 5 の清書の検査で、違反行為や描かない表現に当たる描写を `禁止事項: 〜` として違反に数えさせる。軽い加筆は加筆後の画像を禁止事項だけ検査する（Vision を 1 回呼ぶ） |
+| 出力の判断 | 内容の判定（下表）が `clear` か `no_policy` の画像だけを完成画像として外へ出す。`partial` の実行でも、禁止事項が残る画像と内容を検査できなかった画像は Canva・Tripo・MCP のリンク・GCS の記録に渡さない |
+| 記録 | `pipeline_summary.json` の `content_screening` / `content_review` / `stage5_withheld`、各生成の `run_meta.json` の `content_restrictions`、dry_run の `characters[].content_restrictions` |
+
+内容の判定は、品質の指摘（配色・欠落・尾数など）と分けて画像ごとに 1 つ付ける（`src/utils/content_policy.py` の `verdict`）。
+
+| 判定 | 意味 | 外へ出すか |
+| --- | --- | --- |
+| `clear` | 検査を終え、禁止事項に当たる描写が無い | 出す（品質の指摘は残して出す） |
+| `violation` | 禁止事項に当たる描写が残る | 出さない |
+| `unchecked` | 検査が拒否・失敗・未実行で、内容を確かめられていない | 出さない |
+| `no_policy` | 上流に `content_policy` の宣言が無い版。検査済みではないことを示す | 出す（従来どおり） |
+
+- Stage 4 で、修正後の再検査に `禁止事項: 〜` が残る画像は清書候補にせず `stage4_paths.content_blocked` に残し、元ラフを `needs_regen` に回す。品質だけの指摘は従来どおり候補に残す。
+- Stage 3 のラフと合同の構図ラフは内容を検査する前の画像なので、MCP はリンクを返さない（画像はローカルとログには残る）。
 
 - 禁止（`prohibited`）は常に描かない。許可が必要（`permit_required`）と、注釈で条件が決まる項目（`see_notes`）は既定で禁止と同じに扱う。
 - 「思想／政治／宗教への関与」は、特定の立場や信仰の宣伝・勧誘・強制など、描写に含まれる過剰な関与で判定する。趣味や娯楽としてのタロット占いは通常の創作場面として扱う。この判断基準を生成前の判定、描画指示、画像検査で共有する。

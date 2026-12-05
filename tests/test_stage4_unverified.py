@@ -162,7 +162,7 @@ def test_mcp_logs_expose_unverified_roughs_during_and_after_run(monkeypatch):
     for result in (None, server._run_and_publish({"stage4_paths": paths, "status": "partial"})):
         job.result = result
         log = json.loads(asyncio.run(server.numbertales_get_run_logs(params)))
-        assert log["stages"]["stage4"] == {"count": 1, "unverified": ["retry.png"]}
+        assert log["stages"]["stage4"] == {"count": 1, "unverified": ["retry.png"], "content_blocked": []}
     unverified = {"final.png": "単体レンダーとの配色比較が未確認: バイナ"}
     job.result = server._run_and_publish({"stage5_unverified": unverified, "status": "partial"})
     params = server.GetRunLogsInput(job_id=job.job_id, stage="stage5", include_image_urls=False)

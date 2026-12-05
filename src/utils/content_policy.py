@@ -10,6 +10,14 @@
 
 依頼者の許可は、実行の入口が :func:`permits_scope` で置く（画像の生成関数まで引数で通さない）。
 パイプラインは 1 つのスレッドの中で進むので、コネクタで並行するジョブの許可は混ざらない。
+
+画像の内容判定（:func:`verdict`）は、画像ごとに次のどれかを返す。外へ出してよいのは ``clear`` と ``no_policy``
+（:func:`releasable`）。品質の指摘（左右・配色・欠落など）はここでは見ない。
+
+- ``clear``: ガイドラインの検査指示を付けた検査が終わり、禁止事項の指摘が無い。
+- ``violation``: 検査が「禁止事項: 〜」を挙げた。
+- ``unchecked``: 検査が終わっていない（API の失敗・拒否・未実行）。禁止事項が無いとは読み替えない。
+- ``no_policy``: 上流に宣言が無い版。照らす条件が無いので、従来どおり出す（判定済みとは扱わない）。
 """
 
 from __future__ import annotations
@@ -28,11 +36,82 @@ _PERMITS: ContextVar[tuple[str, ...]] = ContextVar("content_permits", default=()
 _IDEOLOGY_LABEL = "思想／政治／宗教への関与"
 
 
-def load() -> dict[str, Any] | None:
+VIOLATION_PREFIX = "禁止事項"
+
+
+def _policy_file() -> dict[str, Any]:
     path = _project_root() / "_creations-ai" / "ai-dataset" / "policy.json"
-    if not path.is_file():
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def load() -> dict[str, Any] | None:
+    return _policy_file().get("content_policy")
+
+
+def version() -> dict[str, Any] | None:
+    """判定に使ったポリシーの版（配布データの生成日時と、上流 DB のコミット・ガイドラインの更新日）。"""
+    data = _policy_file()
+    policy = data.get("content_policy")
+    if not policy:
         return None
-    return json.loads(path.read_text(encoding="utf-8")).get("content_policy")
+    source = policy.get("source") or {}
+    return {"generated_at": data.get("_generated_at"), "source_commit": source.get("commit"),
+            "guideline_updated": (source.get("guideline") or {}).get("Updated")}
+
+
+def is_violation(issue: Any) -> bool:
+    """検査の指摘が、ガイドラインの禁止事項に当たるもの（品質の指摘ではない）か。"""
+    return str(issue).lstrip().startswith(VIOLATION_PREFIX)
+
+
+def verdict(analyses: list[dict[str, Any]], restrictions: list[dict[str, Any] | None]) -> dict[str, Any]:
+    """画像 1 枚の内容判定。``analyses`` はその画像の検査結果（合同は人物ごと）、``restrictions`` は描いた人物ごとの制限。
+
+    禁止事項の指摘が 1 つでもあれば ``violation``、検査が 1 つでも終わっていなければ ``unchecked``。
+    """
+    found = [issue for analysis in analyses for issue in analysis.get("violations") or [] if is_violation(issue)]
+    works = sorted({r["work_key"] for r in restrictions if r})
+    record = {"works": works, "items": found, "policy": version() if works else None}
+    if found:
+        return {"status": "violation", "reason": " / ".join(found), **record}
+    if restrictions and not works:
+        return {"status": "no_policy", "reason": "上流にガイドラインの宣言が無い版のため、内容を判定していません", **record}
+    if not analyses or any(r is None for r in restrictions):
+        return {"status": "unchecked", "reason": "内容の検査が実行されていません", **record}
+    skipped = [str(a.get("reason") or "検査が未完了") for a in analyses if a.get("skipped")]
+    if skipped:
+        return {"status": "unchecked", "reason": " / ".join(skipped), **record}
+    return {"status": "clear", "reason": "", **record}
+
+
+def releasable(result: dict[str, Any] | None) -> bool:
+    """内容判定の結果が、外部保存・リンク返却・外部サービスへ渡してよいものか。"""
+    return bool(result) and result.get("status") in ("clear", "no_policy")
+
+
+def inspect_image(path: Any, records: list[dict[str, Any]], vision: Callable[[str, list], dict] | None = None
+                  ) -> dict[str, Any]:
+    """完成画像だけを、ガイドラインの禁止事項に当たらないかで検査する（形の検査を省く軽い加筆用）。"""
+    from pathlib import Path
+
+    restrictions = [restriction_for(record) for record in records]
+    lines = list(dict.fromkeys(line for line in map(inspection_line, restrictions) if line))
+    if not lines:
+        return verdict([], restrictions)
+    prompt = ("この画像を、創作キャラクターの原著作者のガイドラインに照らして検査してください。"
+              "絵の上手さや設定との違いは見ません。\n" + "\n".join(lines)
+              + '\n次の JSON だけを返してください（当たらなければ空配列）: {"violations": ["禁止事項: <内容>"]}')
+    try:
+        if vision is None:
+            from src.pipeline.correction_generator import _vision as vision
+        answer = vision(prompt, [("検査対象の画像:", Path(path))])
+        found = answer.get("violations") if isinstance(answer, dict) else None
+        if not isinstance(found, list):
+            raise ValueError("検査結果に violations がありません")
+        analysis = {"violations": [str(v) if is_violation(v) else f"{VIOLATION_PREFIX}: {v}" for v in found]}
+    except Exception as err:  # noqa: BLE001 — 検査できなかったものは「当たらない」にしない
+        analysis = {"skipped": True, "reason": f"内容の検査に失敗 ({type(err).__name__}: {err})"}
+    return verdict([analysis], restrictions)
 
 
 @contextmanager
