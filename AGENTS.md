@@ -32,7 +32,7 @@ License: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)
 |---|---|---|---|
 | **GPT Codex** (CLI / IDE 拡張) | `AGENTS.md`（ネイティブ読込） | **直接**（このファイル自身） | [`CODEX.md`](CODEX.md) ※本ファイルの「前提条件」から読み込みを指示 |
 | **GitHub Copilot** (VS Code) | [`.github/copilot-instructions.md`](.github/copilot-instructions.md) ＋ [`.github/instructions/*.instructions.md`](.github/instructions/) (`applyTo: '**'`) | 設定書冒頭のリンク | [`.github/copilot-instructions.md`](.github/copilot-instructions.md) |
-| **Claude Code** (CLI / VS Code 拡張) | [`CLAUDE.md`](CLAUDE.md) | `@AGENTS.md` と `@SOUL.md` の読み込み | [`CLAUDE.md`](CLAUDE.md) |
+| **Claude Code** (CLI / VS Code 拡張) | [`CLAUDE.md`](CLAUDE.md) | 案内に従い最初に読む（`@` 取り込みなし） | [`CLAUDE.md`](CLAUDE.md) |
 | **Claude デスクトップ / Cowork** | [`CLAUDE.Cowork.md`](CLAUDE.Cowork.md)（手動添付 or プロジェクト設定） | 設定書冒頭のリンク | [`CLAUDE.Cowork.md`](CLAUDE.Cowork.md) |
 
 - VS Code で Copilot にも `AGENTS.md` を直接読ませたい場合は、ユーザー設定で `chat.useAgentsMdFile` を有効化する
