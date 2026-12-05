@@ -256,6 +256,36 @@ def restriction_for(record: dict[str, Any] | None) -> dict[str, Any] | None:
     return for_work(record["work_key"], _PERMITS.get(), load(), record)
 
 
+def subject_label(record: dict[str, Any]) -> str:
+    """制限を当てるキャラクターの呼び名（``作品コード-バッジ``。許可の対象と同じ書き方）。"""
+    from .dataset import _load_works_code, record_badge
+
+    code, badge = _load_works_code(record.get("work_key") or ""), record_badge(record)
+    return f"{code}-{badge}" if code and badge else str(badge or record.get("id") or "")
+
+
+def scoped_restrictions(records: Iterable[dict[str, Any]]) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
+    """合同の人物ごとの制限を、同じ制限の人物でまとめて ``[(制限, 人物)]`` で返す（先頭は最初の人物の制限）。
+
+    キャラクター宛ての許可で同じ作品の中に制限の違う人物がいるときは、その作品の制限に ``subjects``（当てる人物の
+    :func:`subject_label`）を添える。作品だけで書くと、許可した人物の項目まで作品全体の禁止として読まれるため。
+    """
+    groups: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
+    for record in records:
+        restriction = restriction_for(record)
+        if restriction is None:
+            continue
+        group = next((members for known, members in groups if known == restriction), None)
+        if group is None:
+            groups.append((restriction, [record]))
+        elif subject_label(record) not in map(subject_label, group):
+            group.append(record)
+    works = [restriction["work_key"] for restriction, _ in groups]
+    return [({**restriction, "subjects": list(dict.fromkeys(map(subject_label, members)))}
+             if works.count(restriction["work_key"]) > 1 else restriction, members)
+            for restriction, members in groups]
+
+
 def _conditions(restriction: dict[str, Any]) -> str:
     """上流の説明と条件の注釈を、生成前の判定・描画指示・画像検査に同じ文面で添える（旧版では空）。"""
     lines = [f"- 違反行為の説明: {detail}" for detail in restriction.get("violation_details") or []]
@@ -283,9 +313,13 @@ def prompt_block(restriction: dict[str, Any] | None) -> str:
         return ""
     items = "、".join(_label(item) for item in restriction["restricted"])
     conditions = _conditions(restriction)
+    subjects = "、".join(restriction.get("subjects") or [])
+    scope = (f"（{subjects} だけに当てる。同じ作品のほかのキャラクターには、そのキャラクターの段落の制限を当てる）"
+             if subjects else "")
     return ("[原著作者のガイドライン]\n"
-            f"- 禁止の内容は描かない: {'；'.join(restriction['violations'])}\n"
-            + (f"- この作品で描かない表現: {items}\n" if items else "")
+            + (f"- 対象キャラクター: {subjects}\n" if subjects else "")
+            + f"- 禁止の内容は描かない: {'；'.join(restriction['violations'])}\n"
+            + (f"- この作品で描かない表現{scope}: {items}\n" if items else "")
             + _ideology_scope(restriction["restricted"])
             + (f"[ガイドラインの説明と条件]\n{conditions}\n" if conditions else ""))
 

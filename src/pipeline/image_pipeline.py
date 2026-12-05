@@ -1264,12 +1264,11 @@ def _compose_multi_char(
     if input_block:
         composition_prompt = input_block + "\n\n" + composition_prompt
     # 先頭と制限が違う人物（別作品、またはキャラクター宛ての許可で制限が違う同じ作品の人物）の制限も合成に当てる
-    primary_restriction = content_policy.restriction_for(base_record)
-    other_restrictions: list[dict] = []
-    for record in cast_records or ():
-        restriction = content_policy.restriction_for(record)
-        if restriction is not None and restriction != primary_restriction and restriction not in other_restrictions:
-            other_restrictions.append(restriction)
+    # 同じ作品の中で制限が違うときは、どの段落もキャラクターを添えて当てる（先頭の段落を作品全体の禁止と読ませない）
+    groups = content_policy.scoped_restrictions([base_record, *(cast_records or ())])
+    primary_subjects = (groups[0][0].get("subjects")
+                        if groups and base_record in groups[0][1] else None)
+    other_restrictions: list[dict] = [restriction for restriction, members in groups if base_record not in members]
     inter_sleep = float(os.environ.get("GEMINI_IMAGE_SLEEP", "6"))
 
     results: list[Path] = []
@@ -1292,6 +1291,7 @@ def _compose_multi_char(
                 trailing_ref_locals=[str(image["path"]) for image in trailing] or None,
                 ref_label_overrides={**labels, **input_images.labels([*front, *trailing])} or None,
                 joint_content_restrictions=other_restrictions,
+                **({"content_subjects": primary_subjects} if primary_subjects else {}),
                 skip_db_refs=True,  # 先頭キャラだけの DB 全体図は混ぜず、各キャラの部位図を明示添付
             )
             results.extend(paths)

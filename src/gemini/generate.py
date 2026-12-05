@@ -281,6 +281,7 @@ def generate_image(
     trailing_ref_locals: list[str] | None = None,
     ref_label_overrides: dict[str, str] | None = None,
     joint_content_restrictions: list[dict] | None = None,
+    content_subjects: list[str] | None = None,
 ) -> list[Path]:
     """Imagen 3 でキャラクター画像を生成して保存する。
 
@@ -299,6 +300,9 @@ def generate_image(
     ref_label_overrides: {パス: ラベル}。起点画像・追加参照の役割ラベルを、パスごとに差し替える
                          (依頼者が渡した入力画像の役割。src/pipeline/input_images.py)。
     joint_content_restrictions: 合同合成で先頭以外の作品にも適用するガイドラインの禁止事項。
+                                同じ作品でキャラクター宛ての許可により制限が違う人物の制限も含む（``subjects`` 付き）。
+    content_subjects: 先頭の人物の制限を当てるキャラクター（``作品コード-バッジ``）。同じ作品の中で制限が違う
+                      合同だけ渡す。
 
     Returns
     -------
@@ -385,13 +389,17 @@ def generate_image(
         prompt_text = prompt_text + _no_text_suffix
     # 原著作者のガイドラインの禁止事項 (prompt_override でも維持)
     primary_restriction = content_policy.restriction_for(record)
+    if primary_restriction and content_subjects:
+        primary_restriction = {**primary_restriction, "subjects": list(content_subjects)}
     content_block = content_policy.prompt_block(primary_restriction)
     if content_block and content_block not in prompt_text:
         prompt_text += "\n" + content_block
     for restriction in joint_content_restrictions or []:
         joint_block = content_policy.prompt_block(restriction)
         if joint_block and joint_block not in prompt_text:
-            prompt_text += "\n対象作品: " + restriction["work_key"] + "\n" + joint_block
+            subjects = "、".join(restriction.get("subjects") or [])
+            prompt_text += ("\n対象作品: " + restriction["work_key"] + (f"（{subjects}）" if subjects else "")
+                            + "\n" + joint_block)
     ref_url = data["reference_image_url"]
     ref_urls = data.get("reference_image_urls") or []
     ref_locals = data.get("reference_local_paths") or []

@@ -44,3 +44,9 @@ df8c0327 進捗ログ更新
 - 観察（未対応・要判断）: 運命線探偵のカード (#DB_Primary 32 / 33) と持ち主 (#DB_PrimaryDealer 10 / 11: 錦野 舞・錦野 歌嫁) が同じ索引 Card (Dealer 79 / 80) を持ち、バッジ `FLI-D79` / `FLI-D80` が重なる。`resolve_target("FLI-D79")` は識別子 `Dealer` を返し、`_find_character` は manifest の先頭（カードのレコード）を選ぶため、持ち主はバッジで指せない。持ち主の DB は今回新たに許可された（Progress は unreleased）。仕様の判断が要るため今回は変更しない。
 - 実施した変更: なし（最適化不要）。
 - テスト: 課金 API キーを空にして `python -m pytest tests -q` → 405 passed。VisionReview は requirements.txt の固定 SHA (f897a76) をローカル clone からインストールして実行（archive の URL は 403 で取得できなかったため）。
+
+### PR #91 のレビュー対応
+
+- Codex（P2）の指摘: 同じ作品の合同でキャラクター宛ての許可（例: `NTS-78:思想／政治／宗教への関与`）があるとき、`_compose_multi_char` が集めた制限は人物を失い、プロンプトでは先頭の人物の制限が「この作品で描かない表現」、もう一方が「対象作品: #Works_NumberTales」とだけ書かれる。許可した項目が作品全体の禁止として残るため、妥当と判断（#88 で develop に入った機能に対する指摘で、サブモジュール更新とは独立）。
+- 実施した変更: `content_policy.scoped_restrictions()` / `subject_label()` を追加し、同じ作品の中で制限が分かれたときは各制限に `subjects`（`作品コード-バッジ`）を添える。`prompt_block()` は `subjects` があれば「対象キャラクター」と「この作品で描かない表現（NTS-57 だけに当てる。…）」を書く。`gemini.generate_image()` に `content_subjects` を足し、先頭の人物の制限にも `subjects` を付ける。追加分の見出しは「対象作品: #Works_NumberTales（NTS-78）」。作品をまたぐだけの合同・許可の無い合同の出力は従来どおり。`docs/output-and-logs.md` と AGENTS.md の `joint_content_restrictions` の説明を更新。
+- テスト: `tests/test_content_policy.py` に回帰テストを追加。`python -m pytest tests -q` → 406 passed。

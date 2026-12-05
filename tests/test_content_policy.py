@@ -297,5 +297,39 @@ def test_joint_screening_keeps_per_character_restrictions_apart(monkeypatch):
                                    "guideline_updated": None}
 
 
+def test_joint_synthesis_scopes_character_permits_to_that_character(tmp_path, monkeypatch):
+    # 同じ作品の合同でキャラクター宛ての許可があるとき、先頭の人物の制限を作品全体の禁止として書かない（PR #91 のレビュー）
+    from google import genai
+    from PIL import Image
+    from src.gemini import generate as gemini
+
+    monkeypatch.setattr(content_policy, "load", lambda: _NEW)
+    image = tmp_path / "fixture.png"
+    Image.new("RGB", (4, 4)).save(image)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-not-a-real-key")
+    monkeypatch.setattr(genai, "Client", lambda **kwargs: object())
+    monkeypatch.setattr(gemini, "_generate_content_with_retry", lambda *args: (object(), None))
+    monkeypatch.setattr(gemini, "_extract_generated_image_bytes", lambda response: [image.read_bytes()])
+    label = "思想／政治／宗教への関与"
+    records = [find_character(57), find_character(78)]
+    with content_policy.permits_scope([f"NTS-78:{label}"]):
+        output = image_pipeline._compose_multi_char(
+            records[0], "corefolder", [image], "二人でタロット", tmp_path / "synth", "#Works_NumberTales",
+            count=1, cast_records=records,
+        )
+
+    run_dir = output[0].parent
+    prompt = (run_dir / "prompt.txt").read_text(encoding="utf-8")
+    meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+    assert meta["content_restrictions"]["subjects"] == ["NTS-57"]
+    assert not any(item.startswith(label) for item in meta["content_restrictions"]["permitted"])
+    assert [item["subjects"] for item in meta["joint_content_restrictions"]] == [["NTS-78"]]
+    assert any(item.startswith(label) for item in meta["joint_content_restrictions"][0]["permitted"])
+    assert "- この作品で描かない表現（NTS-57 だけに当てる。" in prompt
+    assert "対象作品: #Works_NumberTales（NTS-78）" in prompt
+    # 許可の無い同じ作品の合同は、従来どおり人物を添えない
+    assert all("subjects" not in restriction for restriction, _ in content_policy.scoped_restrictions(records))
+
+
 def test_connector_accepts_permits():
     assert server.GenerateCharacterInput(num=57, permits=["性転換"]).permits == ["性転換"]
