@@ -153,7 +153,9 @@ class _GenerateInput(_Base):
         default_factory=list, max_length=20,
         description="原著作者のガイドラインで「許可が必要」な項目のうち、原著作者の許可を得たもの（項目名。dry_run の "
                     "characters[].content_restrictions.restricted に一覧）。利用者が許可を得たと明言した項目だけを入れ、"
-                    "推測で入れない。禁止（prohibited）の項目は外せない",
+                    "推測で入れない。禁止（prohibited）の項目は外せない。許可を得た作品・キャラクターに限るときは "
+                    "「対象:項目名」（対象は作品コード NTS か、作品コード-バッジ NTS-78）。作品をまたぐ合同で複数の作品が"
+                    "要許可にしている項目は、対象を付けないとエラー",
     )
 
 
@@ -402,11 +404,33 @@ def _result_to_dict(result: Any) -> dict[str, Any]:
     return {"value": str(result)}
 
 
+#: Stage 3 のラフと構図ラフは、ガイドラインの内容検査より前の画像。リンクを返さず、パスと枚数だけを返す。
+_PRE_INSPECTION_NOTE = "内容検査前の中間画像のため、リンクを返しません（検査を通った画像は stage4 に載ります）"
+
+
+def _released_finals(paths: list[str], rd: dict[str, Any]) -> tuple[list[str], dict[str, str]]:
+    """完成画像のうち、内容判定が外へ出してよいもの（content_policy.releasable）だけを返す。判定の無い画像は出さない。"""
+    from src.utils import content_policy
+
+    run_dir = rd.get("pipeline_dir") or ""
+    review = rd.get("content_review") or {}
+    released, withheld = [], {}
+    for path in paths:
+        key = os.path.relpath(path, run_dir).replace(os.sep, "/") if run_dir else path
+        judged = review.get(key) or review.get(path)
+        if content_policy.releasable(judged):
+            released.append(path)
+        else:
+            withheld[key] = (judged or {}).get("reason") or "内容判定の記録がありません"
+    return released, withheld
+
+
 def _run_and_publish(result: Any) -> dict[str, Any]:
     """パイプライン結果を要約し、出力画像をシンクへ公開した要約 dict を返す。
 
-    - Stage5 完成画像: 設定シンク（drive / gcs / local）へ公開
-    - Stage3/4 中間画像: GCS のみ（drive 設定でも Drive へは上げない）
+    - Stage5 完成画像: 内容判定が clear / no_policy のものだけを設定シンク（drive / gcs / local）へ公開
+    - Stage4 中間画像: 内容検査を通ったもの（stage4 の all）だけを GCS へ（drive 設定でも Drive へは上げない）
+    - Stage3 のラフ・構図ラフ: 内容検査前のため公開しない
     """
     rd = _result_to_dict(result)
     run_dir = rd.get("pipeline_dir", "")
@@ -416,28 +440,25 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
     s4 = rd.get("stage4_paths") or {}
     s3 = rd.get("stage3_paths") or {}
 
-    # Stage5 完成画像 → 通常シンク（drive / gcs）
-    stage5_all = list(s5.get("all") or [])
+    # Stage5 完成画像 → 通常シンク（drive / gcs）。パイプラインが外した画像に加え、判定の無い画像もここで止める
+    stage5_all, unjudged = _released_finals(list(s5.get("all") or []), rd)
+    withheld = {**(rd.get("stage5_withheld") or {}), **unjudged}
     outputs = output_sink.publish(stage5_all, run_label=run_label)
 
-    # Stage3/4 中間画像 → GCS のみ（チャット上での照会用 URL）
+    # Stage4 中間画像 → GCS のみ（チャット上での照会用 URL）
     stage3_all = list(s3.get("all") or s3.get("gemini") or [])
     stage3_comp_rough = list(s3.get("composition_rough") or [])
     stage4_all = list(dict.fromkeys(s4.get("all") or [
         path for key, paths in s4.items() if key.startswith("char_") for path in paths
     ]))
-    inter_stage3 = output_sink.publish_intermediate(stage3_all, run_label=f"{run_label}_s3")
-    inter_stage3_comp = (
-        output_sink.publish_intermediate(stage3_comp_rough, run_label=f"{run_label}_s3comp")
-        if stage3_comp_rough else []
-    )
     inter_stage4 = output_sink.publish_intermediate(stage4_all, run_label=f"{run_label}_s4")
 
     image_count = len(stage5_all) or len(stage4_all) or len(stage3_all)
 
     # 出力先が手元でなければ、改稿の起点にできるよう、記録と完成画像を GCS にも置く。
+    # 記録の完成画像一覧に判定の無い画像が残る実行は、その画像まで GCS に置かれるので保存しない
     stored_run = (output_sink.store_run(run_dir)
-                  if run_dir and stage5_all and output_sink.current_sink() != "local" else None)
+                  if run_dir and stage5_all and not unjudged and output_sink.current_sink() != "local" else None)
 
     return {
         "status": rd.get("status", "unknown"),
@@ -454,6 +475,10 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
         "stage5_retries": rd.get("stage5_retries") or [],
         "stage5_canva_skipped": rd.get("stage5_canva_skipped") or [],
         "style_gate": rd.get("style_gate") or {},
+        # 完成画像ごとのガイドラインの内容判定と、判定により出力しなかった画像 (実行フォルダー相対パス → 理由)
+        "content_screening": rd.get("content_screening"),
+        "content_review": rd.get("content_review") or {},
+        "stage5_withheld": withheld,
         "image_count": image_count,
         "outputs": outputs,
         "sink": output_sink.current_sink(),
@@ -463,11 +488,12 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
             "stage3": {
                 "count": len(stage3_all),
                 "paths": stage3_all,
-                "intermediate": inter_stage3,
+                "intermediate": [],
+                "note": _PRE_INSPECTION_NOTE,
                 "composition_rough": {
                     "count": len(stage3_comp_rough),
                     "paths": stage3_comp_rough,
-                    "intermediate": inter_stage3_comp,
+                    "intermediate": [],
                 },
             },
             "stage4": {
@@ -475,6 +501,7 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
                 "paths": stage4_all,
                 "intermediate": inter_stage4,
                 "unverified": s4.get("unverified") or [],
+                "content_blocked": s4.get("content_blocked") or [],
             },
             "stage5": {
                 "count": len(stage5_all),
@@ -528,24 +555,25 @@ def _make_stage_callback(job_id: str):
         all_paths = list(paths.get("all") or [])
         comp_paths = list(paths.get("composition_rough") or [])
 
-        published_all = output_sink.publish_intermediate(
-            all_paths, run_label=f"{run_label}_{stage}"
-        )
+        # 公開するのは内容検査を通った Stage 4 の画像だけ。Stage 3 のラフは検査前なのでリンクを作らない
+        inspected = stage == "stage4"
+        published_all = (output_sink.publish_intermediate(all_paths, run_label=f"{run_label}_{stage}")
+                         if inspected else [])
         stage_data: dict = {
             "count": len(all_paths),
             "paths": all_paths,
             "intermediate": published_all,
         }
-        if stage == "stage4":
+        if inspected:
             stage_data["unverified"] = paths.get("unverified") or []
+            stage_data["content_blocked"] = paths.get("content_blocked") or []
+        else:
+            stage_data["note"] = _PRE_INSPECTION_NOTE
         if comp_paths:
-            published_comp = output_sink.publish_intermediate(
-                comp_paths, run_label=f"{run_label}_{stage}comp"
-            )
             stage_data["composition_rough"] = {
                 "count": len(comp_paths),
                 "paths": comp_paths,
-                "intermediate": published_comp,
+                "intermediate": [],
             }
         MANAGER.update_partial_result(job_id, stage, stage_data, pipeline_dir)
 
@@ -1001,9 +1029,11 @@ async def numbertales_get_run_logs(params: GetRunLogsInput) -> str:
               "stages": {
                 "stage1": { "prompts": {...} } | null,
                 "stage2": { "char_name": str, ... } | null,
-                "stage3": { "count": int, "images": [{name, url, ...}] } | null,
-                "stage4": { "count": int, "images": [{name, url, ...}], "unverified": [path, ...] } | null,
-                "stage5": { "count": int, "outputs": [{name, url, ...}] } | null,
+                "stage3": { "count": int, "images": [], "note": str } | null,   # 内容検査前のためリンクなし
+                "stage4": { "count": int, "images": [{name, url, ...}], "unverified": [path, ...],
+                            "content_blocked": [path, ...] } | null,
+                "stage5": { "count": int, "outputs": [{name, url, ...}], "content_review": {...},
+                            "withheld": {path: reason} } | null,
               },
               "error": str
             }
@@ -1059,11 +1089,13 @@ async def numbertales_get_run_logs(params: GetRunLogsInput) -> str:
         entry = {"count": s3.get("count", 0)}
         if params.include_image_urls:
             entry["images"] = s3.get("intermediate") or []
+            entry["note"] = _PRE_INSPECTION_NOTE
         stages["stage3"] = entry
 
     if _want("stage4"):
         s4 = ss.get("stage4") or {}
-        entry = {"count": s4.get("count", 0), "unverified": s4.get("unverified") or []}
+        entry = {"count": s4.get("count", 0), "unverified": s4.get("unverified") or [],
+                 "content_blocked": s4.get("content_blocked") or []}
         if params.include_image_urls:
             entry["images"] = s4.get("intermediate") or []
         stages["stage4"] = entry
@@ -1073,7 +1105,9 @@ async def numbertales_get_run_logs(params: GetRunLogsInput) -> str:
         entry = {"count": s5.get("count", 0), "unverified": result.get("stage5_unverified") or {},
                  "checks": result.get("stage5_checks") or {}, "inspection": result.get("stage5_inspection") or {},
                  "retries": result.get("stage5_retries") or [], "style_gate": result.get("style_gate") or {},
-                 "canva_skipped": result.get("stage5_canva_skipped") or []}
+                 "canva_skipped": result.get("stage5_canva_skipped") or [],
+                 "content_review": result.get("content_review") or {},
+                 "withheld": result.get("stage5_withheld") or {}}
         if result.get("tripo_review"):
             entry["tripo_review"] = result["tripo_review"]
         if params.include_image_urls:

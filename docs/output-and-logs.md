@@ -119,8 +119,9 @@ NumberTales 以外の作品は `num{NNN}` の位置に作品内の識別子が�
 | `reference_local_paths` | 実バイトを添付したローカル画像パスリスト (Gemini Part.from_bytes / OpenAI images.edit) |
 | `record_capabilities`   | キャラ/形態の AI ヒント有無、衣装語フィルタ前後件数、DB 画像存在チェック等             |
 | `ai_training_gate`      | AI 学習/生成オプトアウト・ゲートの判定 ([`usage-generation.md`](usage-generation.md) の 1-1) |
-| `content_restrictions`  | プロンプトに足した、原著作者のガイドラインの禁止事項 ([`usage-generation.md`](usage-generation.md) の 1-2)。`work_key` / `group_ja`（ガイドラインの列）/ `violations`（全作品共通の違反行為）/ `restricted[]`（`label_ja` / `label_en` / `raw` / `kind`: `prohibited` / `permit_required` / `see_notes`）/ `permitted`（依頼者が `--permit` で外した項目）/ `notes`（関係する注釈）。上流に宣言が無い版では `null`。2026-11-30 以前のログには無い |
+| `content_restrictions`  | プロンプトに足した、原著作者のガイドラインの禁止事項 ([`usage-generation.md`](usage-generation.md) の 1-2)。`work_key` / `group_ja`（ガイドラインの列）/ `violations`（全作品共通の違反行為）/ `violation_details`（違反行為の説明。上流が出す版だけ）/ `restricted[]`（`label_ja` / `label_en` / `raw` / `kind`: `prohibited` / `permit_required` / `see_notes`。上流が出す版では `detail_ja` / `note_refs` も）/ `permitted`（依頼者が `--permit` で外した項目）/ `notes`（項目・列から参照される注釈）。上流に宣言が無い版では `null`。2026-11-30 以前のログには無い |
 | `joint_content_restrictions` | 作品をまたぐ合同合成で適用した、先頭以外の作品の制限一覧。各項目は `content_restrictions` と同じ形式。 |
+| `content_review` | この生成呼び出しは画像の内容を検査しないことの記録。制限があれば `status: "unchecked"`、上流に宣言が無い版では `no_policy`（形は `pipeline_summary.json` の `content_review` の各値と同じ）。パイプラインでは Stage 4/5 の判定が別に残る |
 | ↳ `character_badge`     | 参照画像の同定に使ったインデックスバッジ。`Num` と一致しないキャラがある (`2-alt` → `2B`) |
 | `status`                | `"ok"` / `"failed"` / `"partial"`                                                      |
 | `results[]`             | 各生成ファイルの結果。失敗時は `status: "failed"` + 簡易メッセージ                     |
@@ -257,12 +258,14 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_nums{AAA}_{BBB}/
 | `stage5_checks` | 採用した清書の残存指摘。合同では人物間の取り違えと配色も含む。指摘付きの実行は `partial`。 |
 | `stage5_inspection` | 清書と試した修正候補の画像パスごとの検査。人物別の指摘、合同の取り違え、設定を渡さず数えた尾の先端・体数・番号を記録する。配色の比較に公式設定画を使った場合は `mixing.official_colour_basis` に人物名と実際に添付したファイル名を記録する。合同の取り違え検査が例外で終わった場合（応答が上限で切れた、答えの形が崩れた、API の失敗など）は `mixing.skipped: true` と`mixing.error`（`例外の型: メッセージ` の文字列）を残し、同じ理由を `stage5_unverified` の「合同清書の取り違え検査が未完了（…）」に添える。この画像は検査が未完了として扱い、描き直し・左右の部分修正の対象にしない。尾の数え上げは目視確認用。単体の清書で数えた番号は、Stage 4 と同じ判定で指摘にする（`measurements.numbers[].on` が `character` のもの。番号の隠れる形態では `reflection` も含め、重複には `reflection` を数えない）。場所を確かめられなかったときは `measurements.number_place_error` を残し、`stage5_unverified` に「数えた番号が本人のものか未確認: …」を添える。答えが `unclear` で、本人のものなら指摘になる数字は「数えた番号が本人のものか見分けられない: 位置」として同じく `stage5_unverified` に残す。 |
 | `stage5_retries` | 画像ごとの修正方法、指摘、候補、採否、採用画像。左右だけの部分修正では構図・文字・位置を比較した結果も残す。先の描き直しが不採用で省いた描き直しと、尾の本数の指摘だけで省いた描き直しは `skipped` に理由を残す（尾の本数の指摘は `stage5_checks` に残る）。 |
+| `content_review` | 完成画像（実行フォルダーからの相対パス）ごとの、ガイドラインの内容判定。`status`（`clear` / `violation` / `unchecked` / `no_policy`）、`reason`、`items`（当たった `禁止事項: 〜`）、`works`（判定に使った作品キー）、`policy`（`generated_at` / `source_commit` / `guideline_updated`。上流の版を追える）。区分は [`usage-generation.md`](usage-generation.md) の 1-2。Canva の書き出しは元の清書の判定を引き継ぎ、`source` に元の清書のパスを残す（元の清書に判定が無ければ書き出しにも付けず、外へ出さない）。分割 CLI では `pipeline_state.json` の `stage5.stage5_content`、ログ照会では `stages.stage5.content_review` |
+| `stage5_withheld` | 内容の判定が `violation` か `unchecked` で外へ出さなかった完成画像と理由。画像はローカルに残すが、`stage5_paths.all`・Canva・Tripo・MCP のリンク・GCS の記録には含めない。1 枚でもあれば実行は `partial` |
 | `stage5_canva_skipped` | 依頼した Canva の仕上げを省いた理由（認証の未設定、利用制限、API の失敗）。清書ごとに 1 行。`--skip-canva` で省いたときと、すべて書き出せたときは空。 |
 | `style_gate` | 清書に渡したラフ（合同は単体レンダー）ごとの作風の点と、色付き・白黒のどちらで渡したか。 |
 
 MCP の結果と分割 CLI の `pipeline_state.json` の `stage5` にも同じ項目を保持する。MCP のログ照会では `stages.stage5` の `checks`、`inspection`、`retries` を参照する。
 | `stage1_prompts`   | シーン / キャラ名 / `iterate_from` + `revisions` (i2i 時)。通常生成の `gemini_refinement: skipped_base_prompt` は Gemini テキスト加工を省き、公式指定を含む土台を描画に使うことを示す。合同では人物別の辞書になり、同じ作品では DB の Num、作品をまたぐ場合は `NTS-078` など作品コード付きの値をキーにする。軽い加筆は `quick: true` と `prompt_source` |
-| `content_screening` | 生成前の、原著作者のガイドラインの禁止事項の判定 ([`usage-generation.md`](usage-generation.md) の 1-2)。通ったときは `requests`（判定に渡した依頼の内容）/ `hits`（空）/ `permitted`（`--permit` で外した項目）/ `restrictions`（作品ごとの制限。形は `run_meta.json` の `content_restrictions` と同じ）。上流に宣言が無い版では `null`。当たった・判定できなかったときは生成せず、`status: "failed"` と `errors` に理由（当たった項目、または判定の失敗）を残し、`content_screening` は `null` のまま。2026-11-30 以前のログには無い |
+| `content_screening` | 生成前の、原著作者のガイドラインの禁止事項の判定 ([`usage-generation.md`](usage-generation.md) の 1-2)。通ったときは `requests`（判定に渡した依頼の内容）/ `hits`（空）/ `permitted`（`--permit` で外した項目）/ `restrictions`（制限の中身ごとの一覧。形は `run_meta.json` の `content_restrictions` と同じで、`target` にその制限を当てた人物名。キャラクター宛ての許可で同じ作品の人物の制限が違うときは別の項目になる）/ `policy`（判定に使ったポリシーの版）。上流に宣言が無い版では `null`。当たった・判定できなかったときは生成せず、`status: "failed"` と `errors` に理由（当たった項目、または判定の失敗）を残し、`content_screening` は `null` のまま。2026-11-30 以前のログには無い |
 | `input_images`     | 依頼者が渡した入力画像の記録 (`role` / `note` / `provenance` / `source` / `bytes` / `width` / `height` / `sha256` / `stages` / `grayscale` / `file`) |
 | `status`           | `"ok"` / `"failed"` / `"partial"`                                                           |
 | `errors`           | 各 Stage のエラー要旨                                                                        |
@@ -285,6 +288,7 @@ Stage 4 は、設定と照らす検査が済んだラフと修正後の画像に
 未確認のラフがある実行は `partial` となる。各人物に候補が残れば清書を続行し、合同で候補がない人物がいれば合成前に終了する。
 差し戻し再生成の画像も同じ `recheck` 行で確認できる。生成失敗・再検査不合格の元ラフは `needs_regen`、再検査不能の元ラフは `unverified` に残る。分割 CLI ではどちらも次の `stage4` の処理対象となる。
 MCP の `numbertales_get_run_logs` でも `stages.stage4.unverified` に元ラフのパスが並ぶ。
+修正後の再検査に `禁止事項: 〜` が残った画像は `stage4_paths.content_blocked` に記録して清書候補から外し、`analysis_log.json` の行に `content_blocked: true` を付け、元ラフを `needs_regen` に回す（ログ照会では `stages.stage4.content_blocked`）。
 
 ---
 

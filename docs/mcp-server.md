@@ -82,9 +82,11 @@ Drive へは Stage 5 完成画像のみアップロードし、Drive が中間�
 
 | Stage | 保存先 | 説明 |
 |---|---|---|
-| Stage 3/4 中間画像 | **GCS のみ** | `numbertales_get_run_logs` で署名 URL を取得してチャット上で確認・i2i に使う |
-| Stage 3 構図ラフ (合同生成) | **GCS のみ** | `stage_summary.stage3.composition_rough.intermediate` で返す |
-| Stage 5 完成画像 | 設定シンク (Drive / GCS) | Drive に上げるのはこの完成画像だけ |
+| Stage 3 ラフ・構図ラフ (合同生成) | 上げない | ガイドラインの内容を検査する前の画像なので、リンクを返さない（`stage_summary.stage3.intermediate` は空で、`note` に理由）。画像はインスタンスの出力フォルダーにだけ残る |
+| Stage 4 中間画像 | **GCS のみ** | 検査を通った候補だけ。`numbertales_get_run_logs` で署名 URL を取得してチャット上で確認・i2i に使う。禁止事項が残って外した画像は `stage4.content_blocked` に名前だけ返す |
+| Stage 5 完成画像 | 設定シンク (Drive / GCS) | 内容の判定が `clear` か `no_policy` の画像だけ上げる。`violation`・`unchecked` と判定の記録が無い画像は `stage5_withheld` に理由だけ返す。Drive に上げるのはこの完成画像だけ |
+
+結果には `content_screening`（生成前の判定）、`content_review`（完成画像ごとの判定）、`stage5_withheld` を含める。外へ出さない完成画像が残った実行は、`store_run`（GCS の `runs/`）にも置かない。判定の区分は [`usage-generation.md`](usage-generation.md) の 1-2 を参照。
 
 ---
 
