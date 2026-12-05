@@ -234,6 +234,8 @@ def generate_image_dalle(
             "record_capabilities": collect_record_capabilities(record, form=form),
             "ai_training_gate": ai_gate,
             "content_restrictions": content_policy.restriction_for(record),
+            # この呼び出しは画像の内容を検査しない（パイプラインは Stage 4/5 で検査する）。未検査であることを残す
+            "content_review": content_policy.verdict([], [content_policy.restriction_for(record)]),
         },
     )
     print(f"[INFO] ログ: {log_paths['meta']}")

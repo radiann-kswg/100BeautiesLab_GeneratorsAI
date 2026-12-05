@@ -258,15 +258,46 @@ i2i 用フラグ (`--iterate-from` / `--revisions`) は [`usage-iterate.md`](usa
 | --- | --- |
 | 生成前の判定 | パイプライン（単体・合同・軽い加筆）で、依頼の内容（場面〈自動生成も含む〉・画風・構図・背景・衣装・曖昧フィールドの指定・修正指示・入力画像の説明）が制限に当たるかを、画像を生成する前に LLM へ 1 回判定させる。当たる、または判定できなければ `status: failed` で止める |
 | プロンプト | `gemini.generate_image` / `openai.generate_image_dalle` のプロンプトに `[原著作者のガイドライン]`（共通の違反行為と、その作品で描かない表現）を足す。パイプラインの全段がここを通る |
-| 検査 | Stage 4 の検査で、違反行為や描かない表現に当たる描写を `禁止事項: 〜` として違反に数えさせる |
-| 記録 | `pipeline_summary.json` の `content_screening`、各生成の `run_meta.json` の `content_restrictions`、dry_run の `characters[].content_restrictions` |
+| 検査 | Stage 4 の検査・修正後の再検査と Stage 5 の清書の検査で、違反行為や描かない表現に当たる描写を `禁止事項: 〜` として違反に数えさせる。軽い加筆は加筆後の画像を禁止事項だけ検査する（Vision を 1 回呼ぶ） |
+| 出力の判断 | 内容の判定（下表）が `clear` か `no_policy` の画像だけを完成画像として外へ出す。`partial` の実行でも、禁止事項が残る画像と内容を検査できなかった画像は Canva・Tripo・MCP のリンク・GCS の記録に渡さない |
+| 記録 | `pipeline_summary.json` の `content_screening` / `content_review` / `stage5_withheld`、各生成の `run_meta.json` の `content_restrictions`、dry_run の `characters[].content_restrictions` |
+
+内容の判定は、品質の指摘（配色・欠落・尾数など）と分けて画像ごとに 1 つ付ける（`src/utils/content_policy.py` の `verdict`）。
+
+| 判定 | 意味 | 外へ出すか |
+| --- | --- | --- |
+| `clear` | 検査を終え、禁止事項に当たる描写が無い | 出す（品質の指摘は残して出す） |
+| `violation` | 禁止事項に当たる描写が残る | 出さない |
+| `unchecked` | 検査が拒否・失敗・未実行で、内容を確かめられていない | 出さない |
+| `no_policy` | 上流に `content_policy` の宣言が無い版。検査済みではないことを示す | 出す（従来どおり） |
+
+- Stage 4 で、修正後の再検査に `禁止事項: 〜` が残る画像は清書候補にせず `stage4_paths.content_blocked` に残し、元ラフを `needs_regen` に回す。品質だけの指摘は従来どおり候補に残す。
+- Stage 3 のラフと合同の構図ラフは内容を検査する前の画像なので、MCP はリンクを返さない（画像はローカルとログには残る）。
 
 - 禁止（`prohibited`）は常に描かない。許可が必要（`permit_required`）と、注釈で条件が決まる項目（`see_notes`）は既定で禁止と同じに扱う。
 - 「思想／政治／宗教への関与」は、特定の立場や信仰の宣伝・勧誘・強制など、描写に含まれる過剰な関与で判定する。趣味や娯楽としてのタロット占いは通常の創作場面として扱う。この判断基準を生成前の判定、描画指示、画像検査で共有する。
 - 原著作者の許可を得た項目だけ `--permit 項目名`（日本語か英語の項目名。繰り返して指定。MCP は `permits`）で外す。
-  禁止の項目や、描く作品に無い項目はエラー。作品をまたぐ合同では、その項目が要許可の作品にだけ効く。
-- 単体プロバイダの CLI（`src.gemini.generate` など）とバッチは、プロンプトへの追加と記録だけ行う（生成前の判定と `--permit` はパイプラインだけ）。
-  `adobe` / `sdxl` とテキスト生成（`text_pipeline`）は未対応。
+  禁止の項目や、描く作品に無い項目はエラー。許可を推測で足さない。
+- 許可は `対象:項目名` で作品かキャラクターに限れる。対象は作品キー（`#Works_NumberTales`）・作品コード（`NTS`）・
+  `作品コード-バッジ`（`NTS-78`）。対象付きの許可は、その作品・キャラクターの制限だけを外し、同じ絵のほかの人物の制限は残す。
+  対象の無い旧形式は、その項目が要許可の作品が 1 つならその作品の全員に効く（従来どおり）。作品をまたぐ合同で 2 つ以上の
+  作品が要許可にしている項目は、どの作品の許可か分からないのでエラーにする（`NTS:項目名` のように対象を付ける）。
+- CreationsAI が上流の説明（`items[].detail_ja`・違反行為の `detail_ja`）と条件の注釈（`notes[].kind: condition`、
+  項目と列の注釈の参照）を出す版では、生成前の判定・プロンプト・画像の検査に同じ文面で添える。案内の注釈（`guidance`）は添えない。
+- `content_screening` と `content_review` の `policy` に、判定に使ったポリシーの版（`generated_at` / `source_commit` /
+  `guideline_updated`）を残す。
+- 生成経路ごとの扱い:
+
+  | 経路 | 生成前の判定・`--permit` | プロンプト | 画像の内容判定 |
+  | --- | --- | --- | --- |
+  | 通しのパイプライン（単体・合同） | あり | あり | Stage 4/5 で検査し、`clear` / `no_policy` だけ出す |
+  | 軽い加筆（`--quick`） | あり | あり | 加筆後の画像を禁止事項だけ検査する |
+  | 分割 CLI（`stage_cli`） | `stage1` で行い、`pipeline_state.json` に `content_screening` と `permits` を残す。以降の stage も同じ許可を当てる | あり | 通しと同じ（`stage5.stage5_content` / `stage5.stage5_withheld`） |
+  | 単体プロバイダの CLI（`src.gemini.generate` / `src.openai.generate`）・バッチ | なし | あり | 検査しない。`run_meta.json` の `content_review` に `unchecked`（宣言が無い版は `no_policy`）を残す。外へ出す前にパイプラインを通すこと |
+  | `adobe` / `sdxl`・テキスト生成（`text_pipeline`） | なし | なし | 未対応 |
+
+- 入力画像（`--images`・MCP の `images`・改稿の起点）は、生成前の判定では添えた説明（`note`）だけを見る。画像そのものの内容は、それを元にした出力を Stage 4/5（軽い加筆は加筆後の検査）で判定する。
+- `_creations-ai` に `content_policy` が無い版では、どの経路も判定を `no_policy` として記録し、従来どおり出力する（検査済みとは扱わない）。
 
 ---
 

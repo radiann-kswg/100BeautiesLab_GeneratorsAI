@@ -41,6 +41,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 from beauty_review import laterality
 from beauty_review.measure import measure
 from beauty_review.mixing import mixed_issues, mixing_prompt
+from src.utils import content_policy
 from src.utils.image_io import load_reference_bytes
 from src.utils.dataset import (  # noqa: E402
     extract_color_palette,
@@ -895,11 +896,14 @@ def correct_rough_images(
         "corrected":   list[Path]  — 修正が適用された画像
         "passed":      list[Path]  — 検査済みで元ラフを使う画像
         "unverified":  list[Path]  — 初回または修正後の検査が未完了の元ラフ
-        "needs_regen": list[Path]  — Stage 3 差し戻し対象 (stage3 モード時のみ)
+        "needs_regen": list[Path]  — 清書に使えない元ラフ (差し戻し・修正失敗・禁止事項が残った修正)
+        "content_blocked": list[Path] — 修正後の再検査でガイドラインの禁止事項が残った修正画像
         "all":         list[Path]  — corrected + passed (Stage 5 への入力)
     }
     """
     stage_dir = pipeline_dir / "stage4_correct"
+    # ガイドラインの検査指示は、この実行の許可とポリシーで引き直す（分割 CLI の古い state や許可の違いを持ち込まない）
+    char_spec = {**char_spec, "content_policy_line": content_policy.inspection_line(content_policy.restriction_for(record))}
     stage_dir.mkdir(parents=True, exist_ok=True)
 
     # Gemini ラフ + OpenAI ラフ（gpt-image-1 ハイブリッド生成分）を補正対象に合算する。
@@ -911,13 +915,15 @@ def correct_rough_images(
     )
     if not rough_paths:
         print("[Stage4] ラフ画像がありません。Stage 4 をスキップします。")
-        return {"corrected": [], "passed": [], "inspected_passed": [], "unverified": [], "needs_regen": [], "all": []}
+        return {"corrected": [], "passed": [], "inspected_passed": [], "unverified": [], "needs_regen": [],
+                "content_blocked": [], "all": []}
 
     corrected: list[Path] = []
     passed: list[Path] = []
     inspected_passed: list[Path] = []
     unverified: list[Path] = []
     needs_regen: list[Path] = []
+    content_blocked: list[Path] = []
     regenerated: list[Path] = []
     analysis_log: list[dict] = []
 
@@ -1028,6 +1034,14 @@ def correct_rough_images(
                             unverified.append(rough_path)
                         print(f"[WARN] Stage4 {corrected_path.name}: 再検査できず清書候補から除外")
                         continue
+                    if any(map(content_policy.is_violation, recheck.get("violations") or [])):
+                        # 品質の指摘と違い、禁止事項が残る画像は清書の参照にも中間結果にも出さない
+                        content_blocked.append(corrected_path)
+                        analysis_log[-1]["content_blocked"] = True
+                        if rough_path not in needs_regen:
+                            needs_regen.append(rough_path)
+                        print(f"[WARN] Stage4 {corrected_path.name}: 修正後も禁止事項が残るため清書候補から除外")
+                        continue
                     recheck_ok = (
                         recheck.get("overall_ok", False)
                         and not recheck.get("violations")
@@ -1090,6 +1104,7 @@ def correct_rough_images(
         "inspected_passed": inspected_passed,
         "unverified": unverified,
         "needs_regen": needs_regen,
+        "content_blocked": content_blocked,
         "regenerated": regenerated,
         "findings": {str(path): issues for path, issues in findings.items() if issues},
         "all": all_paths,

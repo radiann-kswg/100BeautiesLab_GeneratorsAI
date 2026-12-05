@@ -377,6 +377,24 @@ def finish_canva(synth_images: list[Path], cast: list[tuple[dict, str]], stage_d
             break
         if not paths:
             notes.append(f"{i} 枚目: {'、'.join(dict.fromkeys(failures)) or 'Canva から画像が返りませんでした'}。元画像のまま")
+        _inherit_content_verdict(src, paths, stage_dir.parent, log)
         exported.extend(paths)
         selected.extend(paths or [src])
     return {"synth": synth_images, "canva": exported, "all": selected}
+
+
+def _inherit_content_verdict(source: Path, exports: list[Path], run_dir: Path, log: dict | None) -> None:
+    """Give each Canva export the content verdict of the synthesized image it was made from.
+
+    MCP のリンクと GCS の保存は ``stage5_content`` に判定がある画像だけを渡す。Canva の書き出しは
+    判定済みの清書を仕上げただけなので、元の清書の判定を写し、``source`` に元の清書を残す。
+    元の清書に判定が無ければ書き出しにも付けず、外へ出さないままにする。
+    """
+    if log is None or not exports:
+        return
+    verdicts = log.get("stage5_content", {})
+    judged = verdicts.get(final_review.run_key(source, run_dir))
+    if judged is None:
+        return
+    for path in exports:
+        verdicts[final_review.run_key(path, run_dir)] = {**judged, "source": final_review.run_key(source, run_dir)}

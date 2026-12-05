@@ -223,5 +223,113 @@ def test_dry_run_lists_restrictions_and_checks_permits(policy, tmp_path):
                                      permits=["性器・精液に関わる表現"])
 
 
+_NEW = {          # CreationsAI e3db0bd 以降の形（items の説明、注釈の kind、group_note_refs、other_works）
+    "violations": [{"no": 1, "text_ja": "R18G に過度に抵触する二次創作", "detail_ja": "過剰なゴア表現を含む"}],
+    "by_work": {
+        "#Works_NumberTales": {
+            "group_ja": "ナンバーテールズ", "group_note_refs": ["※4'"],
+            "prohibited": [_item("暴力・攻撃的なもの", "Violence", "NG")],
+            "permit_required": [_item("思想／政治／宗教への関与", "Ideology", "許可が必要")], "see_notes": [],
+            "items": [{"label_ja": "暴力・攻撃的なもの", "detail_ja": "殴打や流血を主題にする描写", "note_refs": []},
+                      {"label_ja": "思想／政治／宗教への関与", "detail_ja": "勧誘や強制", "note_refs": ["※2"]}],
+        },
+        "#Works_FLInvestigator78": {
+            "group_ja": "運命線探偵78", "prohibited": [],
+            "permit_required": [_item("思想／政治／宗教への関与", "Ideology", "許可が必要")], "see_notes": [],
+        },
+    },
+    "other_works": {"group_ja": "その他", "prohibited": [_item("排泄表現", "Excretion", "NG（※9）")],
+                    "permit_required": [], "see_notes": []},
+    "notes": [{"ref": "※4'", "text_ja": "並行時空の同一人物", "kind": "condition"},
+              {"ref": "※2", "text_ja": "男性の同性愛だけ許可が必要", "kind": "condition"},
+              {"ref": "※9", "text_ja": "制作を歓迎します", "kind": "guidance"}],
+}
+
+
+def test_upstream_details_and_conditions_reach_screening_prompt_and_inspection():
+    restriction = content_policy.for_work("#Works_NumberTales", [], _NEW)
+    assert [n["ref"] for n in restriction["notes"]] == ["※4'", "※2"]       # 項目の参照と列の参照
+    texts = [content_policy.prompt_block(restriction), content_policy.inspection_line(restriction)]
+    asked = []
+    content_policy.screen(["場面: 図書館"], [restriction], lambda text: asked.append(text) or {"hits": []})
+    for text in [*texts, *asked]:
+        assert "殴打や流血を主題にする描写" in text and "過剰なゴア表現を含む" in text and "並行時空の同一人物" in text
+    other = content_policy.for_work("#Works_Unknown", [], _NEW)        # by_work に無い作品は other_works
+    assert [i["label_ja"] for i in other["restricted"]] == ["排泄表現"]
+    assert "制作を歓迎します" not in content_policy.prompt_block(other)   # guidance は条件として渡さない
+
+
+def test_permits_are_bound_to_the_named_work_or_character(monkeypatch):
+    monkeypatch.setattr(content_policy, "load", lambda: _NEW)
+    label, nts, fli = "思想／政治／宗教への関与", "#Works_NumberTales", "#Works_FLInvestigator78"
+    nanaha, izuna = find_character(78), find_character(57)
+    # 作品をまたぐ合同で両方が要許可の項目は、名前だけではどちらの許可か分からない
+    with pytest.raises(ValueError, match="複数の作品"):
+        content_policy.check_permits([label], [nanaha, {"work_key": fli}], _NEW)
+    content_policy.check_permits([f"NTS:{label}"], [nanaha, {"work_key": fli}], _NEW)
+    with content_policy.permits_scope([f"NTS:{label}"]):
+        assert content_policy.restriction_for(nanaha)["permitted"] and not content_policy.restriction_for(
+            {"work_key": fli})["permitted"]
+    # 同じ作品の合同で、キャラクター宛ての許可はその 1 人にだけ効く。名前だけの旧形式は従来どおり作品の全員に効く
+    content_policy.check_permits([f"NTS-78:{label}"], [nanaha, izuna], _NEW)
+    with content_policy.permits_scope([f"NTS-78:{label}"]):
+        assert content_policy.restriction_for(nanaha)["permitted"] and not content_policy.restriction_for(izuna)["permitted"]
+    with content_policy.permits_scope([label]):
+        assert all(content_policy.restriction_for(r)["permitted"] for r in (nanaha, izuna))
+    content_policy.check_permits([label], [nanaha, izuna], _NEW)
+    with pytest.raises(ValueError, match="描く作品・キャラクターにありません"):
+        content_policy.check_permits([f"SCG:{label}"], [nanaha, izuna], _NEW)
+    with pytest.raises(ValueError, match="許可で外せません"):
+        content_policy.check_permits(["NTS:暴力・攻撃的なもの"], [nanaha], _NEW)
+
+
+def test_joint_screening_keeps_per_character_restrictions_apart(monkeypatch):
+    monkeypatch.setattr(content_policy, "load", lambda: _NEW)
+    asked = []
+    monkeypatch.setattr(content_policy, "_ask_openai", lambda text: asked.append(text) or {"hits": []})
+    monkeypatch.setattr(content_policy, "_policy_file", lambda: {"_generated_at": "2026-12-05T06:00:00Z",
+                                                                  "content_policy": {**_NEW, "source": {"commit": "abc"}}})
+    records = [find_character(78), find_character(57)]
+    with content_policy.permits_scope(["NTS-78:思想／政治／宗教への関与"]):
+        screening = content_policy.screen_request(records, ["場面: 図書館"])
+    assert len(screening["restrictions"]) == 2 and asked[0].count("[#Works_NumberTales（") == 2
+    assert screening["policy"] == {"generated_at": "2026-12-05T06:00:00Z", "source_commit": "abc",
+                                   "guideline_updated": None}
+
+
+def test_joint_synthesis_scopes_character_permits_to_that_character(tmp_path, monkeypatch):
+    # 同じ作品の合同でキャラクター宛ての許可があるとき、先頭の人物の制限を作品全体の禁止として書かない（PR #91 のレビュー）
+    from google import genai
+    from PIL import Image
+    from src.gemini import generate as gemini
+
+    monkeypatch.setattr(content_policy, "load", lambda: _NEW)
+    image = tmp_path / "fixture.png"
+    Image.new("RGB", (4, 4)).save(image)
+    monkeypatch.setenv("GEMINI_API_KEY", "test-not-a-real-key")
+    monkeypatch.setattr(genai, "Client", lambda **kwargs: object())
+    monkeypatch.setattr(gemini, "_generate_content_with_retry", lambda *args: (object(), None))
+    monkeypatch.setattr(gemini, "_extract_generated_image_bytes", lambda response: [image.read_bytes()])
+    label = "思想／政治／宗教への関与"
+    records = [find_character(57), find_character(78)]
+    with content_policy.permits_scope([f"NTS-78:{label}"]):
+        output = image_pipeline._compose_multi_char(
+            records[0], "corefolder", [image], "二人でタロット", tmp_path / "synth", "#Works_NumberTales",
+            count=1, cast_records=records,
+        )
+
+    run_dir = output[0].parent
+    prompt = (run_dir / "prompt.txt").read_text(encoding="utf-8")
+    meta = json.loads((run_dir / "run_meta.json").read_text(encoding="utf-8"))
+    assert meta["content_restrictions"]["subjects"] == ["NTS-57"]
+    assert not any(item.startswith(label) for item in meta["content_restrictions"]["permitted"])
+    assert [item["subjects"] for item in meta["joint_content_restrictions"]] == [["NTS-78"]]
+    assert any(item.startswith(label) for item in meta["joint_content_restrictions"][0]["permitted"])
+    assert "- この作品で描かない表現（NTS-57 だけに当てる。" in prompt
+    assert "対象作品: #Works_NumberTales（NTS-78）" in prompt
+    # 許可の無い同じ作品の合同は、従来どおり人物を添えない
+    assert all("subjects" not in restriction for restriction, _ in content_policy.scoped_restrictions(records))
+
+
 def test_connector_accepts_permits():
     assert server.GenerateCharacterInput(num=57, permits=["性転換"]).permits == ["性転換"]

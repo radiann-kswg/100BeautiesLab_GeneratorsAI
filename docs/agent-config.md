@@ -32,7 +32,7 @@
 |---|---|---|
 | **GPT Codex** | `AGENTS.md`（ネイティブ読込） | **直接**。AGENTS.md の「前提条件」冒頭で [`CODEX.md`](../CODEX.md) の読込を指示 |
 | **GitHub Copilot** (VS Code) | [`.github/copilot-instructions.md`](../.github/copilot-instructions.md)<br>＋ [`.github/instructions/roleplay-izuna.instructions.md`](../.github/instructions/roleplay-izuna.instructions.md) (`applyTo: '**'`) | 設定書冒頭のリンク |
-| **Claude Code** | [`CLAUDE.md`](../CLAUDE.md) | `@AGENTS.md` と `@SOUL.md` の読み込み |
+| **Claude Code** | [`CLAUDE.md`](../CLAUDE.md) | CLAUDE.md の案内に従い、最初の回答の前に `AGENTS.md` と `SOUL.md` を開いて読む（`@` 取り込みは使わない。複数リポジトリのセッションで自動読み込みの量を抑えるため） |
 | **Claude デスクトップ / Cowork** | [`CLAUDE.Cowork.md`](../CLAUDE.Cowork.md) | 設定書冒頭のリンク |
 
 Codex だけ矢印が逆（AGENTS.md → 薄い設定書）である点に注意してください。

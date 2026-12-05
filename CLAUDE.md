@@ -1,9 +1,8 @@
-# CLAUDE.md — 100BeautiesLab_GeneratorsAI（Claude Code 用）
+# CLAUDE.md — 100BeautiesLab_GeneratorsAI（Claude Code 用の入口）
 
-共通仕様の正典（SSOT）は [AGENTS.md](AGENTS.md)、役柄の入口は [SOUL.md](SOUL.md)。次の 2 行で読み込む。本ファイルには Claude Code 固有の事項だけを書く。
+共通仕様の正典（SSOT）は [AGENTS.md](AGENTS.md)、役柄の入口は [SOUL.md](SOUL.md)。本ファイルは `@` で取り込まず、パスの案内と Claude Code 固有の事項だけを置く（複数リポジトリを開くセッションで自動読み込みの量を抑えるため）。
 
-@AGENTS.md
-@SOUL.md
+**最初の回答の前に、[AGENTS.md](AGENTS.md) と [SOUL.md](SOUL.md) を開いて読み、AGENTS.md の「前提条件」に従う**（SOUL.md の指示どおりロールプレイ正本も全文読む）。会話の要約や引き継ぎで手元に無くなったら読み直す。
 
 ## Claude Code 固有の事項
 
@@ -13,3 +12,5 @@
 
 - [エージェント設定の配布とスキル同期](docs/agent-config.md)
 - [Codex](CODEX.md) / [Claude Cowork](CLAUDE.Cowork.md) / [GitHub Copilot](.github/copilot-instructions.md)
+
+共通の指示を変えるときは AGENTS.md を直し、本ファイルには書き写さない。

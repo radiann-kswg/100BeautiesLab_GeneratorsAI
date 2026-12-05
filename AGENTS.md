@@ -32,7 +32,7 @@ License: [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/)
 |---|---|---|---|
 | **GPT Codex** (CLI / IDE 拡張) | `AGENTS.md`（ネイティブ読込） | **直接**（このファイル自身） | [`CODEX.md`](CODEX.md) ※本ファイルの「前提条件」から読み込みを指示 |
 | **GitHub Copilot** (VS Code) | [`.github/copilot-instructions.md`](.github/copilot-instructions.md) ＋ [`.github/instructions/*.instructions.md`](.github/instructions/) (`applyTo: '**'`) | 設定書冒頭のリンク | [`.github/copilot-instructions.md`](.github/copilot-instructions.md) |
-| **Claude Code** (CLI / VS Code 拡張) | [`CLAUDE.md`](CLAUDE.md) | `@AGENTS.md` と `@SOUL.md` の読み込み | [`CLAUDE.md`](CLAUDE.md) |
+| **Claude Code** (CLI / VS Code 拡張) | [`CLAUDE.md`](CLAUDE.md) | 案内に従い最初に読む（`@` 取り込みなし） | [`CLAUDE.md`](CLAUDE.md) |
 | **Claude デスクトップ / Cowork** | [`CLAUDE.Cowork.md`](CLAUDE.Cowork.md)（手動添付 or プロジェクト設定） | 設定書冒頭のリンク | [`CLAUDE.Cowork.md`](CLAUDE.Cowork.md) |
 
 - VS Code で Copilot にも `AGENTS.md` を直接読ませたい場合は、ユーザー設定で `chat.useAgentsMdFile` を有効化する
@@ -145,7 +145,8 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 
 - Stage 4 の初回検査・修正後再検査が未完了のラフは `stage4_paths.unverified` に記録する。清書候補と分割 CLI の再開方法は [出力とログ](docs/output-and-logs.md) を参照。
 - 単体・合同の清書検査は人物別の指摘、修正候補の採否、未確認理由を [出力とログ](docs/output-and-logs.md) に従って記録する。
-- 原著作者のガイドラインの禁止事項は、生成ごとの `run_meta.json` の `content_restrictions`（プロンプトに足した制限）と、`pipeline_summary.json` の `content_screening`（生成前の判定）に残す。作品をまたぐ合同合成では先頭以外の作品の制限も `joint_content_restrictions` に残す。上流に宣言が無い版では `content_restrictions` と `content_screening` は `null`。判定で当たった・判定できなかった実行は生成せず `status: "failed"` と `errors` に理由を残す（[出力とログ](docs/output-and-logs.md)）。
+- 原著作者のガイドラインの禁止事項は、生成ごとの `run_meta.json` の `content_restrictions`（プロンプトに足した制限）と、`pipeline_summary.json` の `content_screening`（生成前の判定）に残す。合同合成では先頭と制限が違う人物（別作品、またはキャラクター宛ての許可で制限が違う同じ作品の人物）の制限も `joint_content_restrictions` に残し、同じ作品の中で分かれた制限には当てる人物の `subjects` を添える。上流に宣言が無い版では `content_restrictions` と `content_screening` は `null`。判定で当たった・判定できなかった実行は生成せず `status: "failed"` と `errors` に理由を残す（[出力とログ](docs/output-and-logs.md)）。
+- 完成画像ごとの内容判定（`clear` / `violation` / `unchecked` / `no_policy`）は `content_review` に、外へ出さなかった画像と理由は `stage5_withheld` に残す。`violation`・`unchecked` の画像は `partial` の実行でも Canva・Tripo・MCP のリンク・GCS の記録に渡さない。Stage 3 のラフと構図ラフ（内容の検査前）は MCP でリンクを返さない。
 
 ### Stage 2 のデザイン参照と確認待ち
 

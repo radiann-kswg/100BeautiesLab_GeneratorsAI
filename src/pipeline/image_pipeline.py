@@ -170,6 +170,8 @@ class MultiCharPipelineResult:
     style_gate: dict[str, dict] = field(default_factory=dict)   # 清書に渡したラフの作風の採点 (final_generator.style_gate)
     input_images: list[dict] = field(default_factory=list)   # 依頼者が渡した入力画像の記録 (役割・出所・渡したステージ)
     content_screening: dict | None = None   # 原著作者のガイドラインの禁止事項の判定 (src/utils/content_policy.py)
+    content_review: dict[str, dict] = field(default_factory=dict)   # 完成画像ごとの内容判定 (content_policy.verdict)
+    stage5_withheld: dict[str, str] = field(default_factory=dict)   # 内容判定で出力しなかった完成画像と理由
     status: str = "pending"
     errors: list[str] = field(default_factory=list)
     elapsed_seconds: float = 0.0
@@ -197,6 +199,8 @@ class PipelineResult:
     style_gate: dict[str, dict] = field(default_factory=dict)   # 清書に渡したラフの作風の採点 (final_generator.style_gate)
     input_images: list[dict] = field(default_factory=list)   # 依頼者が渡した入力画像の記録 (役割・出所・渡したステージ)
     content_screening: dict | None = None   # 原著作者のガイドラインの禁止事項の判定 (src/utils/content_policy.py)
+    content_review: dict[str, dict] = field(default_factory=dict)   # 完成画像ごとの内容判定 (content_policy.verdict)
+    stage5_withheld: dict[str, str] = field(default_factory=dict)   # 内容判定で出力しなかった完成画像と理由
     status: str = "pending"
     errors: list[str] = field(default_factory=list)
     elapsed_seconds: float = 0.0
@@ -369,7 +373,7 @@ def plan_pipeline(
                 "num": num, "form": form, "work_key": work_key,
                 "name": extract_char_name(record, fallback=f"#{_fmt_num(num)}"),
                 "ai_training_gate": gate, "state": state, "state_names": state_names(record),
-                "content_restrictions": content_policy.for_work(work_key, permits or [], policy),
+                "content_restrictions": content_policy.for_work(work_key, permits or [], policy, record),
                 "costume": costume, "costume_names": costume_names(num, work_key),
                 "free_costume_note": "" if costume in costume_names(num, work_key) else costume,
                 "base_prompt": prompt, "field_overrides": overrides,
@@ -417,7 +421,7 @@ def plan_pipeline(
                 "num": num, "form": form, "work_key": work_key,
                 "name": extract_char_name(record, fallback=f"#{_fmt_num(num)}"),
                 "ai_training_gate": gate,
-                "content_restrictions": content_policy.for_work(work_key, permits or [], policy),
+                "content_restrictions": content_policy.for_work(work_key, permits or [], policy, record),
                 "state": state, "state_names": state_names(record),
                 "costume": costume, "costume_names": costume_names(num, work_key),
                 "free_costume_note": free_costume,
@@ -529,7 +533,7 @@ def _screen_content(result: Any, records: list[dict], permits: "list[str] | None
     requests += [f"修正指示: {item}" for item in items]
     requests += [f"入力画像の説明: {image['note']}" for image in inputs or [] if image.get("note")]
     try:
-        content_policy.check_permits(permits, [r.get("work_key") for r in records])
+        content_policy.check_permits(permits, records)
         result.content_screening = content_policy.screen_request(records, requests)
     except ValueError as err:
         result.status = "failed"
@@ -643,10 +647,22 @@ def run_quick_edit(
             return _fail(f"quick: {type(err).__name__}: {err}")
     if not paths:
         return _fail("quick: 画像を生成できませんでした。")
-    result.stage5_paths = {"synth": [str(p) for p in paths], "canva": [], "all": [str(p) for p in paths]}
-    result.status = "ok"
-    if tripo_check:
-        result.tripo_review = check_first_final(paths, pipeline_dir, [(record, form)],
+    # quick は形の検査を省くが、外へ出す前にガイドラインの禁止事項だけは完成画像で検査する
+    released = []
+    with content_policy.permits_scope(permits):
+        for path in paths:
+            key = Path(path).relative_to(pipeline_dir).as_posix() if Path(path).is_relative_to(pipeline_dir) else str(path)
+            result.content_review[key] = content_policy.inspect_image(path, [record])
+            if content_policy.releasable(result.content_review[key]):
+                released.append(path)
+            else:
+                result.stage5_withheld[key] = result.content_review[key]["reason"]
+                result.errors.append(f"quick: {key} はガイドラインの内容判定により出力していません — "
+                                     f"{result.content_review[key]['reason']}")
+    result.stage5_paths = {"synth": [str(p) for p in paths], "canva": [], "all": [str(p) for p in released]}
+    result.status = "ok" if released and not result.stage5_withheld else "partial"
+    if tripo_check and released:
+        result.tripo_review = check_first_final(released, pipeline_dir, [(record, form)],
                                                 _append_revision_instructions(result.scene_used, revisions))
     _save_summary(pipeline_dir, result, start_time)
     return result
@@ -894,6 +910,9 @@ def _run_image_pipeline(
         result.stage3_paths["regen"] = [str(p) for p in corrected_results["regenerated"]]
     if corrected_results.get("needs_regen"):
         result.errors.append("Stage 4: 差し戻し後も清書に使えないラフがあります。")
+    if corrected_results.get("content_blocked"):
+        result.errors.append(f"Stage 4: {len(corrected_results['content_blocked'])} 枚は修正後もガイドラインの禁止事項が"
+                             "残ったため、清書候補から外しました。")
 
     result.stage4_paths = {
         k: [str(p) for p in v]
@@ -939,7 +958,7 @@ def _run_image_pipeline(
 
     result.status = (
         "ok" if final_results["all"] and not corrected_results.get("unverified") and not corrected_results.get("needs_regen")
-        and not (result.stage5_checks or result.stage5_unverified)
+        and not (result.stage5_checks or result.stage5_unverified or result.stage5_withheld)
         else "partial" if corrected_results["all"]
         else "failed"
     )
@@ -1244,12 +1263,12 @@ def _compose_multi_char(
     input_block = input_images.prompt_block(inputs, 5, has_revisions=has_revisions)
     if input_block:
         composition_prompt = input_block + "\n\n" + composition_prompt
-    other_works = {record.get("work_key"): record for record in cast_records or ()
-                   if record.get("work_key") != work_key}
-    other_restrictions = [
-        restriction for record in other_works.values()
-        if (restriction := content_policy.restriction_for(record)) is not None
-    ]
+    # 先頭と制限が違う人物（別作品、またはキャラクター宛ての許可で制限が違う同じ作品の人物）の制限も合成に当てる
+    # 同じ作品の中で制限が違うときは、どの段落もキャラクターを添えて当てる（先頭の段落を作品全体の禁止と読ませない）
+    groups = content_policy.scoped_restrictions([base_record, *(cast_records or ())])
+    primary_subjects = (groups[0][0].get("subjects")
+                        if groups and base_record in groups[0][1] else None)
+    other_restrictions: list[dict] = [restriction for restriction, members in groups if base_record not in members]
     inter_sleep = float(os.environ.get("GEMINI_IMAGE_SLEEP", "6"))
 
     results: list[Path] = []
@@ -1272,6 +1291,7 @@ def _compose_multi_char(
                 trailing_ref_locals=[str(image["path"]) for image in trailing] or None,
                 ref_label_overrides={**labels, **input_images.labels([*front, *trailing])} or None,
                 joint_content_restrictions=other_restrictions,
+                **({"content_subjects": primary_subjects} if primary_subjects else {}),
                 skip_db_refs=True,  # 先頭キャラだけの DB 全体図は混ぜず、各キャラの部位図を明示添付
             )
             results.extend(paths)
@@ -1316,8 +1336,12 @@ def _record_final_review(result: "PipelineResult | MultiCharPipelineResult", log
     result.stage5_retries = log.get("stage5_retries", [])
     result.stage5_canva_skipped = log.get("stage5_canva_skipped", [])
     result.style_gate = log.get("style_gate", result.style_gate)
+    result.content_review = log.get("stage5_content", {})
+    result.stage5_withheld = log.get("stage5_withheld", {})
     for image, reason in result.stage5_unverified.items():
         result.errors.append(f"Stage 5: {image} — {reason}")
+    for image, reason in result.stage5_withheld.items():
+        result.errors.append(f"Stage 5: {image} はガイドラインの内容判定により出力していません — {reason}")
 
 
 def _append_revision_instructions(prompt: str, revisions: "str | list[str] | None") -> str:
@@ -1690,6 +1714,10 @@ def _run_combined_pipeline(
         if corrected.get("needs_regen"):
             all_stage4_paths.setdefault("needs_regen", []).extend(str(p) for p in corrected["needs_regen"])
             result.errors.append(f"Stage 4: #{target.key} の差し戻し後も清書に使えないラフがあります。")
+        if corrected.get("content_blocked"):
+            all_stage4_paths.setdefault("content_blocked", []).extend(str(p) for p in corrected["content_blocked"])
+            result.errors.append(f"Stage 4: #{target.key} の {len(corrected['content_blocked'])} 枚は修正後も"
+                                 "ガイドラインの禁止事項が残ったため、清書候補から外しました。")
         if corrected.get("unverified"):
             all_stage4_paths.setdefault("unverified", []).extend(str(p) for p in corrected["unverified"])
             result.errors.append(f"Stage 4: #{target.key} の {len(corrected['unverified'])} 枚で検査が未確認です。")
@@ -1815,13 +1843,15 @@ def _run_combined_pipeline(
     finished = finish_canva(synth_images, joint_cast, pipeline_dir / "stage5_final",
                             primary.work_key, skip_canva, stage5_log)
     result.stage5_canva_skipped = stage5_log.get("stage5_canva_skipped", [])
+    result.content_review = stage5_log.get("stage5_content", {})
     result.stage5_paths = {key: [str(path) for path in paths] for key, paths in finished.items()}
     if tripo_check:
         result.tripo_review = check_first_final(synth_images, pipeline_dir, joint_cast,
                                                 _append_revision_instructions(f"{scene}\n{composition}", revisions))
     result.status = (
         "ok" if synth_images and not all_stage4_paths.get("unverified")
-        and not all_stage4_paths.get("needs_regen") and not (result.stage5_checks or result.stage5_unverified)
+        and not all_stage4_paths.get("needs_regen")
+        and not (result.stage5_checks or result.stage5_unverified or result.stage5_withheld)
         else "partial" if all_stage3
         else "failed"
     )
