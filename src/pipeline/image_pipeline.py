@@ -1843,6 +1843,7 @@ def _run_combined_pipeline(
     finished = finish_canva(synth_images, joint_cast, pipeline_dir / "stage5_final",
                             primary.work_key, skip_canva, stage5_log)
     result.stage5_canva_skipped = stage5_log.get("stage5_canva_skipped", [])
+    result.content_review = stage5_log.get("stage5_content", {})
     result.stage5_paths = {key: [str(path) for path in paths] for key, paths in finished.items()}
     if tripo_check:
         result.tripo_review = check_first_final(synth_images, pipeline_dir, joint_cast,

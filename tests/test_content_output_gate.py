@@ -184,3 +184,32 @@ def test_mcp_publishes_only_releasable_finals_and_no_pre_inspection_links(monkey
     intermediate.clear()
     server._make_stage_callback(job.job_id)("stage3", {"all": ["r1.png"], "composition_rough": ["c1.png"]}, "run")
     assert intermediate == []
+
+
+@pytest.mark.parametrize("judged", [True, False])
+def test_canva_exports_inherit_the_verdict_of_their_synthesized_final(monkeypatch, tmp_path, judged):
+    """Canva の書き出しは元の清書の内容判定を引き継いで外へ出る。元に判定が無ければ書き出しも出さない。"""
+    from src.pipeline import final_generator
+
+    run = tmp_path / "run"
+    stage_dir = run / "stage5_final"
+    synth = stage_dir / "synth_1.png"
+    exported = stage_dir / "canva_1.png"
+    monkeypatch.setenv("CANVA_ACCESS_TOKEN", "test-only")
+    monkeypatch.setattr(final_generator, "_export_canva", lambda *args, **kw: [exported])
+    log = {"stage5_content": {"stage5_final/synth_1.png": {"status": "clear", "reason": ""}}} if judged else {}
+
+    finished = final_generator.finish_canva([synth], [(_NT, "corefolder")], stage_dir, "#Works_NumberTales", False, log)
+    assert finished["all"] == [exported]
+    review = log.get("stage5_content", {})
+    if judged:
+        assert review["stage5_final/canva_1.png"] == {"status": "clear", "reason": "", "source": "stage5_final/synth_1.png"}
+    else:
+        assert "stage5_final/canva_1.png" not in review
+
+    pytest.importorskip("mcp")
+    from src.mcp_server import server
+
+    released, withheld = server._released_finals([str(exported)], {"pipeline_dir": str(run), "content_review": review})
+    assert released == ([str(exported)] if judged else [])
+    assert bool(withheld) is not judged

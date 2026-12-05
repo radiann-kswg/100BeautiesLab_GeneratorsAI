@@ -111,6 +111,12 @@ def _inspect(image, members, renders, scene, markup):
                     "tail_counts": counts, "unverified": unverified}
 
 
+def run_key(path: Path, run_dir: Path) -> str:
+    """Name an image the way the run log does: relative to the run directory when inside it."""
+    path = Path(path)
+    return path.relative_to(run_dir).as_posix() if path.is_relative_to(run_dir) else str(path)
+
+
 def review_images(
     images: list[Path],
     members: list[Member],
@@ -123,7 +129,7 @@ def review_images(
     markup: Path | None = None,
 ) -> list[Path]:
     def key(path):
-        return path.relative_to(run_dir).as_posix() if path.is_relative_to(run_dir) else str(path)
+        return run_key(path, run_dir)
 
     selected = []
     restrictions = [content_policy.restriction_for(member.record) for member in members]
