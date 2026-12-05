@@ -153,7 +153,9 @@ class _GenerateInput(_Base):
         default_factory=list, max_length=20,
         description="原著作者のガイドラインで「許可が必要」な項目のうち、原著作者の許可を得たもの（項目名。dry_run の "
                     "characters[].content_restrictions.restricted に一覧）。利用者が許可を得たと明言した項目だけを入れ、"
-                    "推測で入れない。禁止（prohibited）の項目は外せない",
+                    "推測で入れない。禁止（prohibited）の項目は外せない。許可を得た作品・キャラクターに限るときは "
+                    "「対象:項目名」（対象は作品コード NTS か、作品コード-バッジ NTS-78）。作品をまたぐ合同で複数の作品が"
+                    "要許可にしている項目は、対象を付けないとエラー",
     )
 
 

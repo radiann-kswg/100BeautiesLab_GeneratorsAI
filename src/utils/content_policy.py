@@ -131,55 +131,118 @@ def _label(item: dict[str, Any]) -> str:
 def _work(work_key: str, policy: dict[str, Any]) -> dict[str, Any]:
     work = (policy.get("by_work") or {}).get(work_key)
     if work is None:            # by_work に無い作品は、原ガイドラインの「その他」列に従う
-        work = next((entry for entry in (policy.get("by_work") or {}).values()
-                     if str(entry.get("group_ja", "")).startswith("その他")), {})
+        work = policy.get("other_works") or next(          # 旧版は「その他」列が by_work の 1 項目だった
+            (entry for entry in (policy.get("by_work") or {}).values()
+             if str(entry.get("group_ja", "")).startswith("その他")), {})
     return work
 
 
-def _wanted(permits: list[str] | tuple[str, ...]) -> set[str]:
-    return {" ".join(name.split()) for name in permits if name.strip()}
+def _parse(permit: str) -> tuple[str, str]:
+    """許可の指定を (対象, 項目名) に分ける。``項目`` だけの旧形式は対象が空。"""
+    target, sep, name = str(permit).replace("：", ":").partition(":")
+    if sep and name.strip():
+        return target.strip(), " ".join(name.split())
+    return "", " ".join(str(permit).split())
 
 
-def check_permits(permits: list[str] | None, work_keys: list[str], policy: dict[str, Any] | None = None) -> None:
-    """``permits`` の名前が、描く作品のどれかで外せる項目（要許可・注釈で条件が決まる）かを確かめる。
+def _target_keys(work_key: str, record: dict[str, Any] | None = None) -> tuple[str, set[str]]:
+    """許可の対象に書ける名前（作品キー・作品コード・``作品コード-バッジ``）と作品コードを返す。小文字。"""
+    from .dataset import _load_works_code, record_badge
 
-    どの作品でも外せない名前（禁止だけの項目、どこにも無い項目）は ValueError にする（黙って無視すると、許可した
-    つもりの項目が制限のまま残り、逆に禁止の項目を許可したつもりになる）。作品をまたぐ合同では、許可はその項目が
-    要許可の作品にだけ効き、ほかの作品の禁止は残る（:func:`for_work`）。
+    code = _load_works_code(work_key).lower()
+    keys = {work_key.lower(), code} - {""}
+    if record is not None and code and (badge := record_badge(record)):
+        keys.add(f"{code}-{badge}".lower())
+    return code, keys
+
+
+def _matches(target: str, work_key: str, record: dict[str, Any] | None = None, *, loose: bool = False) -> bool:
+    """許可の対象が、この作品（レコードがあればそのキャラクター）を指すか。
+
+    ``loose`` はレコードを引く前の確認用で、``作品コード-バッジ`` を作品コードだけで照らす。
+    """
+    if not target:
+        return True
+    code, keys = _target_keys(work_key, record)
+    lowered = target.lower()
+    return lowered in keys or (loose and record is None and bool(code) and lowered.startswith(code + "-"))
+
+
+def _names_for(permits: Iterable[str], work_key: str, record: dict[str, Any] | None = None) -> set[str]:
+    """許可の指定のうち、この作品（キャラクター）に向けた項目名。"""
+    return {name for target, name in map(_parse, permits) if name and _matches(target, work_key, record)}
+
+
+def check_permits(permits: list[str] | None, targets: list[Any], policy: dict[str, Any] | None = None) -> None:
+    """``permits`` が、描く作品（キャラクター）で外せる項目（要許可・注釈で条件が決まる）を指しているかを確かめる。
+
+    ``targets`` は描く人物ごとのレコードか作品キー。許可は ``項目`` か ``対象:項目``（対象は作品キー・作品コード・
+    ``作品コード-バッジ``）で書く。対象付きの許可は、その作品・キャラクターの制限だけを外す。
+
+    - どの対象でも外せない名前（禁止だけの項目、どこにも無い項目）と、描く対象に無い対象は ValueError にする
+      （黙って無視すると、許可したつもりの項目が制限のまま残り、逆に禁止の項目を許可したつもりになる）。
+    - 対象の無い旧形式は、その項目が要許可の作品が 1 つなら従来どおりその作品（の全員）に効く。作品をまたぐ合同で
+      2 つ以上の作品が要許可にしている項目は、どの作品の許可かが分からないので ValueError にする（推測で広げない）。
     """
     policy = load() if policy is None else policy
     if not policy or not permits:
         return
-    works = [_work(key, policy) for key in work_keys]
-    for name in _wanted(permits):
-        kinds = {kind for work in works for kind in _RESTRICTED for item in work.get(kind) or []
-                 if name in (item["label_ja"], item["label_en"])}
-        if kinds - {"prohibited"}:
+    entries = [(target, None) if isinstance(target, str) else (target.get("work_key"), target) for target in targets]
+    for target, name in dict.fromkeys(map(_parse, permits)):
+        if not name:
+            continue
+        chosen = {key for key, record in entries if key and _matches(target, key, record, loose=True)}
+        if target and not chosen:
+            raise ValueError(f"--permit の対象「{target}」は、描く作品・キャラクターにありません"
+                             "（作品キー・作品コード・`作品コード-バッジ` で指定してください）。")
+        kinds: dict[str, set[str]] = {}
+        for key in chosen:
+            for kind in _RESTRICTED:
+                if any(name in (item["label_ja"], item["label_en"]) for item in _work(key, policy).get(kind) or []):
+                    kinds.setdefault(key, set()).add(kind)
+        liftable = sorted(key for key, found in kinds.items() if found - {"prohibited"})
+        if len(liftable) > 1 and not target:
+            raise ValueError(f"「{name}」は複数の作品（{'、'.join(liftable)}）で要許可の項目です。原著作者の許可を得た作品を"
+                             f"「作品コード:{name}」（1 人だけなら「作品コード-バッジ:{name}」）で指定してください。")
+        if liftable:
             continue
         if kinds:
             raise ValueError(f"「{name}」は描く作品で禁止の項目のため、許可で外せません。")
-        choices = sorted({_label(item) for work in works for kind in ("permit_required", "see_notes")
-                          for item in work.get(kind) or []})
+        choices = sorted({_label(item) for key in chosen for kind in ("permit_required", "see_notes")
+                          for item in _work(key, policy).get(kind) or []})
         raise ValueError(f"--permit の「{name}」は、描く作品の要許可の項目にありません。指定できる項目: "
                          + ("、".join(choices) or "なし"))
 
 
-def for_work(work_key: str, permits: list[str] | tuple[str, ...], policy: dict[str, Any] | None
-             ) -> dict[str, Any] | None:
-    """作品の制限を返す。許可は、その作品で要許可か注釈で条件が決まる項目にだけ効く。禁止の項目は外さない。"""
+def _detail(work: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
+    """上流の ``items`` にある項目の説明と注釈の参照を、制限の項目へ添える（旧版には無い）。"""
+    found = next((entry for entry in work.get("items") or [] if entry.get("label_ja") == item["label_ja"]), {})
+    return {key: found[key] for key in ("detail_ja", "note_refs") if found.get(key)}
+
+
+def for_work(work_key: str, permits: list[str] | tuple[str, ...], policy: dict[str, Any] | None,
+             record: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """作品（``record`` があればそのキャラクター）の制限を返す。
+
+    許可は、その作品で要許可か注釈で条件が決まる項目にだけ効く。禁止の項目は外さない。対象付きの許可は、
+    対象が合う作品・キャラクターにだけ効く（:func:`check_permits`）。
+    """
     if not policy:
         return None
     work = _work(work_key, policy)
-    wanted = _wanted(permits)
+    wanted = _names_for(permits, work_key, record)
     permitted = [item for kind in ("permit_required", "see_notes") for item in work.get(kind) or []
                  if {item["label_ja"], item["label_en"]} & wanted]
-    restricted = [{**item, "kind": kind} for kind in _RESTRICTED for item in work.get(kind) or []
+    restricted = [{**item, **_detail(work, item), "kind": kind} for kind in _RESTRICTED for item in work.get(kind) or []
                   if item not in permitted]
     refs = {ref for item in restricted for ref in re.findall(r"※\d+'?", str(item.get("raw") or ""))}
+    refs |= {ref for item in restricted for ref in item.get("note_refs") or []}
+    refs |= set(work.get("group_note_refs") or [])
     return {
         "work_key": work_key,
         "group_ja": work.get("group_ja"),
         "violations": [v["text_ja"] for v in policy.get("violations") or []],
+        "violation_details": [v["detail_ja"] for v in policy.get("violations") or [] if v.get("detail_ja")],
         "restricted": restricted,
         "permitted": [_label(item) for item in permitted],
         "notes": [n for n in policy.get("notes") or [] if n.get("ref") in refs],
@@ -187,10 +250,19 @@ def for_work(work_key: str, permits: list[str] | tuple[str, ...], policy: dict[s
 
 
 def restriction_for(record: dict[str, Any] | None) -> dict[str, Any] | None:
-    """キャラクターのレコードの作品について、いまの実行の許可を当てた制限を返す（宣言が無ければ None）。"""
+    """キャラクターのレコードについて、いまの実行の許可を当てた制限を返す（宣言が無ければ None）。"""
     if not record or not record.get("work_key"):
         return None
-    return for_work(record["work_key"], _PERMITS.get(), load())
+    return for_work(record["work_key"], _PERMITS.get(), load(), record)
+
+
+def _conditions(restriction: dict[str, Any]) -> str:
+    """上流の説明と条件の注釈を、生成前の判定・描画指示・画像検査に同じ文面で添える（旧版では空）。"""
+    lines = [f"- 違反行為の説明: {detail}" for detail in restriction.get("violation_details") or []]
+    lines += [f"- {item['label_ja']}: {item['detail_ja']}" for item in restriction["restricted"] if item.get("detail_ja")]
+    lines += [f"- 注釈 {note['ref']}: {note['text_ja']}" for note in restriction["notes"]
+              if note.get("kind", "condition") == "condition"]
+    return "\n".join(lines)
 
 
 def _ideology_scope(items: Iterable[dict[str, Any]]) -> str:
@@ -210,10 +282,12 @@ def prompt_block(restriction: dict[str, Any] | None) -> str:
     if not restriction:
         return ""
     items = "、".join(_label(item) for item in restriction["restricted"])
+    conditions = _conditions(restriction)
     return ("[原著作者のガイドライン]\n"
             f"- 禁止の内容は描かない: {'；'.join(restriction['violations'])}\n"
             + (f"- この作品で描かない表現: {items}\n" if items else "")
-            + _ideology_scope(restriction["restricted"]))
+            + _ideology_scope(restriction["restricted"])
+            + (f"[ガイドラインの説明と条件]\n{conditions}\n" if conditions else ""))
 
 
 def inspection_line(restriction: dict[str, Any] | None) -> str:
@@ -222,9 +296,11 @@ def inspection_line(restriction: dict[str, Any] | None) -> str:
         return ""
     items = "、".join(_label(item) for item in restriction["restricted"]) or "なし"
     scope = _ideology_scope(restriction["restricted"])
+    conditions = _conditions(restriction)
     return ("原著作者のガイドラインの全作品共通の違反行為（" + "；".join(restriction["violations"]) + "）か、"
             "この作品で描かない表現（" + items + "）に当たる描写があれば、violations に「禁止事項: <内容>」と追加してください。"
-            + ("\n" + scope.rstrip() if scope else ""))
+            + ("\n" + scope.rstrip() if scope else "")
+            + ("\n判定に使う説明と条件:\n" + conditions if conditions else ""))
 
 
 def screen(requests: list[str], restrictions: list[dict[str, Any]], ask: Ask) -> list[dict[str, str]]:
@@ -234,8 +310,10 @@ def screen(requests: list[str], restrictions: list[dict[str, Any]], ask: Ask) ->
     """
     blocks = []
     for restriction in restrictions:
-        lines = [f"[{restriction['work_key']}（{restriction['group_ja']}）]"]
+        lines = [f"[{restriction['work_key']}（{restriction['group_ja']}）"
+                 + (f" 対象: {restriction['target']}" if restriction.get("target") else "") + "]"]
         lines += [f"- {item['kind']}: {_label(item)} — ガイドラインの表記「{item.get('raw') or '記載なし'}」"
+                  + (f"。説明: {item['detail_ja']}" if item.get("detail_ja") else "")
                   for item in restriction["restricted"]]
         lines += [f"- 注釈 {n['ref']}: {n['text_ja']}" for n in restriction["notes"]]
         if restriction["permitted"]:
@@ -243,7 +321,8 @@ def screen(requests: list[str], restrictions: list[dict[str, Any]], ask: Ask) ->
         blocks.append("\n".join(lines))
     text = (
         "創作キャラクターのイラスト生成依頼が、原著作者の二次創作ガイドラインに反しないかを判定してください。\n"
-        "[全作品共通の違反行為]\n" + "\n".join(f"- {v}" for v in restrictions[0]["violations"]) + "\n\n"
+        "[全作品共通の違反行為]\n" + "\n".join(f"- {v}" for v in restrictions[0]["violations"]) + "\n"
+        + "".join(f"  説明: {d}\n" for d in restrictions[0].get("violation_details") or []) + "\n"
         "[作品ごとの制限（prohibited: 禁止 / permit_required: 原著作者の許可が必要 / see_notes: 注釈で条件が決まる）]\n"
         + "\n\n".join(blocks) + "\n\n"
         "[依頼の内容]\n" + "\n".join(f"- {line}" for line in requests) + "\n\n"
@@ -273,7 +352,18 @@ def screen_request(records: list[dict[str, Any]], requests: list[str], ask: Ask 
 
     当たる、または判定できなければ ValueError（メッセージは利用者に見せる文）。上流に宣言が無い版では None。
     """
-    restrictions = list({r["work_key"]: r for r in map(restriction_for, records) if r}.values())
+    # 同じ作品でも、キャラクター宛ての許可で制限が人物ごとに違うことがあるので、制限の中身でまとめる
+    restrictions: list[dict[str, Any]] = []
+    for record in records:
+        restriction = restriction_for(record)
+        if restriction is None:
+            continue
+        same = next((r for r in restrictions if {**r, "target": ""} == {**restriction, "target": ""}), None)
+        name = str((record.get("data") or {}).get("Name_JP") or (record.get("data") or {}).get("Name") or "")
+        if same is None:
+            restrictions.append({**restriction, "target": name})
+        elif name:
+            same["target"] = "、".join(filter(None, (same.get("target"), name)))
     if not restrictions:
         return None
     try:
@@ -289,4 +379,4 @@ def screen_request(records: list[dict[str, Any]], requests: list[str], ask: Ask 
                if permit else ""))
     return {"requests": requests, "hits": [],
             "permitted": sorted({name for r in restrictions for name in r["permitted"]}),
-            "restrictions": restrictions}
+            "restrictions": restrictions, "policy": version()}

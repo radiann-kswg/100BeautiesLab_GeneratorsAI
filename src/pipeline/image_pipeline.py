@@ -373,7 +373,7 @@ def plan_pipeline(
                 "num": num, "form": form, "work_key": work_key,
                 "name": extract_char_name(record, fallback=f"#{_fmt_num(num)}"),
                 "ai_training_gate": gate, "state": state, "state_names": state_names(record),
-                "content_restrictions": content_policy.for_work(work_key, permits or [], policy),
+                "content_restrictions": content_policy.for_work(work_key, permits or [], policy, record),
                 "costume": costume, "costume_names": costume_names(num, work_key),
                 "free_costume_note": "" if costume in costume_names(num, work_key) else costume,
                 "base_prompt": prompt, "field_overrides": overrides,
@@ -421,7 +421,7 @@ def plan_pipeline(
                 "num": num, "form": form, "work_key": work_key,
                 "name": extract_char_name(record, fallback=f"#{_fmt_num(num)}"),
                 "ai_training_gate": gate,
-                "content_restrictions": content_policy.for_work(work_key, permits or [], policy),
+                "content_restrictions": content_policy.for_work(work_key, permits or [], policy, record),
                 "state": state, "state_names": state_names(record),
                 "costume": costume, "costume_names": costume_names(num, work_key),
                 "free_costume_note": free_costume,
@@ -533,7 +533,7 @@ def _screen_content(result: Any, records: list[dict], permits: "list[str] | None
     requests += [f"修正指示: {item}" for item in items]
     requests += [f"入力画像の説明: {image['note']}" for image in inputs or [] if image.get("note")]
     try:
-        content_policy.check_permits(permits, [r.get("work_key") for r in records])
+        content_policy.check_permits(permits, records)
         result.content_screening = content_policy.screen_request(records, requests)
     except ValueError as err:
         result.status = "failed"
@@ -1263,12 +1263,13 @@ def _compose_multi_char(
     input_block = input_images.prompt_block(inputs, 5, has_revisions=has_revisions)
     if input_block:
         composition_prompt = input_block + "\n\n" + composition_prompt
-    other_works = {record.get("work_key"): record for record in cast_records or ()
-                   if record.get("work_key") != work_key}
-    other_restrictions = [
-        restriction for record in other_works.values()
-        if (restriction := content_policy.restriction_for(record)) is not None
-    ]
+    # 先頭と制限が違う人物（別作品、またはキャラクター宛ての許可で制限が違う同じ作品の人物）の制限も合成に当てる
+    primary_restriction = content_policy.restriction_for(base_record)
+    other_restrictions: list[dict] = []
+    for record in cast_records or ():
+        restriction = content_policy.restriction_for(record)
+        if restriction is not None and restriction != primary_restriction and restriction not in other_restrictions:
+            other_restrictions.append(restriction)
     inter_sleep = float(os.environ.get("GEMINI_IMAGE_SLEEP", "6"))
 
     results: list[Path] = []
