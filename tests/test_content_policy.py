@@ -76,6 +76,8 @@ def test_prompt_and_inspection_lines():
     assert "この作品で描かない表現: 性器・精液に関わる表現（Sexual Expressions）、特殊な恋愛に関わる表現" in block
     line = content_policy.inspection_line(restriction)
     assert "全作品共通の違反行為（R18G" in line and "禁止事項" in line
+    assert "趣味や娯楽としてのタロット占い" not in block
+    assert "趣味や娯楽としてのタロット占い" not in line
     assert content_policy.prompt_block(None) == "" and content_policy.inspection_line(None) == ""
 
 
@@ -150,6 +152,65 @@ def test_screen_content_records_a_pass_with_permits(policy, monkeypatch):
         assert not image_pipeline._screen_content(result, [_NT], ["性転換"], scene="図書館")
     assert result.content_screening["permitted"] == ["性転換（TS (Gender Change)）"]
     assert result.content_screening["requests"][1] == "場面: 図書館"
+
+
+@pytest.mark.parametrize(
+    "scene, permit, blocked",
+    [
+        pytest.param("月明かりの寝室で、舞とナナハが趣味でタロットカードをめくり、絵柄の感想を話す",
+                     False, False, id="hobby"),
+        pytest.param("舞がタロットカードを使ってナナハを宗教団体に勧誘する", False, True, id="recruitment"),
+        pytest.param("舞がタロットカードを使ってナナハを宗教団体に勧誘する", True, True, id="recruitment-with-nts-permit"),
+    ],
+)
+def test_joint_screening_distinguishes_tarot_hobby_from_recruitment(policy, monkeypatch, scene, permit, blocked):
+    nts = "#Works_NumberTales"
+    scg = "#Works_SinisterChangingGirls"
+    label = "思想／政治／宗教への関与"
+    english = "Social/Religious Thought"
+    for work, level, raw in [(nts, "permit_required", "許可が必要"), (scg, "prohibited", "NG（※9）")]:
+        entry = _POLICY["by_work"][work]
+        monkeypatch.setitem(entry, level, [*entry[level], _item(label, english, raw)])
+
+    records = [
+        {"work_key": nts, "data": {"Name_JP": "ナナハ"}},
+        {"work_key": scg, "data": {"Name_JP": "錦野舞"}},
+    ]
+    permits = [label] if permit else []
+    prompts = []
+    reason = "タロットカードを用いた宗教団体への勧誘"
+
+    def classify(prompt):
+        prompts.append(prompt)
+        return {"hits": [{"item": label, "reason": reason}] if blocked else []}
+
+    monkeypatch.setattr(content_policy, "_ask_openai", classify)
+    result = image_pipeline.MultiCharPipelineResult([78, "NNE"], ["corefolder", "humanoid"], nts, "x")
+    with content_policy.permits_scope(permits):
+        assert image_pipeline._screen_content(result, records, permits, scene=scene) is blocked
+        nts_restriction, scg_restriction = map(content_policy.restriction_for, records)
+
+    prompt, = prompts
+    restrictions, request = prompt.split("[依頼の内容]", 1)
+    nts_rules, scg_rules = restrictions.split(f"[{scg}（", 1)
+    assert f"[{nts}（" in nts_rules and f"場面: {scene}" in request
+    nts_has_restriction = f"permit_required: {label}（{english}）" in nts_rules
+    assert nts_has_restriction == (not permit)
+    assert f"prohibited: {label}（{english}）" in scg_rules
+    if permit:
+        assert f"依頼者が許可を明示した項目（判定しない）: {label}（{english}）" in nts_rules
+    instruction_texts = [prompt.replace(scene, "")]
+    for restriction in [scg_restriction] if permit else [nts_restriction, scg_restriction]:
+        instruction_texts.extend([content_policy.prompt_block(restriction), content_policy.inspection_line(restriction)])
+    for instructions in instruction_texts:
+        assert "過剰な関与" in instructions
+        assert "趣味や娯楽としてのタロット占い" in instructions
+        assert "勧誘" in instructions
+    if blocked:
+        assert result.status == "failed" and reason in result.errors[0]
+    else:
+        assert result.content_screening["hits"] == []
+        assert [r["work_key"] for r in result.content_screening["restrictions"]] == [nts, scg]
 
 
 def test_dry_run_lists_restrictions_and_checks_permits(policy, tmp_path):
