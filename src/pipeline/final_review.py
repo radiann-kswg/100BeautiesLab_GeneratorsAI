@@ -31,7 +31,11 @@ def _category(field: str, issue: str) -> str:
     issue = issue.strip()
     if issue.startswith(correction._SIDE_PREFIXES):
         return "左右反転"
-    for label in ("番号", "配色", "禁止事項", "蛇足", "重複", "体数", "取り違え"):
+    # 禁止事項は項目（指摘の文面）ごとに数える。1 つのカテゴリにまとめると、禁止事項 A が B に入れ替わり形の指摘が
+    # 減ったやり直しが FinalReview.improves を通る（SC #62 の監査、GA #88）
+    if content_policy.is_violation(issue):
+        return issue
+    for label in ("番号", "配色", "蛇足", "重複", "体数", "取り違え"):
         if issue.startswith(label):
             return label
     return field
