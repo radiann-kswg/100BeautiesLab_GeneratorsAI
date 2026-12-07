@@ -71,9 +71,18 @@ def _bare_image_path(text: str) -> str:
     return norm.split("?", 1)[0]
 
 
+# 他の作家に依頼した絵の置き場。原典の db_type.json は ``commissioned_PNGPath`` を ``AI_Optout: true`` と
+# 宣言しており、CreationsAI は配布データから外している。画像フォルダーを総当たりする
+# _collect_forced_local_images はその宣言を通らないので、置き場のフォルダー名でも外す（第三者の著作物を AI に渡さない）。
+_AI_EXCLUDED_IMAGE_DIRS = frozenset({"commissioned"})
+
+
 def is_ai_excluded_image(path: Any) -> bool:
     """AI に渡さない画像か。パス・URL・拡張子なしの DB 記載名のどれでも受ける。"""
-    return isinstance(path, str) and Path(_bare_image_path(path)).stem in _AI_EXCLUDED_IMAGE_STEMS
+    if not isinstance(path, str):
+        return False
+    bare = Path(_bare_image_path(path))
+    return bare.stem in _AI_EXCLUDED_IMAGE_STEMS or any(part in _AI_EXCLUDED_IMAGE_DIRS for part in bare.parts[:-1])
 
 
 # AI で生成した画像 (CreationsDB の ``isAIGeneration`` / ``Images_AIGeneration``) は公式のデザインではないので、
@@ -1057,7 +1066,7 @@ def _collect_forced_local_images(
             continue
 
         text = str(path)
-        if not _is_path_compatible_with_form(text, form):
+        if is_ai_excluded_image(text) or not _is_path_compatible_with_form(text, form):
             continue
         # DB の紐付けを介さない総当たり収集。バッジで同定できないパスは採らない
         # (旧命名前提の部分一致では `NTS-10-2` の接尾辞 `-2` を Num:2 が拾う等の混入が起きる)。
