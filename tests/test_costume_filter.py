@@ -72,6 +72,29 @@ def test_excluded_image_is_recognised_in_any_spelling():
     assert not dataset.is_ai_excluded_image(None)
 
 
+def test_commissioned_artwork_is_never_a_reference():
+    # 他の作家への依頼絵（db_type.json の commissioned_PNGPath は AI_Optout: true）は、総当たりの収集でも外す
+    base = "data/Works_NumberTales/Images/DB_Primary"
+    assert dataset.is_ai_excluded_image(f"{base}/commissioned/NTS-61_skeb-NEO_lapis_-43.png")
+    assert dataset.is_ai_excluded_image(f"C:\\db\\{base}\\commissioned\\NTS-24_skeb-minikitty-12_1.png")
+    assert dataset.is_ai_excluded_image(f"https://database.example/{base}/commissioned/NTS-57_skeb-surume_aburi-12.png")
+    # ファイル名に同じ語を含むだけのものは外さない
+    assert not dataset.is_ai_excluded_image(f"{base}/concept/cnsp_imgNTS-61-commissioned.png")
+    assert not dataset.is_ai_excluded_image(f"{base}/concept/cnsp_imgNTS-61.png")
+
+
+def test_forced_local_scan_skips_commissioned_artwork():
+    from pathlib import Path
+    root = Path(dataset.__file__).resolve().parents[2] / "_creations-ai" / "creations-db"
+    if not (root / "data/Works_NumberTales/Images/DB_Primary/commissioned").is_dir():
+        import pytest
+        pytest.skip("creations-db サブモジュールが無い")
+    record = {"work_key": "#Works_NumberTales", "data": {"Num": 61, "Index": "61"}}
+    found = dataset._collect_forced_local_images(record, "humanoid", str(root))
+    refs = dataset.collect_reference_images(dataset.find_character(61), form="humanoid")
+    assert not any("/commissioned/" in p.replace("\\", "/") for p in found + refs["local_paths"] + refs["urls"])
+
+
 def test_ai_generated_images_are_never_used_as_references(monkeypatch):
     """上流が ai_generation の印を付けた画像（AI 生成物）は、参照画像の候補から外す（CreationsDB #98）。"""
     record = {
