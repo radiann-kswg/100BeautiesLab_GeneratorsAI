@@ -246,6 +246,7 @@ Canva のアクセストークンは約 4 時間で切れる。更新用トー�
   新しい `CANVA_REFRESH_TOKEN` → `CANVA_ACCESS_TOKEN` の順に版を追加して、1 つ前の版を破棄する。定期実行は既定ブランチ（`master`）にあるときだけ動く。
 - Cloud Run 上のサーバーは、Canva を使うたびに `CANVA_ACCESS_TOKEN` の最新版を Secret Manager から読み直す（`src/canva/token_store.py`、5 分キャッシュ）。
   起動時の環境変数はその読み出しに失敗したときの予備。手元（Cloud Run の外）では従来どおり環境変数・`.env` を使う。
+- ShapeChangerAI も同じ連携・同じ `CANVA_*` を読む（2026-12-07 User 決定）。ShapeChangerAI は読むだけで、更新するのはこのリポジトリだけ。
 - `numbertales_refresh_canva_token` ツールも Secret Manager の最新版で更新し、結果を Secret Manager に書き戻す（実行サービスアカウントに版の追加権限がある場合）。
 
 ワークフローに付ける権限（このリポジトリの WIF 主体に、Canva の 4 件だけ）:
