@@ -61,6 +61,8 @@ def test_an_unreadable_secret_falls_back_to_the_env(monkeypatch):
     monkeypatch.setenv("K_SERVICE", "generators-ai")
     monkeypatch.setenv("CANVA_ACCESS_TOKEN", "from-env")
     assert token_store.access_token(client_factory=lambda: FakeClient(fail=True)) == "from-env"
+    # 読み直しの確認（strict）では環境変数に戻らない。戻ると、失効した値で「読み直せた」と答えてしまう
+    assert token_store.access_token(fresh=True, strict=True, client_factory=lambda: FakeClient(fail=True)) == ""
 
 
 def test_reload_tool_never_calls_canva(monkeypatch):
@@ -72,10 +74,10 @@ def test_reload_tool_never_calls_canva(monkeypatch):
     with pytest.raises(EnvironmentError, match="Refresh Canva token"):
         tool.reload_token()
     monkeypatch.setenv("K_SERVICE", "generators-ai")
-    monkeypatch.setattr(token_store, "secret", lambda name, fresh=False: "latest" if fresh else "")
+    monkeypatch.setattr(token_store, "secret", lambda name, fresh=False, strict=False: "latest" if fresh and strict else "")
     result = tool.reload_token()
     assert result["status"] == "ok" and "latest" not in str(result)
-    monkeypatch.setattr(token_store, "secret", lambda name, fresh=False: "")
+    monkeypatch.setattr(token_store, "secret", lambda name, fresh=False, strict=False: "")
     with pytest.raises(RuntimeError, match="読めませんでした"):
         tool.reload_token()
 
