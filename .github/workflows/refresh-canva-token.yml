@@ -1,0 +1,94 @@
+name: Refresh Canva token
+
+# Canva のアクセストークン（約 4 時間）を、Secret Manager の上で 3 時間おきに更新する。
+# 更新用トークン（refresh token）は 1 回しか使えず、更新のたびに新しい値が返るので、保存先は Secret Manager の 1 か所だけにする
+# （GitHub のリポジトリシークレットには置かない）。Cloud Run は使うたびに最新版を読む（src/canva/token_store.py）。
+# 権限: このリポジトリの WIF 主体に、CANVA_* の 4 件への secretAccessor と、ACCESS・REFRESH の 2 件への
+# secretVersionManager（新しい版の追加と、1 つ前の版の破棄）だけを付ける（docs/mcp-server.md）。
+on:
+  schedule:
+    - cron: "23 */3 * * *"
+  workflow_dispatch:
+
+# 2 つの更新が同時に走ると、片方が使用済みの更新用トークンを使って鎖が切れる
+concurrency:
+  group: canva-token-refresh
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write   # Workload Identity Federation に必要
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      PREFIX: CANVA_
+    steps:
+      - name: Check settings
+        env:
+          WIF: ${{ secrets.GCP_WIF_PROVIDER }}
+        run: |
+          if [ -z "$WIF" ] || [ -z "$PROJECT_ID" ]; then
+            echo "::error::リポジトリのシークレット GCP_WIF_PROVIDER / GCP_PROJECT_ID が未設定です"
+            exit 1
+          fi
+
+      # 共有のデプロイ用サービスアカウントは使わず、このリポジトリの WIF 主体として Canva の 4 件だけを扱う
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+
+      # トークンの値はログに出さない（::add-mask:: で伏せ、コマンドの引数にも載せない）
+      - name: Refresh and store
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          read_secret() { gcloud secrets versions access latest --secret="$1" --project="$PROJECT_ID"; }
+          refresh=$(read_secret "${PREFIX}REFRESH_TOKEN"); echo "::add-mask::$refresh"
+          client_id=$(read_secret "${PREFIX}CLIENT_ID"); echo "::add-mask::$client_id"
+          client_secret=$(read_secret "${PREFIX}CLIENT_SECRET"); echo "::add-mask::$client_secret"
+          printf 'user = "%s:%s"\n' "$client_id" "$client_secret" > "$work/curl.conf"
+          printf 'grant_type=refresh_token&refresh_token=%s' \
+            "$(jq -rn --arg v "$refresh" '$v|@uri')" > "$work/body"
+          status=$(curl -sS -o "$work/response" -w '%{http_code}' --config "$work/curl.conf" \
+            -H 'Content-Type: application/x-www-form-urlencoded' --data-binary "@$work/body" \
+            https://api.canva.com/rest/v1/oauth/token)
+          if [ "$status" != "200" ]; then
+            code=$(jq -r '.code // .error // "不明"' "$work/response" 2>/dev/null || echo "不明")
+            echo "::error::Canva が更新を受け付けませんでした（HTTP $status / $code）。ブラウザで認証し直し、Secret Manager に入れ直してください"
+            exit 1
+          fi
+          access=$(jq -r '.access_token // empty' "$work/response"); echo "::add-mask::$access"
+          next=$(jq -r '.refresh_token // empty' "$work/response"); echo "::add-mask::$next"
+          if [ -z "$access" ] || [ -z "$next" ]; then
+            echo "::error::Canva の応答にトークンがありません"
+            exit 1
+          fi
+          # 更新用トークンを先に保存する（こちらを失うと、ブラウザでの認証し直しが要る）
+          store() {
+            local name="$1" version
+            version=$(printf '%s' "$2" | gcloud secrets versions add "$name" --project="$PROJECT_ID" \
+              --data-file=- --format='value(name)')
+            version=${version##*/}
+            echo "$name: 版 $version を追加"
+            # 1 つ前の版はもう使えず、残っているだけで課金されるので破棄する
+            if [[ "$version" =~ ^[0-9]+$ ]] && [ "$version" -gt 1 ]; then
+              gcloud secrets versions destroy "$((version - 1))" --secret="$name" --project="$PROJECT_ID" \
+                --quiet >/dev/null 2>&1 || echo "::warning::$name の版 $((version - 1)) を破棄できませんでした"
+            fi
+          }
+          store "${PREFIX}REFRESH_TOKEN" "$next"
+          store "${PREFIX}ACCESS_TOKEN" "$access"

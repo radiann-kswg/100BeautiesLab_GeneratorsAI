@@ -7,13 +7,13 @@ src/tools/refresh_canva_token.py — Canva OAuth2 PKCE でアクセストーク�
   3. ブラウザがローカルサーバーにリダイレクトされ、自動的にトークンを取得する。
   4. .env の CANVA_ACCESS_TOKEN と CANVA_REFRESH_TOKEN が更新される。
 
-手順 (非対話リフレッシュ):
-  --use-refresh-token を付けると、CANVA_REFRESH_TOKEN を使ってブラウザなしで更新できる。
-  MCP サーバ側で呼ぶ場合は refresh_access_token() を直接 import する。
+リフレッシュトークンでの更新はここでは行わない:
+  更新用トークン（refresh token）は 1 回しか使えず、GeneratorsAI と ShapeChangerAI で共有している。
+  更新するのは GitHub Actions の「Refresh Canva token」（.github/workflows/refresh-canva-token.yml）だけにする。
+  MCP サーバは reload_token() で Secret Manager の最新版を読み直すだけ。
 
 Usage:
     python -m src.tools.refresh_canva_token
-    python -m src.tools.refresh_canva_token --use-refresh-token   # ブラウザ不要
     python -m src.tools.refresh_canva_token --dry-run             # .env を書き換えず表示のみ
     python -m src.tools.refresh_canva_token --env path/to/.env
 """
@@ -164,60 +164,24 @@ def _wait_for_redirect(expected_state: str, timeout: int = 120) -> str:
     return _result["code"]
 
 
-def _exchange_refresh_token(refresh_token: str, client_id: str, client_secret: str) -> dict:
-    """リフレッシュトークンを使って新しいアクセストークンを取得する (非対話)。"""
-    payload = urllib.parse.urlencode({
-        "grant_type": "refresh_token",
-        "refresh_token": refresh_token,
-    }).encode("ascii")
-
-    credentials = base64.b64encode(f"{client_id}:{client_secret}".encode()).decode()
-    req = urllib.request.Request(
-        _TOKEN_URL,
-        data=payload,
-        headers={
-            "Authorization": f"Basic {credentials}",
-            "Content-Type": "application/x-www-form-urlencoded",
-        },
-        method="POST",
-    )
-    with urllib.request.urlopen(req) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+REFRESH_GUIDE = ("Canva のトークンの更新は GitHub Actions の「Refresh Canva token」（3 時間おき）だけが行います。"
+                 "失効しているときは、それを手動で実行してから、もう一度呼んでください。")
 
 
-def refresh_access_token() -> dict:
-    """環境変数の CANVA_REFRESH_TOKEN を使ってアクセストークンを非対話的に更新する。
+def reload_token() -> dict:
+    """Secret Manager の最新のアクセストークンを読み直す（Canva は呼ばない。値は返さない）。
 
-    MCP サーバ等からインポートして呼び出す想定。os.environ を直接更新する。
-
-    Returns
-    -------
-    dict with keys:
-        access_token (str)   — 新しいアクセストークン
-        refresh_token (str)  — 新しいリフレッシュトークン (ローテーションされた場合)
-    Raises
-    ------
-    EnvironmentError  — 必要な環境変数が不足
-    RuntimeError      — トークン取得失敗
+    Cloud Run の外では読み直す先が無いので、EnvironmentError で案内を返す。
     """
-    client_id, client_secret = _load_credentials()
-    refresh_token = os.environ.get("CANVA_REFRESH_TOKEN", "").strip()
-    if not refresh_token:
+    from src.canva import token_store
+
+    if not token_store.on_cloud_run():
         raise EnvironmentError(
-            "CANVA_REFRESH_TOKEN が設定されていません。"
-            "先に python -m src.tools.refresh_canva_token を実行して初回トークンを取得してください。"
-        )
-
-    token_data = _exchange_refresh_token(refresh_token, client_id, client_secret)
-    access_token = token_data.get("access_token", "")
-    if not access_token:
-        raise RuntimeError(f"Canva API からアクセストークンが返りませんでした: {token_data}")
-
-    os.environ["CANVA_ACCESS_TOKEN"] = access_token
-    new_refresh = token_data.get("refresh_token", refresh_token)
-    os.environ["CANVA_REFRESH_TOKEN"] = new_refresh
-
-    return {"access_token": access_token, "refresh_token": new_refresh}
+            "Cloud Run の外ではトークンを読み直せません（.env の値を使います）。PC で使うときは、"
+            f"Secret Manager の最新の {token_store.ACCESS} を .env に写してください。{REFRESH_GUIDE}")
+    if not token_store.secret(token_store.ACCESS, fresh=True):
+        raise RuntimeError(f"Secret Manager の {token_store.ACCESS} を読めませんでした。")
+    return {"status": "ok", "message": f"Secret Manager の最新のアクセストークンを読み直しました。{REFRESH_GUIDE}"}
 
 
 def _update_env(token: str, env_path: Path, refresh_token: str = "") -> None:
@@ -238,10 +202,6 @@ def _update_env(token: str, env_path: Path, refresh_token: str = "") -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Canva アクセストークンを再取得し .env を更新する"
-    )
-    parser.add_argument(
-        "--use-refresh-token", action="store_true",
-        help="CANVA_REFRESH_TOKEN を使ってブラウザなしで更新する (初回以降)",
     )
     parser.add_argument(
         "--dry-run", action="store_true",
@@ -265,34 +225,6 @@ def main() -> None:
             if line and not line.startswith("#") and "=" in line:
                 k, _, v = line.partition("=")
                 os.environ.setdefault(k.strip(), v.strip())
-
-    # ── 非対話モード (--use-refresh-token) ────────────────────────
-    if args.use_refresh_token:
-        print("=" * 64)
-        print("Canva トークン非対話リフレッシュ")
-        print("=" * 64)
-        try:
-            result = refresh_access_token()
-        except (EnvironmentError, RuntimeError) as err:
-            print(f"[ERROR] {err}")
-            sys.exit(1)
-
-        access_token = result["access_token"]
-        refresh_token = result["refresh_token"]
-        print(f"[OK] アクセストークン更新完了 (先頭 50 文字): {access_token[:50]}...")
-
-        if args.dry_run:
-            print("\n[dry-run] .env は変更しません。")
-            return
-
-        env_path = Path(args.env)
-        if not env_path.exists():
-            print(f"[ERROR] .env が見つかりません: {env_path}")
-            sys.exit(1)
-
-        _update_env(access_token, env_path, refresh_token)
-        print(f"[OK] {env_path} の CANVA_ACCESS_TOKEN / CANVA_REFRESH_TOKEN を更新しました。")
-        return
 
     # ── 通常フロー (PKCE ブラウザ認証) ───────────────────────────
     try:
@@ -353,7 +285,7 @@ def main() -> None:
         saved += " / CANVA_REFRESH_TOKEN"
     print(f"\n[OK] {env_path} の {saved} を更新しました。")
     print("パイプラインを再実行すると Canva エクスポートが通るはずです。"
-          + (" 次回以降は --use-refresh-token で更新できます。" if refresh_token else ""))
+          " Cloud Run で使うときは、Secret Manager の CANVA_* へも登録してください（docs/mcp-server.md）。")
 
 
 if __name__ == "__main__":
