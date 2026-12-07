@@ -1,4 +1,4 @@
-"""Canva のトークンを Secret Manager から読み書きする（src/canva/token_store.py）。"""
+"""Canva のトークンを Secret Manager から読む（src/canva/token_store.py）。"""
 
 from types import SimpleNamespace
 
@@ -9,7 +9,7 @@ from src.canva import token_store
 
 class FakeClient:
     def __init__(self, values=None, fail=False):
-        self.values, self.fail, self.added, self.destroyed = dict(values or {}), fail, [], []
+        self.values, self.fail = dict(values or {}), fail
 
     def access_secret_version(self, request):
         if self.fail:
@@ -17,12 +17,6 @@ class FakeClient:
         name = request["name"].split("/secrets/")[1].split("/")[0]
         return SimpleNamespace(payload=SimpleNamespace(data=self.values[name].encode("utf-8")))
 
-    def add_secret_version(self, request):
-        self.added.append(request["parent"].rsplit("/", 1)[1])
-        return SimpleNamespace(name=f"{request['parent']}/versions/5")
-
-    def destroy_secret_version(self, request):
-        self.destroyed.append(request["name"])
 
 
 @pytest.fixture(autouse=True)
@@ -69,16 +63,27 @@ def test_an_unreadable_secret_falls_back_to_the_env(monkeypatch):
     assert token_store.access_token(client_factory=lambda: FakeClient(fail=True)) == "from-env"
 
 
-def test_store_saves_the_refresh_token_first_and_destroys_the_previous_version():
-    client = FakeClient()
-    assert token_store.store({"CANVA_ACCESS_TOKEN": "a", "CANVA_REFRESH_TOKEN": "r"},
-                             client_factory=lambda: client) == ""
-    assert client.added == ["CANVA_REFRESH_TOKEN", "CANVA_ACCESS_TOKEN"]
-    assert client.destroyed == ["projects/proj/secrets/CANVA_REFRESH_TOKEN/versions/4",
-                                "projects/proj/secrets/CANVA_ACCESS_TOKEN/versions/4"]
+def test_reload_tool_never_calls_canva(monkeypatch):
+    """MCP の読み直しは更新用トークンを使わない（使うと Actions の鎖が切れる）。"""
+    from src.tools import refresh_canva_token as tool
+
+    monkeypatch.setattr(tool.urllib.request, "urlopen", lambda *a, **k: pytest.fail("Canva を呼びました"))
+    monkeypatch.delenv("K_SERVICE", raising=False)
+    with pytest.raises(EnvironmentError, match="Refresh Canva token"):
+        tool.reload_token()
+    monkeypatch.setenv("K_SERVICE", "generators-ai")
+    monkeypatch.setattr(token_store, "secret", lambda name, fresh=False: "latest" if fresh else "")
+    result = tool.reload_token()
+    assert result["status"] == "ok" and "latest" not in str(result)
+    monkeypatch.setattr(token_store, "secret", lambda name, fresh=False: "")
+    with pytest.raises(RuntimeError, match="読めませんでした"):
+        tool.reload_token()
 
 
-def test_store_reports_why_it_could_not_save():
-    def broken():
-        raise PermissionError("denied")
-    assert token_store.store({"CANVA_ACCESS_TOKEN": "a"}, client_factory=broken) == "PermissionError"
+def test_cli_has_no_refresh_token_mode(monkeypatch, capsys):
+    from src.tools import refresh_canva_token as tool
+
+    monkeypatch.setattr("sys.argv", ["refresh_canva_token", "--use-refresh-token"])
+    with pytest.raises(SystemExit) as exit_:
+        tool.main()
+    assert exit_.value.code == 2

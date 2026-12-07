@@ -247,7 +247,7 @@ Canva のアクセストークンは約 4 時間で切れる。更新用トー�
 - Cloud Run 上のサーバーは、Canva を使うたびに `CANVA_ACCESS_TOKEN` の最新版を Secret Manager から読み直す（`src/canva/token_store.py`、5 分キャッシュ）。
   起動時の環境変数はその読み出しに失敗したときの予備。手元（Cloud Run の外）では従来どおり環境変数・`.env` を使う。
 - ShapeChangerAI も同じ連携・同じ `CANVA_*` を読む（2026-12-07 User 決定）。ShapeChangerAI は読むだけで、更新するのはこのリポジトリだけ。
-- `numbertales_refresh_canva_token` ツールも Secret Manager の最新版で更新し、結果を Secret Manager に書き戻す（実行サービスアカウントに版の追加権限がある場合）。
+- `numbertales_refresh_canva_token` ツールは Canva を呼ばず、Secret Manager の最新版を読み直すだけ（更新はしない）。失効していたら Actions の「Refresh Canva token」を手動で実行する。
 
 ワークフローに付ける権限（このリポジトリの WIF 主体に、Canva の 4 件だけ）:
 
@@ -267,8 +267,7 @@ for name in CANVA_ACCESS_TOKEN CANVA_REFRESH_TOKEN; do
 done
 ```
 
-`numbertales_refresh_canva_token` から書き戻す場合は、Cloud Run の実行サービスアカウントにも `CANVA_ACCESS_TOKEN`・`CANVA_REFRESH_TOKEN` への
-`roles/secretmanager.secretVersionManager` を付ける（読み出しの `secretAccessor` は `--set-secrets` のために付与済み）。
+Cloud Run の実行サービスアカウントには、読み出しの `secretAccessor`（`--set-secrets` のために付与済み）だけでよい。書き込み権限は付けない。
 
 鎖が切れたとき（ワークフローが「Canva が更新を受け付けませんでした」で失敗したとき）は、手元で `python -m src.tools.refresh_canva_token`（引数なしでブラウザ認証）
 で認証し直し、新しい 2 つのトークンを `gcloud secrets versions add` で入れる（更新用トークンを先に）。

@@ -1225,69 +1225,34 @@ async def numbertales_get_gcs_image(params: GetGcsImageInput) -> str:
 @mcp.tool(
     name="numbertales_refresh_canva_token",
     annotations={
-        "title": "Canva アクセストークン更新",
-        "readOnlyHint": False,
+        "title": "Canva アクセストークンの読み直し",
+        "readOnlyHint": True,
         "destructiveHint": False,
-        "idempotentHint": False,
+        "idempotentHint": True,
         "openWorldHint": True,
     },
 )
 async def numbertales_refresh_canva_token() -> str:
-    """CANVA_REFRESH_TOKEN を使って CANVA_ACCESS_TOKEN を非対話的に更新する。
+    """Secret Manager の最新の CANVA_ACCESS_TOKEN を読み直す（Canva は呼ばず、更新もしない）。
 
     Stage 5 (Canva フィニッシング) が 401 で失敗する場合に呼び出す。
-    トークンはサーバプロセスの環境変数に反映され、以降のパイプライン実行で有効になる。
-    Secret Manager が利用可能な場合は永続化も試みる。
-
-    前提: Cloud Run の Secret Manager に CANVA_REFRESH_TOKEN / CANVA_CLIENT_ID /
-          CANVA_CLIENT_SECRET が登録されていること。
+    トークンを更新するのは GitHub Actions の「Refresh Canva token」だけ（更新用トークンは 1 回しか使えず、
+    ShapeChangerAI と共有しているため）。失効していたら、そのワークフローを手動で実行してから呼ぶ。
 
     Returns:
         str: JSON 文字列。スキーマ::
             {
               "status": "ok" | "error",
-              "message": str,
-              "persisted_to_secret_manager": bool
+              "message": str
             }
     """
-    from src.tools.refresh_canva_token import refresh_access_token
+    from src.tools.refresh_canva_token import reload_token
 
     try:
-        result = refresh_access_token()
-    except EnvironmentError as e:
-        return json.dumps(
-            {"status": "error", "message": str(e), "persisted_to_secret_manager": False},
-            ensure_ascii=False,
-        )
-    except Exception as e:  # noqa: BLE001
-        return json.dumps(
-            {
-                "status": "error",
-                "message": f"{type(e).__name__}: {e}",
-                "persisted_to_secret_manager": False,
-            },
-            ensure_ascii=False,
-        )
-
-    # 更新用トークンは 1 回しか使えない。保存できないと次の更新で鎖が切れるので、Cloud Run では必ず保存する
-    from src.canva import token_store
-
-    reason = "Cloud Run の外で、GOOGLE_CLOUD_PROJECT も無い"
-    if token_store.on_cloud_run() or os.getenv("GOOGLE_CLOUD_PROJECT", "").strip():
-        reason = token_store.store({token_store.ACCESS: result["access_token"],
-                                    token_store.REFRESH: result["refresh_token"]})
-    persisted = not reason
-    msg = "CANVA_ACCESS_TOKEN を更新しました"   # トークンの一部も出さない
-    if persisted:
-        msg += " / Secret Manager に保存済み"
-    else:
-        msg += (f" / Secret Manager に保存できませんでした（{reason}）。新しい更新用トークンはこのインスタンスにしか無いので、"
-                "インスタンスが入れ替わると Canva の認証し直しが要ります")
-
-    return json.dumps(
-        {"status": "ok", "message": msg, "persisted_to_secret_manager": persisted},
-        ensure_ascii=False,
-    )
+        result = reload_token()
+    except (EnvironmentError, RuntimeError) as e:
+        result = {"status": "error", "message": str(e)}
+    return json.dumps(result, ensure_ascii=False)
 
 
 # ── 共通: 登録レスポンス ────────────────────────────────────────

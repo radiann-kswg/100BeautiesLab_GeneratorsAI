@@ -136,7 +136,7 @@ FIREFLY_MODEL=                         # 任意: モデルバージョン (省�
 CANVA_CLIENT_ID=your_canva_client_id           # OAuth クライアント ID (Developer Portal で確認)
 CANVA_CLIENT_SECRET=your_canva_client_secret   # OAuth クライアントシークレット (同上)
 CANVA_ACCESS_TOKEN=your_canva_oauth_access_token  # 期限切れ時: python -m src.tools.refresh_canva_token
-CANVA_REFRESH_TOKEN=your_canva_refresh_token   # 初回 PKCE 認証後に自動保存。--use-refresh-token で次回以降はブラウザ不要
+CANVA_REFRESH_TOKEN=your_canva_refresh_token   # 初回 PKCE 認証後に自動保存。更新は GitHub Actions の Refresh Canva token だけが行う
 CANVA_EXPORT_FORMAT=png                # 書き出し形式 (png/jpg/pdf)
 
 # 出力先
@@ -238,5 +238,5 @@ python -m src.gemini.generate --badge 57 --form corefolder --count 1
 | (macOS) `permission denied: ./scripts/setup_mac.sh`  | `chmod +x scripts/setup_mac.sh` を実行                                                |
 | (macOS) `python3` が無い                             | `brew install python@3.12` で導入                                                     |
 | Firefly `401 Unauthorized`                           | `FIREFLY_CLIENT_ID` / `FIREFLY_CLIENT_SECRET` を確認。トークンは24hで失効             |
-| Canva `401` / `403`                                  | `CANVA_ACCESS_TOKEN` の期限切れ。`CANVA_REFRESH_TOKEN` があれば `python -m src.tools.refresh_canva_token --use-refresh-token` でブラウザ不要で更新。初回または refresh_token もない場合は引数なしで実行（ブラウザ認証）。MCP サーバ側からは `numbertales_refresh_canva_token` ツールで更新可 |
+| Canva `401` / `403`                                  | `CANVA_ACCESS_TOKEN` の期限切れ。GitHub Actions の「Refresh Canva token」を手動で実行し、PC では Secret Manager の最新の `CANVA_ACCESS_TOKEN` を `.env` に写す（MCP サーバは `numbertales_refresh_canva_token` で読み直す）。鎖が切れたときは引数なしで `python -m src.tools.refresh_canva_token`（ブラウザ認証） |
 | Linux / GCE で `python: command not found`           | Debian 系は `python3` を使う。または `sudo apt install python-is-python3` でエイリアスを作る |

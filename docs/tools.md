@@ -551,9 +551,9 @@ python -m src.tools.check_sync FILE --json                              # 機械
 Canva の OAuth2 PKCE フローを Python だけで完結させ、取得したアクセストークンで `.env` を自動更新するツール。
 `CANVA_ACCESS_TOKEN` の有効期限は約4時間なので、Stage 5 で `401` が出たら実行する。
 
-初回 PKCE 認証後は `CANVA_REFRESH_TOKEN` も `.env` に保存されるため、
-**2回目以降は `--use-refresh-token` でブラウザなし**で更新できる。
-MCP サーバ側からは `numbertales_refresh_canva_token` ツールで自動更新可能。
+更新用トークン（`CANVA_REFRESH_TOKEN`）は 1 回しか使えず、ShapeChangerAI と共有している。
+**リフレッシュトークンでの更新は GitHub Actions の「Refresh Canva token」だけが行う**（[mcp-server.md](mcp-server.md) の「Canva トークンの自動更新」）。
+このツールはブラウザでの認証し直し（鎖が切れたとき）だけに使う。PC で Canva 仕上げを試すときは、Secret Manager の最新の `CANVA_ACCESS_TOKEN` を `.env` に写す。
 
 ### 前提
 
@@ -567,13 +567,10 @@ CANVA_CLIENT_SECRET=<your_client_secret>
 ### コマンド
 
 ```bash
-# 【初回】ブラウザで Canva ログイン → CANVA_ACCESS_TOKEN と CANVA_REFRESH_TOKEN を .env に保存
+# ブラウザで Canva ログイン → CANVA_ACCESS_TOKEN と CANVA_REFRESH_TOKEN を .env に保存
 python -m src.tools.refresh_canva_token
 # Linux / GCE 環境では python3 を使う
 python3 -m src.tools.refresh_canva_token
-
-# 【2回目以降】CANVA_REFRESH_TOKEN を使ってブラウザなしで更新
-python -m src.tools.refresh_canva_token --use-refresh-token
 
 # .env を書き換えず取得トークンを表示のみ
 python -m src.tools.refresh_canva_token --dry-run
@@ -592,13 +589,13 @@ python -m src.tools.refresh_canva_token --timeout 180
 3. ブラウザに「認証完了 ✅」が表示されたらターミナルに戻る
 4. `.env` の `CANVA_ACCESS_TOKEN` と `CANVA_REFRESH_TOKEN` が自動更新される
 
-### MCP サーバからの更新
+### MCP サーバからの読み直し
 
 Cloud Run 上の MCP サーバは `numbertales_refresh_canva_token` ツールを提供する。
-このツールは `CANVA_REFRESH_TOKEN` を使って非対話的にトークンを更新し、
-プロセスの環境変数と（権限があれば）Secret Manager に反映する。
+このツールは Canva を呼ばず、Secret Manager の最新の `CANVA_ACCESS_TOKEN` を読み直すだけ（更新はしない）。
+失効していたら、GitHub Actions の「Refresh Canva token」を手動で実行してから呼ぶ。
 
-- トークンエンドポイント: `https://api.canva.com/rest/v1/oauth/token`（PKCE S256 / refresh_token）
+- トークンエンドポイント: `https://api.canva.com/rest/v1/oauth/token`（PKCE S256）
 - コールバックポート: `3001`（`http://127.0.0.1:3001/oauth/redirect`）— 他プロセスが使用中の場合は解放してから実行
 - 実装: [src/tools/refresh_canva_token.py](../src/tools/refresh_canva_token.py)
 
