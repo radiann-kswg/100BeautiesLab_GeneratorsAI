@@ -44,6 +44,7 @@ from beauty_review.mixing import mixed_issues, mixing_prompt
 from src.utils import content_policy
 from src.utils.image_io import load_reference_bytes
 from src.utils.dataset import (  # noqa: E402
+    detail_view_note,
     extract_color_palette,
     generation_ai_hints,
     IMAGE_TEXT_POLICY,
@@ -621,7 +622,8 @@ def _analyze_rough_with_openai(
         if loaded is None:
             continue
         raw, detail_mime = loaded
-        content.append({"type": "text", "text": "公式部位図 (この部位の形・字形のみ照合): " + path.name})
+        content.append({"type": "text", "text": "公式部位図 (この部位の形・字形のみ照合): " + path.name
+                        + detail_view_note(str(path))})
         content.append({"type": "image_url", "image_url": {
             "url": f"data:{detail_mime};base64,{base64.b64encode(raw).decode('ascii')}"}})
 

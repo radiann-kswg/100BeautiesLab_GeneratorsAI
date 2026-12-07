@@ -34,6 +34,22 @@ def is_detail_reference(path: str) -> bool:
     return "/attr/" in str(path).replace("\\", "/").lower()
 
 
+# 尾の部位図（attr/tailsUnit）は、キャラクターを背面から見た向きで描いてある（User 2026-12-07）。
+# 背面から見た図では画面の右が本人の右（LATERALITY_RULE の「背面から見た図では逆」と同じ決まり）。333 の三つ編みの
+# 尾が不自然になることがあり、向きを書けば改善するかを本番で確かめる（User の見立て）。
+TAILS_UNIT_VIEW_NOTE = "尾の部位図は、キャラクターを背面から見た向きの図（画面の右が本人の右）。"
+
+
+def is_tails_unit_reference(path: str) -> bool:
+    """尾の部位図（attr/tailsUnit）。"""
+    return "/attr/tailsunit/" in str(path).replace("\\", "/").lower()
+
+
+def detail_view_note(path: str) -> str:
+    """部位図の添付ラベルに足す、図の向きの断り書き。尾の部位図だけが背面から見た図。"""
+    return TAILS_UNIT_VIEW_NOTE if is_tails_unit_reference(path) else ""
+
+
 _PIPELINE_FORMS = ("corefolder", "humanoid")
 # 形態名以外の Formation は作品内の状態。既定で描くのは、豹変系女子の beforeChange (豹変前) と
 # 獣爾騎兵の normal (獣化前)。

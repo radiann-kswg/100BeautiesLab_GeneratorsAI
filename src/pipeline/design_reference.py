@@ -11,7 +11,7 @@ from urllib.parse import unquote, urlparse
 from src.utils.image_io import load_reference_bytes
 from src.utils.run_log import initialize_run_logs, write_run_meta
 from src.utils.dataset import (_creations_db_repo_root, _image_category, extract_char_name,
-                               is_detail_reference, build_appearance_detail_block, generation_ai_hints,
+                               is_detail_reference, detail_view_note, build_appearance_detail_block, generation_ai_hints,
                                record_num, _is_numbertales, state_names, _DEFAULT_STATES)
 
 
@@ -52,7 +52,7 @@ def _observe(prompt: str, references: dict) -> dict:
             raw, mime = loaded
             content.append({"type": "text", "text": (
                 "公式部位図 (全身ではない): " if is_detail_reference(path) else "公式全体図: "
-            ) + Path(path).name})
+            ) + Path(path).name + detail_view_note(path)})
             content.append({"type": "image_url", "image_url": {
                 "url": f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"}})
             sources.append(str(path))
@@ -64,7 +64,7 @@ def _observe(prompt: str, references: dict) -> dict:
         for url in urls[:3 + sum(is_detail_reference(u) for u in urls)]:
             content.append({"type": "text", "text": (
                 "公式部位図 (全身ではない): " if is_detail_reference(url) else "公式全体図: "
-            ) + Path(url).name})
+            ) + Path(url).name + detail_view_note(url)})
             content.append({"type": "image_url", "image_url": {"url": url}})
             sources.append(url)
     if not sources:
