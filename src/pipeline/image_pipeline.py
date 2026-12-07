@@ -538,6 +538,7 @@ def _screen_content(result: Any, records: list[dict], permits: "list[str] | None
     except ValueError as err:
         result.status = "failed"
         result.errors.append(str(err))
+        result.content_screening = getattr(err, "screening", None)   # 止めた判定の記録（#88）
         print(f"[ERROR] {err}")
         return True
     return False

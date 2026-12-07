@@ -400,17 +400,25 @@ def screen_request(records: list[dict[str, Any]], requests: list[str], ask: Ask 
             same["target"] = "、".join(filter(None, (same.get("target"), name)))
     if not restrictions:
         return None
+    def stopped(message: str, status: str, items: list[str]) -> ValueError:
+        # 生成前に止めた実行でも、判定に使った作品・版と当たった項目を追えるようにする。依頼の文面は残さない（#88）
+        err = ValueError(message)
+        err.screening = {"status": status, "items": items, "policy": version(),  # type: ignore[attr-defined]
+                         "works": sorted({r["work_key"] for r in restrictions})}
+        return err
+
     try:
         hits = screen(requests, restrictions, ask or _ask_openai)
     except Exception as err:  # noqa: BLE001 — API の失敗も判定できなかったものとして止める
-        raise ValueError(f"原著作者のガイドラインに当たるかを判定できなかったため、生成しません: {err}") from err
+        raise stopped(f"原著作者のガイドラインに当たるかを判定できなかったため、生成しません: {err}",
+                      "unchecked", []) from err
     if hits:
         permit = any(item["kind"] != "prohibited" for r in restrictions for item in r["restricted"])
-        raise ValueError(
+        raise stopped(
             "原著作者のガイドラインに当たるため、生成しません: "
             + " / ".join(f"{hit['item']}（{hit['reason']}）" for hit in hits)
             + ("。「許可が必要」の項目で原著作者の許可を得ている場合は、--permit（コネクタは permits）に項目名を指定してください。"
-               if permit else ""))
+               if permit else ""), "violation", [hit["item"] for hit in hits])
     return {"requests": requests, "hits": [],
             "permitted": sorted({name for r in restrictions for name in r["permitted"]}),
             "restrictions": restrictions, "policy": version()}

@@ -93,6 +93,24 @@ def test_stage5_partial_run_withholds_prohibited_and_unchecked_finals(tmp_path, 
     assert redraws and all("禁止事項" in prompt for prompt in redraws)   # 描き直しにもガイドラインの指示が付く
 
 
+def test_stage5_rejects_a_redraw_that_swaps_one_prohibited_item_for_another(tmp_path, monkeypatch, policy):
+    # SC #62 の監査の再現: 禁止事項 A が B に入れ替わり、形の指摘だけ減ったやり直しが、件数が同じなので採用された
+    first, retry = tmp_path / "first.png", tmp_path / "retry.png"
+    answers = {
+        "first": dict(_CLEAN, overall_ok=False, missing=["耳: 設定の狐耳"], violations=["禁止事項: 流血"]),
+        "retry": dict(_CLEAN, overall_ok=False, violations=["禁止事項: 武器で殴っている"]),
+    }
+    monkeypatch.setattr(correction, "_analyze_rough_with_openai", lambda image, spec, **_: answers[image.stem])
+    monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: _COUNTED)
+    log = {}
+    kept = final_review.review_images([first], [final_review.Member(_NT, "corefolder", {}, {})], tmp_path, log,
+                                      lambda image, method, prompt: [retry])
+    assert kept == []                                                  # どちらも禁止事項が残るので出さない
+    entry, = log["stage5_retries"]
+    assert entry["method"] == "redraw" and not entry["accepted"]
+    assert log["stage5_content"]["first.png"]["items"] == ["禁止事項: 流血"]
+
+
 def test_quick_inspects_the_final_only_for_guideline_items(tmp_path, policy):
     image = tmp_path / "quick.png"
     assert content_policy.inspect_image(image, [_NT], lambda prompt, images: {"violations": []})["status"] == "clear"
