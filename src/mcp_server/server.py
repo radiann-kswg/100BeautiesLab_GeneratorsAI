@@ -1269,36 +1269,20 @@ async def numbertales_refresh_canva_token() -> str:
             ensure_ascii=False,
         )
 
-    persisted = False
-    project_id = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
-    if project_id:
-        try:
-            from google.cloud import secretmanager  # type: ignore
+    # 更新用トークンは 1 回しか使えない。保存できないと次の更新で鎖が切れるので、Cloud Run では必ず保存する
+    from src.canva import token_store
 
-            sm = secretmanager.SecretManagerServiceClient()
-
-            def _update_secret(name: str, value: str) -> None:
-                parent = f"projects/{project_id}/secrets/{name}"
-                sm.add_secret_version(
-                    request={
-                        "parent": parent,
-                        "payload": {"data": value.encode("utf-8")},
-                    }
-                )
-
-            _update_secret("CANVA_ACCESS_TOKEN", result["access_token"])
-            if result.get("refresh_token"):
-                _update_secret("CANVA_REFRESH_TOKEN", result["refresh_token"])
-            persisted = True
-        except Exception:  # noqa: BLE001 - 権限不足等はフォールバックして続行
-            pass
-
-    token_preview = result["access_token"][:20] + "..."
-    msg = f"CANVA_ACCESS_TOKEN を更新しました (先頭: {token_preview})"
+    reason = "Cloud Run の外で、GOOGLE_CLOUD_PROJECT も無い"
+    if token_store.on_cloud_run() or os.getenv("GOOGLE_CLOUD_PROJECT", "").strip():
+        reason = token_store.store({token_store.ACCESS: result["access_token"],
+                                    token_store.REFRESH: result["refresh_token"]})
+    persisted = not reason
+    msg = "CANVA_ACCESS_TOKEN を更新しました"   # トークンの一部も出さない
     if persisted:
-        msg += " / Secret Manager に永続化済み"
+        msg += " / Secret Manager に保存済み"
     else:
-        msg += " / Secret Manager への永続化はスキップ (次回デプロイ時に反映してください)"
+        msg += (f" / Secret Manager に保存できませんでした（{reason}）。新しい更新用トークンはこのインスタンスにしか無いので、"
+                "インスタンスが入れ替わると Canva の認証し直しが要ります")
 
     return json.dumps(
         {"status": "ok", "message": msg, "persisted_to_secret_manager": persisted},

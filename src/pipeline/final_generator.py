@@ -363,7 +363,8 @@ def finish_canva(synth_images: list[Path], cast: list[tuple[dict, str]], stage_d
     if skip_canva or not synth_images:
         return {"synth": synth_images, "canva": [], "all": synth_images}
     notes: list[str] = [] if log is None else log.setdefault("stage5_canva_skipped", [])
-    if not os.environ.get("CANVA_ACCESS_TOKEN"):
+    from src.canva import token_store
+    if not token_store.access_token():
         notes.append(f"CANVA_ACCESS_TOKEN が未設定のため、清書 {len(synth_images)} 枚は Canva で仕上げていません")
         return {"synth": synth_images, "canva": [], "all": synth_images}
     for i, src in enumerate(synth_images, 1):

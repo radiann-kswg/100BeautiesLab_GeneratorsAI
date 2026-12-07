@@ -200,8 +200,11 @@ def refresh_access_token() -> dict:
     EnvironmentError  — 必要な環境変数が不足
     RuntimeError      — トークン取得失敗
     """
+    from src.canva import token_store
+
     client_id, client_secret = _load_credentials()
-    refresh_token = os.environ.get("CANVA_REFRESH_TOKEN", "").strip()
+    # Cloud Run では Secret Manager の最新版を使う。環境変数は起動時の値で、定期更新のあとは使用済みになっている
+    refresh_token = token_store.secret(token_store.REFRESH, fresh=True)
     if not refresh_token:
         raise EnvironmentError(
             "CANVA_REFRESH_TOKEN が設定されていません。"

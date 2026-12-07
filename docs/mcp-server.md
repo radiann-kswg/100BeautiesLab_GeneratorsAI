@@ -237,6 +237,41 @@ printf '%s' "$DRIVE_REFRESH_TOKEN" | gcloud secrets create DRIVE_REFRESH_TOKEN -
 gcloud secrets list --project=PROJECT_ID --format="table(name,createTime)"
 ```
 
+#### Canva トークンの自動更新
+
+Canva のアクセストークンは約 4 時間で切れる。更新用トークン（refresh token）は 1 回しか使えず、更新のたびに新しい値が返るため、
+**保存先は Secret Manager の 1 か所だけにする**（GitHub のリポジトリシークレットや `.env` に古い写しを残すと、古い方で更新した時点で鎖が切れる）。
+
+- `.github/workflows/refresh-canva-token.yml` が 3 時間おき（と手動実行）に、Secret Manager の `CANVA_REFRESH_TOKEN` で更新し、
+  新しい `CANVA_REFRESH_TOKEN` → `CANVA_ACCESS_TOKEN` の順に版を追加して、1 つ前の版を破棄する。定期実行は既定ブランチ（`master`）にあるときだけ動く。
+- Cloud Run 上のサーバーは、Canva を使うたびに `CANVA_ACCESS_TOKEN` の最新版を Secret Manager から読み直す（`src/canva/token_store.py`、5 分キャッシュ）。
+  起動時の環境変数はその読み出しに失敗したときの予備。手元（Cloud Run の外）では従来どおり環境変数・`.env` を使う。
+- `numbertales_refresh_canva_token` ツールも Secret Manager の最新版で更新し、結果を Secret Manager に書き戻す（実行サービスアカウントに版の追加権限がある場合）。
+
+ワークフローに付ける権限（このリポジトリの WIF 主体に、Canva の 4 件だけ）:
+
+```bash
+PROJECT_ID=...            # GCP のプロジェクト ID
+PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
+POOL=...                  # Workload Identity プールの ID（GCP_WIF_PROVIDER の pools/<ここ>/providers/...）
+MEMBER="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/$POOL/attribute.repository/radiann-kswg/100BeautiesLab_GeneratorsAI"
+
+for name in CANVA_ACCESS_TOKEN CANVA_REFRESH_TOKEN CANVA_CLIENT_ID CANVA_CLIENT_SECRET; do
+  gcloud secrets add-iam-policy-binding "$name" --project="$PROJECT_ID" \
+    --member="$MEMBER" --role=roles/secretmanager.secretAccessor
+done
+for name in CANVA_ACCESS_TOKEN CANVA_REFRESH_TOKEN; do
+  gcloud secrets add-iam-policy-binding "$name" --project="$PROJECT_ID" \
+    --member="$MEMBER" --role=roles/secretmanager.secretVersionManager
+done
+```
+
+`numbertales_refresh_canva_token` から書き戻す場合は、Cloud Run の実行サービスアカウントにも `CANVA_ACCESS_TOKEN`・`CANVA_REFRESH_TOKEN` への
+`roles/secretmanager.secretVersionManager` を付ける（読み出しの `secretAccessor` は `--set-secrets` のために付与済み）。
+
+鎖が切れたとき（ワークフローが「Canva が更新を受け付けませんでした」で失敗したとき）は、手元で `python -m src.tools.refresh_canva_token`（引数なしでブラウザ認証）
+で認証し直し、新しい 2 つのトークンを `gcloud secrets versions add` で入れる（更新用トークンを先に）。
+
 ### 5.3 出力先の準備
 
 - **Drive を使う場合**: アップロード先フォルダを作成し、デプロイ先サービスアカウントと共有。`DRIVE_FOLDER_ID` を控える。
