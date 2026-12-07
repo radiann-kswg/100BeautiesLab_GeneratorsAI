@@ -397,3 +397,56 @@ def test_split_cli_stage4_batch_puts_laterality_findings_last():
         "findings": {"flip.png": ["左右反転: 番号"], "two.png": ["配色: 袖", "番号: 大きい"]},
     }, ["flip.png", "two.png"])
     assert s4["all"] == ["two.png", "flip.png"]
+
+
+def test_side_edit_keeps_the_rest_and_the_number_on_its_ground(tmp_path, monkeypatch):
+    # 2026-12-07 の 16+61: 部分修正で番号は正しい側に直ったが、色が変わり紋章が写って採用されなかった
+    original, fixed = tmp_path / "first.png", tmp_path / "side.png"
+    member = final_review.Member({}, "humanoid", {}, {})
+    flipped = dict(_CLEAN, violations=["左右反転: フードの「61」、本人の左側、斜め前向き、画面左→画面右"])
+    monkeypatch.setattr(correction, "_analyze_rough_with_openai",
+                        lambda image, *_, **_kw: flipped if image == original else _CLEAN)
+    monkeypatch.setattr(final_review, "measure", lambda *_, **_kw: _COUNTED)
+    monkeypatch.setattr(correction, "check_side_edit", lambda *_: {"accepted": True})
+    prompts = []
+    final_review.review_images([original], [member], tmp_path, {},
+                               lambda _image, method, text: prompts.append((method, text)) or [fixed])
+    (method, text), = prompts
+    assert method == "side_edit"
+    assert all(line in text for line in final_review.SIDE_EDIT_KEEP)
+
+
+def test_side_edit_subjects_are_the_members_named_in_the_findings():
+    names = ["16(ソロク)", "61(ロクイチ)"]
+    text = "直す\n- 61(ロクイチ): 左右反転: フードの番号"
+    assert final_review.side_edit_subjects(text, names) == ["61(ロクイチ)"]
+    assert final_review.side_edit_subjects("- 25（1体目）: 左右反転: 番号", ["25", "52"]) == ["25"]
+    assert final_review.side_edit_subjects("直す", names) == names        # 名前が無ければ全員分を渡す
+
+
+def test_joint_side_edit_attaches_only_the_flagged_members_references(tmp_path, monkeypatch):
+    original = tmp_path / "joint.png"
+    members = [final_review.Member({"data": {"Num": n}}, "humanoid", {"detail_reference_paths": [f"part{n}.png"]}, {})
+               for n in (16, 61)]
+    monkeypatch.setattr(image_pipeline, "official_style_refs", lambda prompts: [])
+    monkeypatch.setattr(image_pipeline, "extract_char_name",
+                        lambda record, fallback="": {16: "16(ソロク)", 61: "61(ロクイチ)"}[record["data"]["Num"]])
+    seen = {}
+    monkeypatch.setattr(image_pipeline, "_compose_multi_char",
+                        lambda *_a, **kw: seen.update(kw) or [])
+    monkeypatch.setattr(final_review, "review_images",
+                        lambda images, _m, _d, _log, redraw, **_kw: redraw(
+                            images[0], "side_edit", "直す\n- 61(ロクイチ): 左右反転: フードの番号") and [])
+    image_pipeline._review_joint_finals([original], members, [None, None], [], tmp_path,
+                                        "#Works_NumberTales", "RETRY", {})
+    assert seen["detail_refs"] == ["part61.png"] and seen["edit_from"] == original
+
+
+def test_joint_prompt_warns_against_mirroring_paired_characters(monkeypatch):
+    from src.pipeline import correction_generator
+    records = [{"data": {"Num": 16}}, {"data": {"Num": 61}}]
+    monkeypatch.setattr(correction_generator, "_one_sided_lines", lambda record, form: ["- 番号 / character's Left"])
+    assert "左右対称にそろえない" in "\n".join(image_pipeline._mirror_pair_lines(records, ["humanoid"] * 2))
+    assert image_pipeline._mirror_pair_lines(records[:1], ["humanoid"]) == []
+    monkeypatch.setattr(correction_generator, "_one_sided_lines", lambda record, form: [])
+    assert image_pipeline._mirror_pair_lines(records, ["humanoid"] * 2) == []

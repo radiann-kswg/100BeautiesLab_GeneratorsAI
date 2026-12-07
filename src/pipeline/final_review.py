@@ -21,6 +21,23 @@ class Member:
     prompts: dict
 
 
+#: 左右の部分修正で、指摘された部位のほかを変えないための指示（VisionReview の EDIT の後ろに足す）。2026-12-07 の
+#: 16+61 の合同では、部分修正が 2 回とも 61 の番号を本人の左へ直せていたのに、フードが淡いピンクに変わる・16 の紋章が
+#: 61 に写る・番号が紺地から白地に移るといった指摘が増えて、2 回とも採用されなかった
+SIDE_EDIT_KEEP = (
+    "- 番号・印は、部位の仕様にある下地（「紺色の部分」など）の上に描く。下地も片側だけなら番号と一緒に正しい側へ移し、"
+    "元の側は反対側と同じ配色に戻す。",
+    "- 指摘された部位のほかは、色・明るさ・線・塗り・模様を元画像のまま変えない。ほかの人物と背景も変えず、"
+    "ほかの人物の番号・紋章を写さない。",
+)
+
+
+def side_edit_subjects(instructions: str, names: list[str]) -> list[str]:
+    """部分修正の指示（``- 名前: 左右反転: …`` の並び）に挙がった人物の名前。見つからなければ全員。"""
+    named = [name for name in names if f"- {name}: " in instructions or f"- {name}（" in instructions]
+    return named or list(names)
+
+
 def rough_findings(roughs: list[Path], findings: dict[str, list[str]], start: int = 1, prefix: str = "参照") -> str:
     lines = [f"- {prefix}{index}: {issue}" for index, path in enumerate(roughs, start)
              for issue in findings.get(str(path), [])]
@@ -168,7 +185,8 @@ def review_images(
                 "指摘された問題を直し、作画指定を守って清書し直してください。"
                 "元画像の構図と、指摘されていないキャラクターの特徴を維持してください。"
             )
-            prompt = "\n".join([rules, *(f"- {issue}" for issue in issues), *constraints])
+            prompt = "\n".join([rules, *(f"- {issue}" for issue in issues),
+                                 *(SIDE_EDIT_KEEP if method == "side_edit" else ()), *constraints])
             try:
                 candidates = redraw(kept, method, prompt)
                 if candidates:

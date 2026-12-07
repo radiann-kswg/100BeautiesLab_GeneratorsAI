@@ -1071,6 +1071,7 @@ def _build_multi_char_composition_prompt(
         "- 番号・名前の表記・ラベル・タグ・首輪・紋章・髪飾りなどの識別要素は、持ち主のキャラクターにだけ描く。"
         "ほかのキャラクターへ写さず、原典指定外への重複も増やさない。",
         "- 公式部位図は、ラベルに名前のあるキャラクターだけの部位。そのキャラクターの指定位置にだけ描く。",
+        *_mirror_pair_lines(records, forms),
         "",
         "[共通作風]",
         _joint_art_style_line(),
@@ -1083,6 +1084,20 @@ def _build_multi_char_composition_prompt(
                  for r, char_form in zip(records, forms))
     lines.append(IMAGE_TEXT_POLICY)
     return "\n".join(lines)
+
+
+def _mirror_pair_lines(records: list[dict], forms: list[str]) -> list[str]:
+    """片側だけの特徴を持つ人物がいる合同に、人物どうしを鏡写しにそろえない指示を足す。
+
+    2026-12-07 の 16+61（番号はどちらも本人の左）の合同では、清書 2 枚とも 16 は正しく、61 だけが番号を本人の右に
+    描かれた。並んだ 2 人の番号が向かい合う、左右対称の配置にそろえられた（私の解釈）。
+    """
+    from src.pipeline.correction_generator import _one_sided_lines
+
+    if len(records) < 2 or not any(_one_sided_lines(record, form) for record, form in zip(records, forms)):
+        return []
+    return ["- 番号・片側だけの特徴は、人物ごとに本人の側へ描く。並んだ人物どうしで左右対称にそろえない"
+            "（姉妹・双子でも、片方を鏡写しにしない）。"]
 
 
 def _solo_rough_note(name: str) -> str:
@@ -1318,11 +1333,19 @@ def _review_joint_finals(
                                    forms=[member.form for member in members])
         labels[str(original)] = "修正する清書（構図・人物の配置を維持する基準）"
         prompt = instructions if method == "side_edit" else instructions + "\n\n" + retry_prompt
+        # 左右の部分修正には、指摘された人物の公式画像と部位図だけを渡す。全員分を渡すと、2026-12-07 の 16+61 で
+        # 16 の紋章が 61 に写り、フードの色も変わって、正しい側に直った修正が採用されなかった
+        shown_details, shown_officials = details, officials
+        if method == "side_edit":
+            names = [extract_char_name(record, fallback=f"#{record_num(record)}") for record in records]  # 検査の名前と同じ
+            keep = set(final_review.side_edit_subjects(instructions, names))
+            shown_details = [group if name in keep else [] for name, group in zip(names, details)]
+            shown_officials = [group if name in keep else [] for name, group in zip(names, officials)]
         return _compose_multi_char(
             records[0], members[0].form, references, prompt, run_dir / "stage5_final" / "retry",
-            work_key, count=1, detail_refs=[path for group in details for path in group], ref_labels=labels,
+            work_key, count=1, detail_refs=[path for group in shown_details for path in group], ref_labels=labels,
             edit_from=original if method == "side_edit" else None,
-            official_refs=[path for group in officials for path in group], shape_only=method != "side_edit",
+            official_refs=[path for group in shown_officials for path in group], shape_only=method != "side_edit",
             style={**(style or {}), str(original): {"colour": True}}, cast_records=records,
         )
 
