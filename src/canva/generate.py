@@ -182,7 +182,9 @@ def export_via_canva(
         if failures is not None:
             failures.append(reason[:200])
 
-    token = os.environ.get("CANVA_ACCESS_TOKEN")
+    from src.canva import token_store
+
+    token = token_store.access_token()   # Cloud Run では Secret Manager の最新版
     fmt = (os.environ.get("CANVA_EXPORT_FORMAT", "png") or "png").lower()
 
     if not from_image:

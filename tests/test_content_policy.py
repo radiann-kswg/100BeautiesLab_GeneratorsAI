@@ -297,6 +297,23 @@ def test_joint_screening_keeps_per_character_restrictions_apart(monkeypatch):
                                    "guideline_updated": None}
 
 
+def test_stopped_screening_keeps_works_policy_and_items_without_the_request(monkeypatch):
+    # 生成前に止めた実行でも、作品・版・当たった項目を追えるようにする（依頼の文面は残さない。#88）
+    monkeypatch.setattr(content_policy, "load", lambda: _NEW)
+    records = [find_character(57)]
+    for answer, status, items in (({"hits": [{"item": "暴力・攻撃的なもの", "reason": "殴り合い"}]}, "violation",
+                                   ["暴力・攻撃的なもの"]), (RuntimeError("down"), "unchecked", [])):
+        def ask(text, answer=answer):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        with pytest.raises(ValueError) as caught:
+            content_policy.screen_request(records, ["場面: 殴り合い"], ask)
+        record = caught.value.screening
+        assert record["status"] == status and record["items"] == items and record["works"] == ["#Works_NumberTales"]
+        assert "殴り合い" not in json.dumps(record, ensure_ascii=False)
+
+
 def test_joint_synthesis_scopes_character_permits_to_that_character(tmp_path, monkeypatch):
     # 同じ作品の合同でキャラクター宛ての許可があるとき、先頭の人物の制限を作品全体の禁止として書かない（PR #91 のレビュー）
     from google import genai
