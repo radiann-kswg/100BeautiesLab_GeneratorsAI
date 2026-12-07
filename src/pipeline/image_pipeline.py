@@ -78,7 +78,7 @@ from src.pipeline.prompt_refiner import refine_prompt_dual, generate_random_scen
 from src.pipeline.tripo_review import DESCRIPTION as TRIPO_DESCRIPTION, check_first_final
 from src.pipeline.db_collector import collect_character_data  # noqa: E402
 from src.utils.dataset import (  # noqa: E402
-    IMAGE_TEXT_POLICY, _load_works_code, build_appearance_detail_block, is_detail_reference,
+    IMAGE_TEXT_POLICY, _load_works_code, build_appearance_detail_block, detail_view_note, is_detail_reference,
     record_num, resolve_target,
 )
 from src.pipeline.design_reference import add_design_reference  # noqa: E402
@@ -1136,7 +1136,7 @@ def _joint_ref_labels(
     for path, names in owners.items():
         who = "・".join(dict.fromkeys(names))
         labels[path] = (f"{who} の公式部位図: {Path(path).name} — {who} だけの部位の字形・形状の拡大資料。"
-                        "ほかのキャラクターには描かない。全身・構図は単体レンダーを参照。")
+                        "ほかのキャラクターには描かない。全身・構図は単体レンダーを参照。" + detail_view_note(path))
     for index, (record, paths) in enumerate(zip(records, officials or [])):
         name = extract_char_name(record, fallback=f"#{_fmt_num(record_num(record))}")
         form = (forms or [])[index] if forms and index < len(forms) else ""

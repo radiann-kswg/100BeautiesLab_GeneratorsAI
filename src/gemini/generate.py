@@ -56,7 +56,7 @@ from src.utils import (  # noqa: E402
 
 
 from src.utils.dataset import (  # noqa: E402
-    IMAGE_TEXT_POLICY, _build_number_print_block, build_appearance_detail_block, is_detail_reference,
+    IMAGE_TEXT_POLICY, _build_number_print_block, build_appearance_detail_block, detail_view_note, is_detail_reference,
     _creations_db_repo_root, _try_resolve_url_to_local_path, resolve_badge, resolve_target,
 )
 
@@ -176,7 +176,7 @@ def _build_reference_parts(
         nonlocal n_images
         n_images += 1
         default_label = ("公式部位図: " + Path(key).name
-                         + " — 部位の字形・形状の拡大資料。全身・構図は全体図を参照。"
+                         + " — 部位の字形・形状の拡大資料。全身・構図は全体図を参照。" + detail_view_note(key)
                          if is_detail_reference(key) else REF_LABEL_DB)
         label = "" if labels is None else labels.get(key, default_label)
         if label:
