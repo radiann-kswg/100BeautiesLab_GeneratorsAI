@@ -179,7 +179,7 @@ def reload_token() -> dict:
         raise EnvironmentError(
             "Cloud Run の外ではトークンを読み直せません（.env の値を使います）。PC で使うときは、"
             f"Secret Manager の最新の {token_store.ACCESS} を .env に写してください。{REFRESH_GUIDE}")
-    if not token_store.secret(token_store.ACCESS, fresh=True):
+    if not token_store.secret(token_store.ACCESS, fresh=True, strict=True):
         raise RuntimeError(f"Secret Manager の {token_store.ACCESS} を読めませんでした。")
     return {"status": "ok", "message": f"Secret Manager の最新のアクセストークンを読み直しました。{REFRESH_GUIDE}"}
 

@@ -138,6 +138,7 @@ CANVA_CLIENT_SECRET=your_canva_client_secret   # OAuth クライアントシー�
 CANVA_ACCESS_TOKEN=your_canva_oauth_access_token  # 期限切れ時: python -m src.tools.refresh_canva_token
 CANVA_REFRESH_TOKEN=your_canva_refresh_token   # 初回 PKCE 認証後に自動保存。更新は GitHub Actions の Refresh Canva token だけが行う
 CANVA_EXPORT_FORMAT=png                # 書き出し形式 (png/jpg/pdf)
+# CANVA_TOKEN_SOURCE=env               # 既定は空。Cloud Run では Canva のトークンを Secret Manager の最新版から読む。env にすると Cloud Run でも環境変数だけを使い、numbertales_refresh_canva_token の読み直しもできなくなる
 
 # 出力先
 OUTPUT_BASE_DIR=output                 # 互換のため OUTPUT_DIR も読まれる
