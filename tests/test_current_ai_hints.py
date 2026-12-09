@@ -106,7 +106,7 @@ def test_stage2_keeps_raw_log_but_only_sends_current_view(tmp_path, monkeypatch)
     assert spec["ai_tags"] == record["ai_hints"]["forms"]["humanoid"]["ai_tags"]
 
 
-def test_corefolder_focus_keeps_halo_and_hairpin_accessories_from_legacy_notes():
+def test_corefolder_focus_keeps_halo_and_hairpin_accessories_from_attached_items():
     record = {
         "data": {"Num": 22},
         "ai_hints": {
@@ -114,9 +114,10 @@ def test_corefolder_focus_keeps_halo_and_hairpin_accessories_from_legacy_notes()
             "forms": {
                 "corefolder": {
                     "natural_language_description": "Corefolder form: compact body.",
-                    "silhouette_notes": [
-                        "circular halo-like hologram ring; two small ornamental hair pins; human torso",
-                    ],
+                    "silhouette_notes": {
+                        "body_description": ["human torso; humanoid holographic ring"],
+                        "attached_items": ["circular halo-like hologram ring", "two small ornamental hair pins"],
+                    },
                     "negative_visuals": [],
                     "negative_keywords": [],
                 }
@@ -127,7 +128,7 @@ def test_corefolder_focus_keeps_halo_and_hairpin_accessories_from_legacy_notes()
     focus = prompt.split("[現在形態の重点要素]\n", 1)[1].split("\n\n[混入禁止", 1)[0]
     assert "circular halo-like hologram ring" in focus
     assert "two small ornamental hair pins" in focus
-    assert "human torso" not in focus
+    assert "human torso" not in focus and "humanoid holographic ring" not in focus
 
 
 def test_appearance_detail_block_explains_tail_type_labels_are_taxonomy():

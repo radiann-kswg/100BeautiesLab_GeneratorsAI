@@ -635,6 +635,9 @@ _SILHOUETTE_HUMANOID_KEYWORDS: tuple[str, ...] = (
     "bare leg", "bare-leg", "bare legs",
     "thigh-high", "knee-high",
     "boots", "stocking", "tights",
+    # 旧 body_description の人型装飾は混入を防ぎ、形態別の attached_items から残す。
+    "hair pin", "hairpin", "hair ornament", "hair ribbon", "hair tie",
+    "hologram ring", "halo-like hologram", "holographic ring",
 )
 
 
@@ -2893,6 +2896,22 @@ def _extract_tails_unit_texts(record: dict[str, Any]) -> tuple[str, str]:
     return "; ".join(jp_parts), "; ".join(en_parts)
 
 
+def _tail_structure_hints_en(record: dict[str, Any]) -> list[str]:
+    """サソリ型という分類から姿勢を固定せず、個体の構造と形態別の資料を参照させる。"""
+    units = (record.get("data") or {}).get("TailsUnit")
+    if not isinstance(units, list) or not units:
+        units = (record.get("db_record") or {}).get("TailsUnit")
+    if not isinstance(units, list) or not any(
+        isinstance(unit, dict) and unit.get("TailShapeType") == "#TailShapeType_Scorpion"
+        for unit in units
+    ):
+        return []
+    return [
+        "For scorpion-type tails, follow this character's documented tail count, segment count, "
+        "grouping and tip shape. Use official part diagrams when available and pose the tails for the scene."
+    ]
+
+
 def _extract_tails_unit_en_from_appearance_detail(record: dict[str, Any]) -> str:
     """AppearanceDetail の #Element_TailsUnit エントリから EN 文字列を再構築して返す。
 
@@ -3693,6 +3712,8 @@ def _build_form_common_dataset_block(
             db_lines.append(f"- DB原典/尾の構造(en): {tails_unit_en}")
         elif tails_unit:
             db_lines.append(f"- DB原典/尾の構造: {tails_unit}")
+        for hint in _tail_structure_hints_en(record):
+            db_lines.append(f"- DB原典/尾の立体解釈(en): {hint}")
 
         # RaceType / Height_cm 等は _AMBIGUOUS_FIELD_SPECS レジストリ経由で解決する。
         # ほとんどのキャラは単純文字列（plain_value）だが、その場合もそのまま出力する
