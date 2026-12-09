@@ -2891,6 +2891,32 @@ def _extract_tails_unit_texts(record: dict[str, Any]) -> tuple[str, str]:
     return "; ".join(jp_parts), "; ".join(en_parts)
 
 
+# 尾形状ごとの立体解釈（Issue #103）。"Scorpion-type" の語だけでは節足動物の毒針尾や
+# 背面に垂れる紐状の尾に化けやすいため、形状コードがあるときだけ立体の取り方を補う。
+_TAIL_SHAPE_STRUCTURE_HINTS_EN: dict[str, str] = {
+    "#TailShapeType_Scorpion": (
+        "scorpion-type means the tail ROOT rises from the lower back and arches up and forward "
+        "over the back in one continuous curve, built from the listed number of rigid segments; "
+        "keep the segment count, tip shape and colors from the attached tailsUnit part diagram "
+        "(do not invent an arthropod stinger, claws or extra legs, and do not let it hang down)"
+    ),
+}
+
+
+def _tail_structure_hints_en(record: dict[str, Any]) -> list[str]:
+    """TailsUnit の形状コードから、立体解釈の補足文 (EN) を重複なく返す。"""
+    data = record.get("data") or {}
+    tails_unit = data.get("TailsUnit")
+    if not isinstance(tails_unit, list) or not tails_unit:
+        tails_unit = (record.get("db_record") or {}).get("TailsUnit")
+    hints: list[str] = []
+    for entry in tails_unit if isinstance(tails_unit, list) else []:
+        hint = _TAIL_SHAPE_STRUCTURE_HINTS_EN.get(str((entry or {}).get("TailShapeType") or "")) if isinstance(entry, dict) else None
+        if hint and hint not in hints:
+            hints.append(hint)
+    return hints
+
+
 def _extract_tails_unit_en_from_appearance_detail(record: dict[str, Any]) -> str:
     """AppearanceDetail の #Element_TailsUnit エントリから EN 文字列を再構築して返す。
 
@@ -3691,6 +3717,8 @@ def _build_form_common_dataset_block(
             db_lines.append(f"- DB原典/尾の構造(en): {tails_unit_en}")
         elif tails_unit:
             db_lines.append(f"- DB原典/尾の構造: {tails_unit}")
+        for hint in _tail_structure_hints_en(record):
+            db_lines.append(f"- DB原典/尾の立体解釈(en): {hint}")
 
         # RaceType / Height_cm 等は _AMBIGUOUS_FIELD_SPECS レジストリ経由で解決する。
         # ほとんどのキャラは単純文字列（plain_value）だが、その場合もそのまま出力する

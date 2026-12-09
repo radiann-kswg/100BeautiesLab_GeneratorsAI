@@ -21,7 +21,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from src.utils.dataset import _describe_tails_unit_entry  # noqa: E402
+from src.utils.dataset import _describe_tails_unit_entry, _tail_structure_hints_en  # noqa: E402
 
 
 def test_bird_tail_only_has_canonical_labels() -> None:
@@ -87,6 +87,17 @@ def test_known_fox_branched_is_unchanged() -> None:
     )
     assert jp == "キツネ(枝分かれ)型7本(上2束5本+下1束2本)", jp
     assert en == "Fox (branched): 7 tails (upper: 2 clusters x5, lower: 1 cluster x2)", en
+
+
+def test_scorpion_structure_hint() -> None:
+    """Issue #103: サソリ型 (22 / 3x11 / 333) にだけ立体解釈の補足が付くこと。"""
+    rec = {"data": {"TailsUnit": [{"TailShapeType": "#TailShapeType_Scorpion", "Segment": 11},
+                                  {"TailShapeType": "#TailShapeType_Scorpion", "Segment": 3}]}}
+    hints = _tail_structure_hints_en(rec)
+    assert len(hints) == 1 and "arches up" in hints[0] and "stinger" in hints[0], hints
+    fox = {"db_record": {"TailsUnit": [{"TailShapeType": "#TailShapeType_FoxBranched", "Count": 7}]}}
+    assert _tail_structure_hints_en(fox) == []
+    assert _tail_structure_hints_en({}) == []
 
 
 def _run() -> int:
