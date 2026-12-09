@@ -304,8 +304,14 @@ def build_appearance_detail_block(record: dict, form: str) -> str:
         "部位図はその部位だけの拡大資料であり、全身や構図の見本ではない。"
         "部位図が付いた部位は、部位図の形と配色を写す。説明文の「〜 motif」は意匠の由来を述べたもので、"
         "その物の絵（アイコン・小物・記号）を描き足す指示ではない。\n"
+        "「サソリ型」「猫型(アクセサリー)」などの尾タイプ名は分類ラベルであり、"
+        "生物の実物や毒針・外骨格そのものを描き足す指示ではない。"
+        "尾の形・節・分岐は部位図と属性値を優先する。\n"
         "Parts with a part diagram copy the diagram's shape and colours; a \"... motif\" in the text names"
         " what the design was inspired by, not an icon or object to draw on it.\n"
+        "Tail type names such as \"Scorpion-type\" or \"Cat-type (accessory)\" are taxonomy labels, not"
+        " instructions to draw a literal animal body, stinger, or exoskeleton. For tail morphology,"
+        " prioritize the part diagrams and the listed attributes (shape, segment count, and branching).\n"
         + LATERALITY_RULE
         + "\n".join(_format_appearance_detail_entry(e, drawn) for e in entries) + "\n\n"
         + _state_block(record, form)
@@ -629,10 +635,6 @@ _SILHOUETTE_HUMANOID_KEYWORDS: tuple[str, ...] = (
     "bare leg", "bare-leg", "bare legs",
     "thigh-high", "knee-high",
     "boots", "stocking", "tights",
-    # 2026-06-09 (A3 追記): ヘアアクセ / ホログラム輪 など蛇足要素も silhouette_notes から外す。
-    # 22(フジ) の "two small ornamental hair pins" / "circular halo-like hologram ring" を抑制。
-    "hair pin", "hairpin", "hair ornament", "hair ribbon", "hair tie",
-    "hologram ring", "halo-like hologram", "holographic ring",
 )
 
 
