@@ -304,8 +304,14 @@ def build_appearance_detail_block(record: dict, form: str) -> str:
         "部位図はその部位だけの拡大資料であり、全身や構図の見本ではない。"
         "部位図が付いた部位は、部位図の形と配色を写す。説明文の「〜 motif」は意匠の由来を述べたもので、"
         "その物の絵（アイコン・小物・記号）を描き足す指示ではない。\n"
+        "「サソリ型」「猫型(アクセサリー)」などの尾タイプ名は分類ラベルであり、"
+        "生物の実物や毒針・外骨格そのものを描き足す指示ではない。"
+        "尾の形・節・分岐は部位図と属性値を優先する。\n"
         "Parts with a part diagram copy the diagram's shape and colours; a \"... motif\" in the text names"
         " what the design was inspired by, not an icon or object to draw on it.\n"
+        "Tail type names such as \"Scorpion-type\" or \"Cat-type (accessory)\" are taxonomy labels, not"
+        " instructions to draw a literal animal body, stinger, or exoskeleton. For tail morphology,"
+        " prioritize the part diagrams and the listed attributes (shape, segment count, and branching).\n"
         + LATERALITY_RULE
         + "\n".join(_format_appearance_detail_entry(e, drawn) for e in entries) + "\n\n"
         + _state_block(record, form)
@@ -629,8 +635,7 @@ _SILHOUETTE_HUMANOID_KEYWORDS: tuple[str, ...] = (
     "bare leg", "bare-leg", "bare legs",
     "thigh-high", "knee-high",
     "boots", "stocking", "tights",
-    # 2026-06-09 (A3 追記): ヘアアクセ / ホログラム輪 など蛇足要素も silhouette_notes から外す。
-    # 22(フジ) の "two small ornamental hair pins" / "circular halo-like hologram ring" を抑制。
+    # 旧 body_description の人型装飾は混入を防ぎ、形態別の attached_items から残す。
     "hair pin", "hairpin", "hair ornament", "hair ribbon", "hair tie",
     "hologram ring", "halo-like hologram", "holographic ring",
 )
@@ -2891,6 +2896,22 @@ def _extract_tails_unit_texts(record: dict[str, Any]) -> tuple[str, str]:
     return "; ".join(jp_parts), "; ".join(en_parts)
 
 
+def _tail_structure_hints_en(record: dict[str, Any]) -> list[str]:
+    """サソリ型という分類から姿勢を固定せず、個体の構造と形態別の資料を参照させる。"""
+    units = (record.get("data") or {}).get("TailsUnit")
+    if not isinstance(units, list) or not units:
+        units = (record.get("db_record") or {}).get("TailsUnit")
+    if not isinstance(units, list) or not any(
+        isinstance(unit, dict) and unit.get("TailShapeType") == "#TailShapeType_Scorpion"
+        for unit in units
+    ):
+        return []
+    return [
+        "For scorpion-type tails, follow this character's documented tail count, segment count, "
+        "grouping and tip shape. Use official part diagrams when available and pose the tails for the scene."
+    ]
+
+
 def _extract_tails_unit_en_from_appearance_detail(record: dict[str, Any]) -> str:
     """AppearanceDetail の #Element_TailsUnit エントリから EN 文字列を再構築して返す。
 
@@ -3691,6 +3712,8 @@ def _build_form_common_dataset_block(
             db_lines.append(f"- DB原典/尾の構造(en): {tails_unit_en}")
         elif tails_unit:
             db_lines.append(f"- DB原典/尾の構造: {tails_unit}")
+        for hint in _tail_structure_hints_en(record):
+            db_lines.append(f"- DB原典/尾の立体解釈(en): {hint}")
 
         # RaceType / Height_cm 等は _AMBIGUOUS_FIELD_SPECS レジストリ経由で解決する。
         # ほとんどのキャラは単純文字列（plain_value）だが、その場合もそのまま出力する
