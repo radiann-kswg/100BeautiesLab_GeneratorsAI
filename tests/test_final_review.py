@@ -11,6 +11,38 @@ _COUNTED = dict(tail_tips=[], numbers=[], figure_count=1)
 
 
 @pytest.mark.parametrize("joint", [False, True])
+def test_stage5_records_visible_and_unclear_tail_tips(tmp_path, monkeypatch, joint):
+    original = tmp_path / "final.png"
+    members = [final_review.Member({"data": {"Num": 25}}, "corefolder", {}, {})]
+    left, right = {"position": "左端"}, {"position": "右端"}
+    measured = {**_COUNTED, "tail_tips": [left],
+                "unclear_tails": [{"position": "奥", "reason": "胴体で隠れる"}]}
+    if joint:
+        members.append(final_review.Member({"data": {"Num": 52}}, "corefolder", {}, {}))
+        measured.update(figure_count=2, tail_tips=[left, right],
+                        members=[{"position": "画面左", "tail_tips": [left]},
+                                 {"position": "画面右", "tail_tips": [right]}])
+
+    def vision(_prompt, images):
+        assert images == [("数える対象の画像", original)]
+        return measured
+
+    monkeypatch.setattr(correction, "_vision", vision)
+    monkeypatch.setattr(correction, "_analyze_rough_with_openai", lambda *_, **_kw: dict(_CLEAN))
+    monkeypatch.setattr(correction, "check_joint_identity_mixing", lambda *_, **_kw: {"mixed": [], "skipped": False})
+    log = {}
+    selected = final_review.review_images([original], members, tmp_path, log, lambda *_: pytest.fail("unexpected retry"))
+    assert selected == [original]
+    inspection = log["stage5_inspection"]["final.png"]
+    assert inspection["measurements"] == measured
+    assert inspection["tail_counts"] == (
+        ["画面左: 見える尾の先端 1 本（左端）", "画面右: 見える尾の先端 1 本（右端）"]
+        if joint else ["見える尾の先端 1 本（左端）"]
+    )
+    assert inspection["unverified"] == []
+
+
+@pytest.mark.parametrize("joint", [False, True])
 @pytest.mark.parametrize("outcome", ["same", "new_issue", "incomplete", "clean"])
 def test_stage5_keeps_only_a_completed_improvement(tmp_path, monkeypatch, joint, outcome):
     original, candidate = tmp_path / "first.png", tmp_path / "retry.png"
