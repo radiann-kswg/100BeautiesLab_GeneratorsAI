@@ -69,6 +69,21 @@ _IMAGEN_FALLBACK_MODELS = [
 ]
 
 
+# 429 リトライの既定回数と上限。多重課金を防ぐため GEMINI_MAX_RETRIES でも上限を超えない。
+_DEFAULT_MAX_RETRIES = 2
+_MAX_RETRIES_CEILING = 4
+
+
+def _max_retries() -> int:
+    """環境変数 GEMINI_MAX_RETRIES を 0〜_MAX_RETRIES_CEILING に丸めて返す。"""
+    raw = os.environ.get("GEMINI_MAX_RETRIES", "").strip()
+    try:
+        value = int(raw) if raw else _DEFAULT_MAX_RETRIES
+    except ValueError:
+        value = _DEFAULT_MAX_RETRIES
+    return max(0, min(value, _MAX_RETRIES_CEILING))
+
+
 def _is_rate_limit(err: Exception) -> bool:
     s = str(err)
     return "429" in s or "RESOURCE_EXHAUSTED" in s
@@ -80,9 +95,10 @@ def _is_not_found(err: Exception) -> bool:
 
 
 def _generate_content_with_retry(client, types, model, prompt_text, ref_parts,
-                                  max_retries: int = 4, base_delay: float = 30.0):
+                                  max_retries: int | None = None, base_delay: float = 30.0):
     """429 リトライ付き generate_content (参照入力モード)。
     Returns (response, error) のタプル。"""
+    max_retries = _max_retries() if max_retries is None else max(0, min(max_retries, _MAX_RETRIES_CEILING))
     delay = base_delay
     for attempt in range(max_retries + 1):
         try:
@@ -106,9 +122,10 @@ def _generate_content_with_retry(client, types, model, prompt_text, ref_parts,
 
 
 def _generate_images_with_retry(client, types, model, prompt_text,
-                                 max_retries: int = 4, base_delay: float = 30.0):
+                                 max_retries: int | None = None, base_delay: float = 30.0):
     """404 フォールバック + 429 リトライ付き generate_images (通常生成モード)。
     Returns (response, used_model, error) のタプル。"""
+    max_retries = _max_retries() if max_retries is None else max(0, min(max_retries, _MAX_RETRIES_CEILING))
     models_to_try = [model] + [m for m in _IMAGEN_FALLBACK_MODELS if m != model]
     last_err: Exception | None = None
 

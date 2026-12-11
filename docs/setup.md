@@ -119,6 +119,8 @@ OPENAI_API_KEY=your_openai_api_key_here
 # Gemini / Imagen
 IMAGEN_MODEL=imagen-4.0-generate-001   # imagen-3.0-* は廃止。現行は imagen-4.0-* のみ
 GEMINI_REFERENCE_MODEL=models/gemini-3.1-flash-image
+GEMINI_TEXT_MODEL=gemini-2.5-flash     # 自然文解析・プロンプト整形などの補助処理。さらに抑えるなら gemini-2.5-flash-lite
+GEMINI_MAX_RETRIES=2                   # 画像生成の 429 リトライ回数 (0〜4。4 を超える値は 4 に丸める)
 
 # OpenAI
 DALLE_MODEL=dall-e-3                   # この環境で dall-e-3 が NotFound なら gpt-image-1 にする
