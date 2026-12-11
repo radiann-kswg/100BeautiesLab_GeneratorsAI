@@ -48,7 +48,7 @@ Copyright © RadianN_kswg — CC BY-NC 4.0
     FIREFLY_CLIENT_SECRET      — Adobe IMS 認証用
     ADOBE_STORAGE_TYPE         — "local" (PIL fallback, デフォルト) / "dropbox" / "s3"
     CANVA_ACCESS_TOKEN         — Canva フィニッシング用 (--skip-canva で不要)
-    GEMINI_TEXT_MODEL          — Gemini テキストモデル (デフォルト: gemini-2.5-flash)
+    GEMINI_TEXT_MODEL          — Gemini テキストモデル (デフォルト: gemini-2.5-flash-lite)
     GPT_MODEL                  — OpenAI テキストモデル (デフォルト: gpt-4o)
 """
 

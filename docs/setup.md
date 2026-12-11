@@ -116,10 +116,9 @@ GEMINI_API_KEY=your_gemini_api_key_here
 OPENAI_API_KEY=your_openai_api_key_here
 
 # --- 任意 (デフォルト値) ---
-# Gemini / Imagen
-IMAGEN_MODEL=imagen-4.0-generate-001   # imagen-3.0-* は廃止。現行は imagen-4.0-* のみ
+# Gemini
 GEMINI_REFERENCE_MODEL=models/gemini-3.1-flash-image
-GEMINI_TEXT_MODEL=gemini-2.5-flash     # 自然文解析・プロンプト整形などの補助処理。さらに抑えるなら gemini-2.5-flash-lite
+GEMINI_TEXT_MODEL=gemini-2.5-flash-lite # 自然文解析・プロンプト整形などの補助処理
 GEMINI_MAX_RETRIES=2                   # 画像生成の 429 リトライ回数 (0〜4。4 を超える値は 4 に丸める)
 
 # OpenAI
@@ -197,7 +196,7 @@ MANIFEST_PATH=                          # manifest.jsonl の上書き。未設�
 
 ### 検証されている組み合わせ
 
-- **Gemini**: `imagen-4.0-generate-001` (上位互換) と multimodal `gemini-3.1-flash-image` を併用する経路が安定。
+- **Gemini**: 画像生成には multimodal `gemini-3.1-flash-image` を使う。
 - **OpenAI**: 環境によって `dall-e-3` が `model does not exist` を返す。その場合は `DALLE_MODEL=gpt-image-1`、`OPENAI_IMAGE_QUALITY=medium` (または `high`) を指定すると通る。
 
 ---

@@ -390,7 +390,7 @@ def _parse_with_gemini(text: str, system_prompt: str) -> list[dict] | None:
     if not api_key:
         return None
 
-    model = os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash")
+    model = os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash-lite")
     client = text_client(api_key)
     try:
         response = client.models.generate_content(

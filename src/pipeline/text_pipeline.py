@@ -39,7 +39,7 @@ GPT-4o (プライマリ生成) と Gemini (クロスレビュー・改善) を�
     OPENAI_API_KEY         — GPT-4o 用
     GEMINI_API_KEY         — Gemini レビュー用
     GPT_MODEL              — OpenAI テキストモデル (デフォルト: gpt-4o)
-    GEMINI_TEXT_MODEL      — Gemini テキストモデル (デフォルト: gemini-2.0-flash-001)
+    GEMINI_TEXT_MODEL      — Gemini テキストモデル (デフォルト: gemini-2.5-flash-lite)
 """
 
 from __future__ import annotations
@@ -212,7 +212,7 @@ def _review_gemini(
         print("[WARN] GEMINI_API_KEY が未設定です。Gemini レビューをスキップします。")
         return primary_text
 
-    text_model = os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash")
+    text_model = os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash-lite")
     name = record["data"].get("Name_JP") or record["data"].get("Name") or "Unknown"
 
     review_prompt = (
@@ -353,7 +353,7 @@ def run_text_pipeline(
         "elapsed_seconds": round(elapsed, 1),
         "models": {
             "openai": os.environ.get("GPT_MODEL", "gpt-4o"),
-            "gemini": os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash"),
+            "gemini": os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash-lite"),
         },
         "ai_training_gate": ai_gate,
     }

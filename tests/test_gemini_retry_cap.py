@@ -82,6 +82,23 @@ def test_content_retry_stops_at_cap(monkeypatch=None):
         g.time.sleep = orig_sleep
 
 
+def test_content_generation_with_and_without_references():
+    class Models:
+        def __init__(self):
+            self.calls = []
+
+        def generate_content(self, **kwargs):
+            self.calls.append(kwargs)
+            return "response"
+
+    client = _Client()
+    client.models = Models()
+    for parts in ([], ["reference"]):
+        response, error = g._generate_content_with_retry(client, _Types, "image-model", "prompt", parts)
+        assert response == "response" and error is None
+        assert client.models.calls[-1]["contents"] == ["prompt", *parts]
+
+
 if __name__ == "__main__":
     test_max_retries_default_and_clamp()
     test_content_retry_stops_at_cap()

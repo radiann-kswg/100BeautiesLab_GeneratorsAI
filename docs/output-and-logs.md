@@ -74,7 +74,7 @@ NumberTales 以外の作品は `num{NNN}` の位置に作品内の識別子が�
 ```json
 {
   "provider": "gemini",
-  "model": "imagen-4.0-generate-001",
+  "model": "gemini-3.1-flash-image",
   "reference_model": "models/gemini-3.1-flash-image",
   "use_reference_input": true,
   "num": 57,

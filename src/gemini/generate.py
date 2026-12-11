@@ -1,5 +1,5 @@
 """
-gemini/generate.py — Google Imagen 3 を使ったキャラクター画像生成スクリプト
+gemini/generate.py — Gemini を使ったキャラクター画像生成スクリプト
 Copyright © RadianN_kswg — CC BY-NC 4.0
 
 使用方法:
@@ -11,7 +11,7 @@ Copyright © RadianN_kswg — CC BY-NC 4.0
 
 必要な環境変数 (.env):
     GEMINI_API_KEY       — Google AI Studio の API キー
-    IMAGEN_MODEL         — 使用モデル (デフォルト: imagen-4.0-generate-001)
+    GEMINI_REFERENCE_MODEL — 画像モデル (デフォルト: models/gemini-3.1-flash-image)
     GEMINI_IMAGE_SLEEP   — 複数枚生成時の待機秒 (デフォルト: 6)
     OUTPUT_BASE_DIR      — 出力ベースディレクトリ (デフォルト: output)
 """
@@ -61,15 +61,7 @@ from src.utils.dataset import (  # noqa: E402
 )
 
 
-# Imagen フォールバックモデルチェーン (先頭から順に試す)
-# 注: Gemini API では imagen-3.0-* は廃止済み。現行は imagen-4.0-* のみ利用可。
-_IMAGEN_FALLBACK_MODELS = [
-    "imagen-4.0-generate-001",
-    "imagen-4.0-fast-generate-001",
-]
-
-
-# 429 リトライの既定回数と上限。多重課金を防ぐため GEMINI_MAX_RETRIES でも上限を超えない。
+# 429 リトライの既定回数と上限。
 _DEFAULT_MAX_RETRIES = 2
 _MAX_RETRIES_CEILING = 4
 
@@ -89,14 +81,9 @@ def _is_rate_limit(err: Exception) -> bool:
     return "429" in s or "RESOURCE_EXHAUSTED" in s
 
 
-def _is_not_found(err: Exception) -> bool:
-    s = str(err)
-    return "404" in s or "NOT_FOUND" in s
-
-
 def _generate_content_with_retry(client, types, model, prompt_text, ref_parts,
                                   max_retries: int | None = None, base_delay: float = 30.0):
-    """429 リトライ付き generate_content (参照入力モード)。
+    """429 リトライ付き generate_content。
     Returns (response, error) のタプル。"""
     max_retries = _max_retries() if max_retries is None else max(0, min(max_retries, _MAX_RETRIES_CEILING))
     delay = base_delay
@@ -119,45 +106,6 @@ def _generate_content_with_retry(client, types, model, prompt_text, ref_parts,
             else:
                 return None, err
     return None, Exception("最大リトライ回数に達しました (参照入力)")
-
-
-def _generate_images_with_retry(client, types, model, prompt_text,
-                                 max_retries: int | None = None, base_delay: float = 30.0):
-    """404 フォールバック + 429 リトライ付き generate_images (通常生成モード)。
-    Returns (response, used_model, error) のタプル。"""
-    max_retries = _max_retries() if max_retries is None else max(0, min(max_retries, _MAX_RETRIES_CEILING))
-    models_to_try = [model] + [m for m in _IMAGEN_FALLBACK_MODELS if m != model]
-    last_err: Exception | None = None
-
-    for m in models_to_try:
-        delay = base_delay
-        for attempt in range(max_retries + 1):
-            try:
-                resp = client.models.generate_images(
-                    model=m,
-                    prompt=prompt_text,
-                    config=types.GenerateImagesConfig(
-                        number_of_images=1,
-                        aspect_ratio="1:1",
-                        safety_filter_level=types.SafetyFilterLevel.BLOCK_LOW_AND_ABOVE,
-                    ),
-                )
-                if m != model:
-                    print(f"[INFO] フォールバックモデルで成功: {m}")
-                return resp, m, None
-            except Exception as err:
-                last_err = err
-                if _is_not_found(err):
-                    print(f"[WARN] モデル {m} が見つかりません。次のモデルを試みます...")
-                    break  # 次のモデルへ
-                if _is_rate_limit(err) and attempt < max_retries:
-                    print(f"[WARN] Imagen ({m}) 429 超過。{delay:.0f}秒後にリトライ ({attempt + 1}/{max_retries})...")
-                    time.sleep(delay)
-                    delay *= 2
-                else:
-                    break  # リトライ上限 or その他エラー
-
-    return None, None, last_err
 
 
 def _guess_mime_type(path_or_url: str) -> str:
@@ -300,7 +248,7 @@ def generate_image(
     joint_content_restrictions: list[dict] | None = None,
     content_subjects: list[str] | None = None,
 ) -> list[Path]:
-    """Imagen 3 でキャラクター画像を生成して保存する。
+    """Gemini でキャラクター画像を生成して保存する。
 
     Parameters
     ----------
@@ -338,10 +286,12 @@ def generate_image(
     if not api_key:
         sys.exit("[ERROR] GEMINI_API_KEY が設定されていません。.env を確認してください。")
 
-    model = os.environ.get("IMAGEN_MODEL", "imagen-4.0-generate-001")
+    model = _normalize_generate_content_model_name(
+        os.environ.get("GEMINI_REFERENCE_MODEL", "models/gemini-3.1-flash-image")
+    )
     _inter_image_sleep = float(os.environ.get("GEMINI_IMAGE_SLEEP", "6"))
     _api_timeout = int(os.environ.get("GEMINI_API_TIMEOUT", "120000"))  # ミリ秒; デフォルト 120 秒
-    reference_model = os.environ.get("GEMINI_REFERENCE_MODEL", "models/gemini-3.1-flash-image")
+    reference_model = model
 
     # iterate-from が指定されている場合、起点画像と次の iter ラベルを解決する。
     iterate_source_path: Path | None = None
@@ -521,13 +471,10 @@ def generate_image(
     )
     use_reference_input = bool(ref_parts)
     multimodal_model = model
-    if use_reference_input and model.startswith("imagen"):
-        multimodal_model = reference_model
     if use_reference_input:
         multimodal_model = _normalize_generate_content_model_name(multimodal_model)
         print(
-            f"[INFO] 参照入力モード: {multimodal_model} を使用 "
-            f"(IMAGEN_MODEL={model} から自動切替)"
+            f"[INFO] 参照入力モード: {multimodal_model} を使用"
         )
 
     write_run_meta(
@@ -550,39 +497,17 @@ def generate_image(
         image_data: bytes | None = None
         attempt_errors: list[str] = []
 
-        if use_reference_input:
-            response, err = _generate_content_with_retry(
-                client, types, multimodal_model, prompt_text, ref_parts
-            )
-            if err is None:
-                generated = _extract_generated_image_bytes(response)
-                if generated:
-                    image_data = generated[0]
-                else:
-                    msg = f"画像 {i + 1}: 参照入力モードの生成結果が空でした。通常生成へフォールバックします。"
-                    print(f"[WARN] {msg}")
-                    attempt_errors.append(msg)
+        response, err = _generate_content_with_retry(
+            client, types, multimodal_model, prompt_text, ref_parts
+        )
+        if err is None and response is not None:
+            generated = _extract_generated_image_bytes(response)
+            if generated:
+                image_data = generated[0]
             else:
-                msg = f"画像 {i + 1}: 参照入力モードに失敗 ({err})。通常生成へフォールバックします。"
-                print(f"[WARN] {msg}")
-                attempt_errors.append(msg)
-
-        if image_data is None:
-            response, used_model, err = _generate_images_with_retry(
-                client, types, model, prompt_text
-            )
-            if err is None and response is not None:
-                generated = _extract_generated_image_bytes(response)
-                if generated:
-                    image_data = generated[0]
-                else:
-                    msg = f"画像 {i + 1} の生成結果が空でした。スキップします。"
-                    print(f"[WARN] {msg}")
-                    attempt_errors.append(msg)
-            else:
-                msg = f"画像 {i + 1}: 通常生成も失敗しました ({err})"
-                print(f"[ERROR] {msg}")
-                attempt_errors.append(msg)
+                attempt_errors.append(f"画像 {i + 1} の生成結果が空でした。")
+        else:
+            attempt_errors.append(f"画像 {i + 1}: 生成に失敗しました ({err})")
 
         out_path = output_dir / f"num{format_num(num)}_{form}_{i + 1:02d}.png"
         if image_data is None:
@@ -614,7 +539,7 @@ def generate_image(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Imagen 3 でナンバーテールズキャラクターの画像を生成します。"
+        description="Gemini でナンバーテールズキャラクターの画像を生成します。"
     )
     parser.add_argument("--badge", "--num", dest="num", type=resolve_badge, required=True, help="キャラクターのバッジ/番号 (DB の Num_Badge, 例: 57 / 2B / 67B)")
     parser.add_argument(

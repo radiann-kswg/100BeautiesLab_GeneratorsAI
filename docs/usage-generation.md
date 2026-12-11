@@ -19,7 +19,7 @@ MCP (Adobe / Canva) との連携は [`usage-mcp-canva-adobe.md`](usage-mcp-canva
 |---|---|---|
 | Stage 1 | 公式指定から描画用プロンプトを組み立てる。OpenAI の加工は既存の用途に使い、描画用の Gemini テキスト加工を省く | OpenAI GPT-4o。場面を省略した場合の自動提案は Gemini Flash |
 | Stage 2 | キャラクター選定 + 創作 DB から原典画像・特徴を取得 | manifest.jsonl + 参照画像索引 |
-| Stage 3 | ラフ生成 (単体: **5 案** / 合同: キャラ別 **3 枚×N 人** + **全体構図ラフ 2 枚**) | Adobe 非 Firefly (構図ガイド) + Gemini Imagen |
+| Stage 3 | ラフ生成 (単体: **5 案** / 合同: キャラ別 **3 枚×N 人** + **全体構図ラフ 2 枚**) | Adobe 非 Firefly (構図ガイド) + Gemini |
 | Stage 4 | 違反特徴の除去 + 構図修正 (単体・合同ともキャラ別に実行。体数が 1 体でない、同じ番号・ラベルが重複している場合も指摘する) | OpenAI Vision (違反分析) + Gemini i2i (修正適用) |
 | Stage 5 | 完成画像（単体 **3 枚**、合同 **最大 2 枚**）を生成し、人物ごとに検査する。指摘があれば画像ごとに 1 回描き直し、左右の反転が残れば左右だけを 1 回部分修正する。描き直しが 1 回採用されなかった実行では、残りの清書を描き直さない。尾の本数の指摘だけの清書は描き直さず、指摘を記録に残す。採用した清書を Canva に渡す | Gemini (マルチ参照合成) + OpenAI Vision + Canva Connect API |
 
@@ -107,7 +107,7 @@ python -m src.batch_generate --nums SAR-EZ1,SAR-EZ4 --forms both --provider both
 {OUTPUT_BASE_DIR}/{YYYYMMDD}/{ts}_pipeline_{form}_num{NNN}/      # 1 実行 = 1 フォルダ
   stage1_prompt/     — 生成済みプロンプト (openai/gemini/base テキスト) + stage1_meta.json
   stage2_db/         — DB サマリー + キャラクタースペック (violation_features 等)
-  stage3_rough/      — Gemini Imagen ラフ 5 案
+  stage3_rough/      — Gemini ラフ 5 案
                        └── regen/  — Stage 3 差し戻し再生成分 (--correction-mode stage3 時のみ)
   stage4_correct/    — 違反分析ログ (analysis_log.json: violations=蛇足・左右反転・数えて見つけた番号 / missing=原典比の欠落 / composition_issues / measurements=設定を渡さず数えた結果) + 修正済み画像
   stage5_final/      — Canva 仕上げ完成画像 3 枚
@@ -190,12 +190,12 @@ python -m src.pipeline.text_pipeline --badge 57 --mode caption \
 
 | 変数 | 用途 |
 |---|---|
-| `GEMINI_API_KEY` | Gemini Imagen + Gemini テキスト + 自然文パーサー + シーン自動生成 (Stage 1) |
+| `GEMINI_API_KEY` | Gemini 画像生成 + Gemini テキスト + 自然文パーサー + シーン自動生成 (Stage 1) |
 | `OPENAI_API_KEY` | GPT-4o (Stage 1 プロンプト加工・自然文パーサー・Stage 4 違反分析) |
 | `FIREFLY_CLIENT_ID` / `FIREFLY_CLIENT_SECRET` | Adobe IMS 認証 (Lightroom/Photoshop API 共通、Stage 3 構図ガイド用) |
 | `ADOBE_STORAGE_TYPE` | Adobe 非Firefly ストレージ: `local` (PIL fallback, デフォルト) / `dropbox` / `s3` |
 | `CANVA_ACCESS_TOKEN` | Canva フィニッシング (Stage 5、`--skip-canva` で不要) |
-| `GEMINI_TEXT_MODEL` | Gemini テキストモデル (デフォルト: `gemini-2.5-flash`) |
+| `GEMINI_TEXT_MODEL` | Gemini テキストモデル (デフォルト: `gemini-2.5-flash-lite`) |
 | `GPT_MODEL` | OpenAI テキストモデル (デフォルト: `gpt-4o`、Stage 1/4 で使用) |
 | `OPENAI_CORRECTION_MODEL` | Stage 4 の部分修正に使う画像編集モデル。利用するアカウントの `images.edit` で受理されるモデルを指定する。空欄なら `gpt-image-2.6-sunburst`。`gemini` など gpt-image 以外の値なら Gemini で部分修正する。OpenAI の画像編集が失敗した場合も Gemini に切り替える |
 
@@ -301,7 +301,7 @@ i2i 用フラグ (`--iterate-from` / `--revisions`) は [`usage-iterate.md`](usa
 
 ---
 
-## 2. Gemini (Imagen 3 / 4) — `src.gemini.generate`
+## 2. Gemini — `src.gemini.generate`
 
 ### コマンド
 
@@ -321,7 +321,7 @@ python -m src.gemini.generate --badge 57 --form corefolder [オプション]
    → `gemini-3.1-flash-image` モデルで `generate_content` + `Part.from_bytes` を使う i2i 風生成。
      参照 URL は実バイトを DL してから添付する (Gemini サーバーが任意 URL を直接 fetch できないため)。
 2. **参照画像なし**
-   → `imagen-4.0-generate-001` (env で上書き可。imagen-3.0 系は廃止) の `generate_images` を使う純テキスト→画像生成。
+   → 同じ画像モデルの `generate_content` を使う純テキスト→画像生成。
 
 参照モデルは `GEMINI_REFERENCE_MODEL` (env) で上書き可能。
 
@@ -726,8 +726,8 @@ MCP の確認待ちと回答ツールは [mcp-server.md](mcp-server.md) を参�
 ### API コストの抑え方（ハイブリッド運用）
 
 - **試行はチャット、量産は API。** 新しい構図・キャラクターのプロンプト検証とリテイクは定額枠の Gemini チャットで行い、確定したプロンプトとパラメータだけを本リポジトリへ渡す。
-- **受け渡し形式。** チャットで確定した内容は、[バッチ実行](#4-バッチ実行--srcbatch_generate) の入力と同じ項目（`badge` / `form` / `scene` / `provider` など）を持つ JSON にまとめ、明示バッジと場面指定で `--dry-run` を確認してから本実行する。自然文の解釈には LLM 課金が発生するため、確定後は自然文を渡さない。
-- **テキスト補助は Flash 系。** 自然文解析・プロンプト整形は `GEMINI_TEXT_MODEL`（既定 `gemini-2.5-flash`）を使う。さらに抑えるなら `gemini-2.5-flash-lite` を指定する。
+- **受け渡し形式。** 次の PR で定める。明示バッジと場面指定で `--dry-run` を確認してから本実行する。自然文の解釈には LLM 課金が発生する。
+- **テキスト補助は Flash-Lite 系。** 自然文解析・プロンプト整形は `GEMINI_TEXT_MODEL`（既定 `gemini-2.5-flash-lite`）を使う。
 - **リトライ上限。** `src.gemini.generate` の 429 リトライは `GEMINI_MAX_RETRIES`（既定 2、上限 4）回まで。4 を超える値は 4 に丸める。
 - **Batch API。** 即時性の不要なバリエーション量産は Gemini Batch API（標準の半額）が候補だが、現行のステージ検査（Stage 4 / 5）は生成結果を同期で受け取る前提のため未対応。導入時は Stage 3 のラフ量産から切り出す。
 

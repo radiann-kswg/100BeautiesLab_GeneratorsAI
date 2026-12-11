@@ -381,7 +381,7 @@ gcloud compute ssh generators-ai --zone=<ZONE> --command 'bash ~/setup_gce_vm.sh
 
 ```powershell
 # ローカル PowerShell（リポジトリルートで）
-$keys = 'GEMINI_API_KEY','OPENAI_API_KEY','IMAGEN_MODEL','GEMINI_REFERENCE_MODEL','DALLE_MODEL','GPT_MODEL','OPENAI_IMAGE_QUALITY','DRIVE_CLIENT_ID','DRIVE_CLIENT_SECRET','DRIVE_REFRESH_TOKEN','DRIVE_FOLDER_ID','CREATIONS_DB_PACKAGE_ENABLE'
+$keys = 'GEMINI_API_KEY','OPENAI_API_KEY','GEMINI_REFERENCE_MODEL','DALLE_MODEL','GPT_MODEL','OPENAI_IMAGE_QUALITY','DRIVE_CLIENT_ID','DRIVE_CLIENT_SECRET','DRIVE_REFRESH_TOKEN','DRIVE_FOLDER_ID','CREATIONS_DB_PACKAGE_ENABLE'
 $lines = @(Get-Content .env | Where-Object { $_ -match '^[A-Z_]+=' -and ($keys -contains ($_ -split '=',2)[0]) }) + 'OUTPUT_SINK=drive','MCP_TRANSPORT=stdio','OUTPUT_BASE_DIR=output'
 [IO.File]::WriteAllText("$PWD\.env.vm", ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
 # 先に VM の自分のホームに 600 の空ファイルを作り、そこへ送る（scp の上書きは既存の権限を保つ）。失敗したら先へ進まない
