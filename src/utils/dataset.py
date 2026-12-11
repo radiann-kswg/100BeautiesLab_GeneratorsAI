@@ -2896,6 +2896,36 @@ def _extract_tails_unit_texts(record: dict[str, Any]) -> tuple[str, str]:
     return "; ".join(jp_parts), "; ".join(en_parts)
 
 
+def tail_point_lines(record: dict[str, Any], form: str) -> list[str]:
+    """尾の要点を、生成と検査の両方に渡す日本語の行で返す（#63）。
+
+    humanoid は TailsUnit の全文（本数・節・分岐・注記）。corefolder は球体への枝分かれシッポを誘発しないよう
+    （``_build_form_common_dataset_block`` の注記）、サソリ型で分岐（Branches）を持たないエントリの注記（Note_JP）
+    だけを渡す。ほかの型の注記（「大1束+小9束」「枝数・節数は不定」など）は束や枝の数を読ませるので、実生成で
+    確かめるまで corefolder には渡さない。
+    333 の尾は部位図を背面視と書いても、束がほどけ、先端が灰白色にならなかった（2026-12-10）。
+    """
+    units = (record.get("data") or {}).get("TailsUnit")
+    if not isinstance(units, list) or not units:
+        units = (record.get("db_record") or {}).get("TailsUnit")
+    if not isinstance(units, list):
+        return []
+    lines: list[str] = []
+    for unit in units:
+        if not isinstance(unit, dict):
+            continue
+        if form == "humanoid":
+            text = _describe_tails_unit_entry(unit)[0]
+        elif unit.get("Branches") or unit.get("TailShapeType") != "#TailShapeType_Scorpion":
+            continue
+        else:
+            text = str(unit.get("Note_JP") or "").strip()
+        text = " ".join(text.split())     # 注記の改行を詰めて、箇条書きの 1 行にする
+        if text and text not in lines:
+            lines.append(text)
+    return lines
+
+
 def _tail_structure_hints_en(record: dict[str, Any]) -> list[str]:
     """サソリ型という分類から姿勢を固定せず、個体の構造と形態別の資料を参照させる。"""
     units = (record.get("data") or {}).get("TailsUnit")

@@ -37,6 +37,7 @@ from src.utils.dataset import (  # noqa: E402
     race_profile,
     record_badge,
     record_num,
+    tail_point_lines,
     work_title,
 )
 from src.pipeline.design_reference import collect_design_reference
@@ -89,6 +90,8 @@ def collect_character_data(
     spec["design_reference"] = collect_design_reference(
         record, form, references, stage_dir, confirm=reference_confirmation,
     )
+    # 尾の要点は観察の保存（run_meta）に含めず、毎回 DB から組む。生成と検査が同じ文面を読む（#63）。
+    spec["design_reference"]["tail_points"] = tail_point_lines(record, form)
 
     _save_db_summary(stage_dir, record, form, references, spec)
 
