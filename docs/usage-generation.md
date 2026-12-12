@@ -728,7 +728,7 @@ MCP の確認待ちと回答ツールは [mcp-server.md](mcp-server.md) を参�
 ### API コストの抑え方（ハイブリッド運用）
 
 - **試行はチャット、量産は API。** 新しい構図・キャラクターのプロンプト検証とリテイクは定額枠の Gemini チャットで行い、確定したプロンプトとパラメータだけを本リポジトリへ渡す。
-- **受け渡し形式。** 次の PR で定める。明示バッジと場面指定で `--dry-run` を確認してから本実行する。自然文の解釈には LLM 課金が発生する。
+- **受け渡し形式。** 確定した構図は prompt-pack（YAML）で渡す（[usage-prompt-pack.md](usage-prompt-pack.md)、`--from-pack` / MCP の `pack`）。`--dry-run` を確認してから本実行する。自然文の解釈には LLM 課金が発生する。
 - **テキスト補助は Flash-Lite 系。** 自然文解析・プロンプト整形は `GEMINI_TEXT_MODEL`（既定 `gemini-2.5-flash-lite`）を使う。
 - **リトライ上限。** `src.gemini.generate` の 429 リトライは `GEMINI_MAX_RETRIES`（既定 2、上限 4）回まで。4 を超える値は 4 に丸める。
 - **Batch API。** 即時性の不要なバリエーション量産は Gemini Batch API（標準の半額）が候補だが、現行のステージ検査（Stage 4 / 5）は生成結果を同期で受け取る前提のため未対応。導入時は Stage 3 のラフ量産から切り出す。
