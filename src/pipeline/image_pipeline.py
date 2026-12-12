@@ -2342,6 +2342,9 @@ def main() -> None:
     # ──── 入力モード別キャラクターパラメータの収集 ────
 
     char_params: list[dict] = []
+    # CLI の 1 回の実行を Gemini 呼び出しの記録の単位にする。自然文の解析と曖昧な項目の LLM 解決も、
+    # パイプラインの前に呼ぶので、ここから囲んで pipeline_summary.json の gemini_usage に含める（#112）。
+    _CLI_SCOPES.enter_context(gemini_usage.run_scope())
     pack = None
 
     if args.from_pack is not None:

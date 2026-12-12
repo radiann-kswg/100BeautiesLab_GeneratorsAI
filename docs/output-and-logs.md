@@ -124,7 +124,8 @@ NumberTales 以外の作品は `num{NNN}` の位置に作品内の識別子が�
 | `content_review` | この生成呼び出しは画像の内容を検査しないことの記録。制限があれば `status: "unchecked"`、上流に宣言が無い版では `no_policy`（形は `pipeline_summary.json` の `content_review` の各値と同じ）。パイプラインでは Stage 4/5 の判定が別に残る |
 | ↳ `character_badge`     | 参照画像の同定に使ったインデックスバッジ。`Num` と一致しないキャラがある (`2-alt` → `2B`) |
 | `status`                | `"ok"` / `"failed"` / `"partial"`                                                      |
-| `results[]`             | 各生成ファイルの結果。失敗時は `status: "failed"` + 簡易メッセージ                     |
+| `results[]`             | 各生成ファイルの結果。失敗時は `status: "failed"` + 簡易メッセージ。1 回の実行の画像呼び出しの上限（`GEMINI_MAX_IMAGE_CALLS_PER_RUN`）に達して呼ばなかった画像は `status: "skipped_limit"`（`errors[]` にも同じ理由） |
+| `gemini_usage`          | この生成（`src.gemini.generate`）の Gemini 画像呼び出しの記録。`calls[]`（`kind`・`model`・`stage`＝出力先の段階フォルダ名・`ok`・`usage`＝`usage_metadata` のトークン数・失敗時の `error`）、`image_call_limit`（0 は上限なし）、`run_image_calls`（その時点までの実行全体の画像呼び出し数）、`skipped_images`、上限で省いたときだけ `image_limit_reached: true`。429 の再試行は数えない。2026-12-12 以前のログには無い |
 | `errors[]`              | 失敗時のエラー要旨 (型名 + メッセージ)                                                 |
 
 ### 実装
@@ -269,6 +270,7 @@ MCP の結果と分割 CLI の `pipeline_state.json` の `stage5` にも同じ�
 | `input_images`     | 依頼者が渡した入力画像の記録 (`role` / `note` / `provenance` / `source` / `bytes` / `width` / `height` / `sha256` / `stages` / `grayscale` / `file`) |
 | `status`           | `"ok"` / `"failed"` / `"partial"`                                                           |
 | `errors`           | 各 Stage のエラー要旨                                                                        |
+| `gemini_usage`     | この実行（CLI は 1 プロセス、MCP は 1 ジョブ。自然文の解析と曖昧な項目の LLM 解決を含む）の Gemini 呼び出し。`calls[]`（`kind`: `image` / `text`、`model`、`stage`: 画像は段階フォルダ名・テキストは用途 `prompt_refine` / `random_scene` / `natural_parse` / `text_review` / `ambiguous_field`、`ok`、`usage`、`error`）、`totals`（呼び出し数・失敗数・画像数・テキスト数・トークン数の合計）、`by_model`（`種類:モデル` ごとの集計）、`image_call_limit`、`image_limit_reached`、`skipped_images`。上限で画像を省いたときは `errors` に枚数を書き、`status` を `partial` にする |
 | `elapsed_seconds`  | パイプライン全体の所要秒数                                                                  |
 
 Stage 1 の `stage1_meta.json` にも各キャラクターの `gemini_refinement` を保存する。テキスト加工を省いた実行では `prompt_gemini.txt` にも同じ土台を保存する。
