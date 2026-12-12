@@ -730,7 +730,9 @@ MCP の確認待ちと回答ツールは [mcp-server.md](mcp-server.md) を参�
 - **試行はチャット、量産は API。** 新しい構図・キャラクターのプロンプト検証とリテイクは定額枠の Gemini チャットで行い、確定したプロンプトとパラメータだけを本リポジトリへ渡す。
 - **受け渡し形式。** 確定した構図は prompt-pack（YAML）で渡す（[usage-prompt-pack.md](usage-prompt-pack.md)、`--from-pack` / MCP の `pack`）。`--dry-run` を確認してから本実行する。自然文の解釈には LLM 課金が発生する。
 - **テキスト補助は Flash-Lite 系。** 自然文解析・プロンプト整形は `GEMINI_TEXT_MODEL`（既定 `gemini-2.5-flash-lite`）を使う。
-- **リトライ上限。** `src.gemini.generate` の 429 リトライは `GEMINI_MAX_RETRIES`（既定 2、上限 4）回まで。4 を超える値は 4 に丸める。
+- **リトライ上限。** `src.gemini.generate` の 429 リトライは `GEMINI_MAX_RETRIES`（既定 2、上限 4）回まで。4 を超える値は 4 に丸める。429 は課金されないので、費用を抑えるのは次の上限のほう。
+- **1 回の実行の画像上限。** `GEMINI_MAX_IMAGE_CALLS_PER_RUN` を設定すると、1 回の実行（パイプライン 1 本、または `src.gemini.generate` 1 回）で Gemini の画像を呼ぶ回数をその数までにする。空・0 は上限なし。429 の再試行は数えない。上限に達したあとの画像は呼ばずに省き、各ステージの `run_meta.json` に `status: "skipped_limit"`、`pipeline_summary.json` の `errors` に省いた枚数を残す（status は `partial`）。
+- **呼び出しの記録。** 1 回の実行の Gemini 呼び出し（画像・テキスト）を、`pipeline_summary.json` の `gemini_usage` に残す。`calls` は 1 件ずつ（`kind`・`model`・`stage`・`ok`・`usage_metadata` のトークン数）、`totals` と `by_model` は集計。各ステージの `run_meta.json` の `gemini_usage` には、そのステージの画像呼び出しだけを残す。請求と見比べて上限の値を決める材料にする。
 - **Batch API。** 即時性の不要なバリエーション量産は Gemini Batch API（標準の半額）が候補だが、現行のステージ検査（Stage 4 / 5）は生成結果を同期で受け取る前提のため未対応。導入時は Stage 3 のラフ量産から切り出す。
 
 ---

@@ -3537,7 +3537,7 @@ def _llm_pick_candidate_value(
         if not api_key:
             return None
         try:
-            client = text_client(api_key)
+            client = text_client(api_key, "ambiguous_field")
             resp = client.models.generate_content(
                 model=os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash-lite"),
                 contents=user_message,

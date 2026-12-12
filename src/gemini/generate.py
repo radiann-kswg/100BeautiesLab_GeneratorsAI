@@ -13,6 +13,7 @@ Copyright © RadianN_kswg — CC BY-NC 4.0
     GEMINI_API_KEY       — Google AI Studio の API キー
     GEMINI_REFERENCE_MODEL — 画像モデル (デフォルト: models/gemini-3.1-flash-image)
     GEMINI_IMAGE_SLEEP   — 複数枚生成時の待機秒 (デフォルト: 6)
+    GEMINI_MAX_IMAGE_CALLS_PER_RUN — 1 回の実行の画像呼び出しの上限 (未設定・0 は上限なし。429 の再試行は数えない)
     OUTPUT_BASE_DIR      — 出力ベースディレクトリ (デフォルト: output)
 """
 
@@ -38,6 +39,7 @@ if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
 from src.utils import content_policy  # noqa: E402
+from src.utils import gemini_usage  # noqa: E402
 from src.utils import (  # noqa: E402
     apply_generation_gate,
     build_gemini_prompt,
@@ -488,17 +490,73 @@ def generate_image(
     saved: list[Path] = []
     results: list[dict[str, object]] = []
     errors: list[dict[str, object]] = []
+    # 呼び出しの記録と 1 回の実行あたりの画像の上限（Issue #112）。パイプラインの中なら、その実行の記録に足す。
+    stage_label = Path(out_dir).name if out_dir else "standalone"
+    with gemini_usage.run_scope() as usage:
+        first_call = len(usage.calls)
+        _generate_loop(
+            usage, stage_label, count, num, form, output_dir, client, types, multimodal_model,
+            prompt_text, ref_parts, _inter_image_sleep, saved, results, errors,
+        )
+        own = usage.summary()
+        own_calls = own["calls"][first_call:]
+
+    final_status = "ok" if saved and not errors else (
+        "partial" if saved else "failed"
+    )
+    skipped = [r for r in results if r.get("status") == "skipped_limit"]
+    finalize_run_logs(
+        output_dir,
+        status=final_status,
+        results=results,
+        errors=errors,
+        extra={
+            "saved_count": len(saved),
+            "gemini_usage": {
+                "calls": own_calls,
+                "image_call_limit": own["image_call_limit"],
+                "run_image_calls": own["totals"]["image_calls"],
+                "skipped_images": len(skipped),
+                **({"image_limit_reached": True} if skipped else {}),
+            },
+        },
+    )
+
+    return saved
+
+
+def _generate_loop(usage, stage_label, count, num, form, output_dir, client, types, multimodal_model,
+                   prompt_text, ref_parts, inter_image_sleep, saved, results, errors) -> None:
+    """generate_image の枚数分の呼び出し。上限に達したら残りを呼ばずに省く。"""
     for i in range(count):
+        out_path = output_dir / f"num{format_num(num)}_{form}_{i + 1:02d}.png"
+        if not usage.reserve_image_call():
+            print(f"[WARN] 1 回の実行の画像呼び出しの上限（GEMINI_MAX_IMAGE_CALLS_PER_RUN={usage.image_call_limit}）"
+                  f"に達したので、画像 {i + 1}/{count} 以降を生成しません。")
+            for j in range(i, count):
+                if j > i:
+                    usage.reserve_image_call()      # 省いた枚数を数える（上限に達しているので枠は取らない）
+                results.append({"index": j + 1,
+                                "file": f"num{format_num(num)}_{form}_{j + 1:02d}.png",
+                                "status": "skipped_limit"})
+                errors.append({"index": j + 1, "messages": ["画像呼び出しの上限に達したため生成しませんでした。"]})
+            return
         # レートリミット対策: 2枚目以降は待機
         if i > 0:
-            print(f"[INFO] レートリミット対策: {_inter_image_sleep:.0f}秒待機 (画像 {i + 1}/{count})...")
-            time.sleep(_inter_image_sleep)
+            print(f"[INFO] レートリミット対策: {inter_image_sleep:.0f}秒待機 (画像 {i + 1}/{count})...")
+            time.sleep(inter_image_sleep)
 
         image_data: bytes | None = None
         attempt_errors: list[str] = []
 
         response, err = _generate_content_with_retry(
             client, types, multimodal_model, prompt_text, ref_parts
+        )
+        usage.record(
+            kind="image", model=multimodal_model, stage=stage_label,
+            ok=err is None and response is not None,
+            usage_metadata=getattr(response, "usage_metadata", None),
+            error=f"{type(err).__name__}: {err}" if err is not None else "",
         )
         if err is None and response is not None:
             generated = _extract_generated_image_bytes(response)
@@ -509,7 +567,6 @@ def generate_image(
         else:
             attempt_errors.append(f"画像 {i + 1}: 生成に失敗しました ({err})")
 
-        out_path = output_dir / f"num{format_num(num)}_{form}_{i + 1:02d}.png"
         if image_data is None:
             print(f"[WARN] 画像 {i + 1}: 画像データが取得できませんでした。スキップします。")
             results.append({"index": i + 1, "file": str(out_path.name), "status": "failed"})
@@ -522,19 +579,6 @@ def generate_image(
         results.append({"index": i + 1, "file": str(out_path.name), "status": "ok"})
         if attempt_errors:
             errors.append({"index": i + 1, "messages": attempt_errors})
-
-    final_status = "ok" if saved and not errors else (
-        "partial" if saved else "failed"
-    )
-    finalize_run_logs(
-        output_dir,
-        status=final_status,
-        results=results,
-        errors=errors,
-        extra={"saved_count": len(saved)},
-    )
-
-    return saved
 
 
 def main() -> None:

@@ -224,7 +224,7 @@ def _review_gemini(
         "（レビューコメント・説明文は不要）"
     )
 
-    client = text_client(api_key)
+    client = text_client(api_key, "text_review")
     # gemini-2.5-flash は thinking に大量トークンを消費するため無効化
     thinking_cfg = None
     if "gemini-2.5" in text_model or "gemini-2.0" in text_model:

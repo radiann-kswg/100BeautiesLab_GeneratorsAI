@@ -120,6 +120,7 @@ OPENAI_API_KEY=your_openai_api_key_here
 GEMINI_REFERENCE_MODEL=models/gemini-3.1-flash-image
 GEMINI_TEXT_MODEL=gemini-2.5-flash-lite # 自然文解析・プロンプト整形などの補助処理
 GEMINI_MAX_RETRIES=2                   # 画像生成の 429 リトライ回数 (0〜4。4 を超える値は 4 に丸める)
+GEMINI_MAX_IMAGE_CALLS_PER_RUN=        # 1 回の実行の画像呼び出しの上限 (空・0 は上限なし。429 の再試行は数えない)
 
 # OpenAI
 DALLE_MODEL=dall-e-3                   # この環境で dall-e-3 が NotFound なら gpt-image-1 にする

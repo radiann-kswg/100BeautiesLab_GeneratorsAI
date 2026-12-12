@@ -90,7 +90,7 @@ def _random_scene_gemini(system: str, user_msg: str) -> str:
     from google.genai import types as genai_types
     from src.utils.gemini_text import text_client
 
-    response = text_client(api_key).models.generate_content(
+    response = text_client(api_key, "random_scene").models.generate_content(
         model=os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash-lite"),
         contents=user_msg,
         config=genai_types.GenerateContentConfig(system_instruction=system, max_output_tokens=80),
@@ -234,7 +234,7 @@ def _refine_gemini(
             background=background, field_overrides=field_overrides,
         )["prompt"]
     try:
-        client = text_client(api_key)
+        client = text_client(api_key, "prompt_refine")
         response = client.models.generate_content(
             model=text_model,
             contents=_user_message(base_prompt, scene, style, composition, background, costume),
