@@ -2159,7 +2159,7 @@ def main() -> None:
     )
 
     parser.add_argument(
-        "--form", choices=["corefolder", "humanoid"], default="corefolder",
+        "--form", choices=["corefolder", "humanoid"],
         help="生成する形態 (デフォルト: corefolder)",
     )
     parser.add_argument("--tripo-check", action=argparse.BooleanOptionalAction, default=True, help=TRIPO_DESCRIPTION)
@@ -2169,12 +2169,12 @@ def main() -> None:
         help="出力ベースディレクトリ (省略時は OUTPUT_BASE_DIR / 'output')",
     )
     parser.add_argument(
-        "--scene", default="",
+        "--scene",
         help="シーン・ポーズ説明。省略すると Stage 1 でキャラクターに合ったシーンを自動生成する。",
     )
-    parser.add_argument("--style", default="", help="作風ヒント (例: 'watercolor')")
-    parser.add_argument("--composition", default="", help="構図ヒント (例: 'bust shot')")
-    parser.add_argument("--background", default="", help="背景ヒント")
+    parser.add_argument("--style", help="作風ヒント (例: 'watercolor')")
+    parser.add_argument("--composition", help="構図ヒント (例: 'bust shot')")
+    parser.add_argument("--background", help="背景ヒント")
     parser.add_argument(
         "--costume", default="",
         help=(
@@ -2291,6 +2291,22 @@ def main() -> None:
     )
     args = parser.parse_args()
 
+    # pack の指定と重なるオプションを、既定値を補う前に検出する。
+    pack_defaults = {"form": "corefolder", "scene": "", "style": "", "composition": "", "background": ""}
+    if args.from_pack is not None:
+        conflicts = [
+            "--" + name.replace("_", "-")
+            for name in ("story", "iterate_from", "images", *pack_defaults)
+            if getattr(args, name) is not None
+        ]
+        if args.quick:
+            conflicts.append("--quick")
+        if conflicts:
+            parser.error(f"--from-pack は {' / '.join(conflicts)} と一緒に使えません。")
+    for name, default in pack_defaults.items():
+        if getattr(args, name) is None:
+            setattr(args, name, default)
+
     # 旧・併走ピアモード (sdxl/both) は廃止。sdxl-guide (アタリ→Gemini参照) に読み替える。
     if args.rough_provider in ("sdxl", "both"):
         print(
@@ -2314,11 +2330,9 @@ def main() -> None:
     char_params: list[dict] = []
     pack = None
 
-    if args.from_pack:
+    if args.from_pack is not None:
         from src.pipeline.prompt_pack import load_pack
 
-        if args.quick or args.iterate_from or args.images:
-            sys.exit("[ERROR] --from-pack は --quick / --iterate-from / --images と一緒に使えません。")
         try:
             pack = load_pack(args.from_pack)
         except ValueError as err:

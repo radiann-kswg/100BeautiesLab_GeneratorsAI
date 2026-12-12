@@ -105,9 +105,7 @@ def parse_pack(data: Any, *, source: str = "") -> PromptPack:
         raise ValueError("prompt-pack は YAML の対応表（key: value）で書いてください。")
     if data.get("schema") != SCHEMA:
         raise ValueError(f"prompt-pack の schema は {SCHEMA!r} にしてください（今は {data.get('schema')!r}）。")
-    unknown = sorted(set(data) - _KNOWN_KEYS)
-    if unknown:
-        raise ValueError(f"prompt-pack に知らない項目があります: {', '.join(unknown)}")
+    _reject_unknown(data, _KNOWN_KEYS, "最上位")
     approved_by = _text(data, "approved_by")
     if not approved_by:
         raise ValueError("prompt-pack の approved_by（確定した人）が空です。確定していない案は渡さないでください。")
@@ -137,7 +135,9 @@ def parse_pack(data: Any, *, source: str = "") -> PromptPack:
     if not isinstance(avoid, list) or not all(isinstance(item, str) for item in avoid):
         raise ValueError("prompt-pack の avoid は文字列のリストで書いてください。")
 
-    run = data.get("run") or {}
+    run = data.get("run")
+    if run is None:
+        run = {}
     if not isinstance(run, dict):
         raise ValueError("prompt-pack の run は対応表で書いてください。")
     _reject_unknown(run, _RUN_KEYS, "run")
@@ -164,7 +164,7 @@ def parse_pack(data: Any, *, source: str = "") -> PromptPack:
 
 def _reject_unknown(section: dict, allowed: set[str], name: str) -> None:
     """書き間違えた項目が黙って既定値に置き換わらないように止める（例: run.rough_counts でラフが 5 枚になる）。"""
-    unknown = sorted(set(section) - allowed)
+    unknown = sorted(str(key) for key in set(section) - allowed)
     if unknown:
         raise ValueError(f"prompt-pack の {name} に知らない項目があります: {', '.join(unknown)}")
 

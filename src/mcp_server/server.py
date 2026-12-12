@@ -40,6 +40,7 @@ from mcp.server.fastmcp import FastMCP
 from src.mcp_server import output_sink, state_store
 from src.mcp_server.auth import SimpleOAuthProvider, register_consent_route
 from src.mcp_server.jobs import MANAGER
+from src.pipeline.prompt_pack import SCENE_TEXT_MAX
 from src.utils.dataset import DESIGN_BRIEF_MAX_CHARS, design_brief_scope, resolve_badge, resolve_target
 
 # ── サーバ設定 ──────────────────────────────────────────────────
@@ -159,15 +160,25 @@ class _GenerateInput(_Base):
     )
 
 
+_PACK_TEXT_MAX = 4000
+
+
 class GenerateCharacterInput(_GenerateInput):
     """単体キャラ生成の入力。"""
 
+    model_config = ConfigDict(json_schema_extra={"oneOf": [
+        {"required": ["num"], "properties": {"num": {"anyOf": [
+            {"type": "integer"}, {"type": "string", "pattern": r"\S"},
+        ]}}},
+        {"required": ["pack"], "properties": {"pack": {"pattern": r"\S"}}},
+    ]})
+
     pack: str = Field(
-        default="", max_length=4000,
+        default="", max_length=_PACK_TEXT_MAX,
         description=(
             "定額のチャットで確定した構図の prompt-pack（YAML の本文。schema: prompt-pack/v1）。渡すと num・form・scene・"
             "composition・style・background・rough_count を pack から埋める（同じ項目を別に渡すとエラー）。"
-            "形式は docs/usage-prompt-pack.md。確定していない案は渡さない"
+            "images とは併用できない。形式は docs/usage-prompt-pack.md。確定していない案は渡さない"
         ),
     )
     rough_count: Optional[int] = Field(
@@ -179,16 +190,26 @@ class GenerateCharacterInput(_GenerateInput):
     @classmethod
     def _apply_pack(cls, data: Any) -> Any:
         """pack があれば、その中身で num などを埋める。pack と別の指定が重なったら止める。"""
-        if not isinstance(data, dict) or not str(data.get("pack") or "").strip():
+        if not isinstance(data, dict):
             return data
+        text = data.get("pack")
+        if not isinstance(text, str) or not text.strip():
+            return data
+        if len(text) > _PACK_TEXT_MAX:
+            raise ValueError(f"pack は {_PACK_TEXT_MAX} 文字までです。")
+        if data.get("images"):
+            raise ValueError("images は pack と一緒に指定できません。")
         from src.pipeline.prompt_pack import load_pack
 
-        pack = load_pack(str(data["pack"]), allow_path=False)
+        pack = load_pack(text, allow_path=False)
         filled = dict(data)
         for key, value in pack.generate_kwargs().items():
             if value in (None, ""):
                 continue
-            if filled.get(key) not in (None, ""):
+            given = filled.get(key)
+            if isinstance(given, str):
+                given = given.strip()
+            if given not in (None, ""):
                 raise ValueError(f"{key} は pack に書いてあります。pack と一緒に渡さないでください。")
             filled[key] = value
         return filled
@@ -200,7 +221,7 @@ class GenerateCharacterInput(_GenerateInput):
 
     @model_validator(mode="after")
     def _require_num(self) -> "GenerateCharacterInput":
-        if self.num is None:
+        if self.num in (None, ""):
             raise ValueError("num（キャラクター）か pack のどちらかを指定してください。")
         return self
 
@@ -214,7 +235,7 @@ class GenerateCharacterInput(_GenerateInput):
             raise ValueError(f"整数 num は 1 以上で指定してください: {v}")
         return v
     form: Form = Field(default=Form.COREFOLDER, description="形態 (corefolder / humanoid)")
-    scene: str = Field(default="", description="シーン・ポーズ説明。空ならランダム自動生成 (例: '図書館で本を読んでいるシーン')", max_length=600)
+    scene: str = Field(default="", description="シーン・ポーズ説明。空ならランダム自動生成 (例: '図書館で本を読んでいるシーン')", max_length=SCENE_TEXT_MAX)
     style: str = Field(default="", description="作風ヒント (例: 'watercolor')", max_length=200)
     composition: str = Field(default="", description="構図ヒント (例: 'bust shot')", max_length=200)
     background: str = Field(default="", description="背景ヒント", max_length=200)

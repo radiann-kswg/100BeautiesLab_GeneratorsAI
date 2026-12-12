@@ -50,9 +50,9 @@ python -m src.pipeline.image_pipeline --from-pack _ideas/approved/20261212_25-li
 python -m src.pipeline.image_pipeline --from-pack _ideas/approved/20261212_25-library.yaml
 ```
 
-- `--from-pack` は `--badge` / `--nums` / `--natural` / `--story` と同時に使えません。`--quick` / `--iterate-from` / `--images` とも併用できません。
+- `--from-pack` は `--badge` / `--nums` / `--natural` / `--story` と同時に使えません。`--quick` / `--iterate-from` / `--images` とも併用できません。形態・場面・作風・構図・背景は pack に書くため、`--form` / `--scene` / `--style` / `--composition` / `--background` の指定もエラーになります。
 - `--state` / `--costume` / `--field-override` / `--skip-canva` などは、ふだんどおり一緒に指定できます。
-- MCP は `numbertales_generate_character` の `pack` に YAML の本文を渡します（ファイルのパスは受け付けません）。`num`・`scene` など pack にある項目を別に渡すとエラーになります。`rough_count` は pack なしでも指定できます。
+- MCP は `numbertales_generate_character` の `pack` に YAML の本文（4,000 字まで）を渡します。サーバーのファイルパスは使えません。`num`・`scene` など pack にある項目の個別指定や、`images` との併用はエラーになります。通常の `num` 指定では `rough_count` も指定できます。
 
 ## 4. 記録
 
