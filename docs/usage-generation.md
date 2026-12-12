@@ -54,6 +54,7 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 | `--nums` | — | 複数キャラクター番号 カンマ区切り (例: `25,52`) — **2 件以上で全員を 1 枚に合同生成** |
 | `--natural TEXT` | — | 自然文からパラメータを LLM 抽出 |
 | `--story FILE` | — | テキストファイルから LLM 抽出 |
+| `--from-pack FILE` | — | 定額のチャットで確定した構図の prompt-pack (YAML) から単体生成。ラフの枚数も pack で減らせる。[usage-prompt-pack.md](usage-prompt-pack.md) |
 | `--form` | corefolder | 形態 (`--natural` 時は LLM 判定を優先) |
 | `--scene` | `""` | シーン説明。**省略時は Stage 1 でキャラクターに合ったシーンを自動生成** |
 | `--style` / `--composition` / `--background` | `""` | 作風・構図・背景ヒント |
@@ -575,7 +576,7 @@ python -m src.batch_generate --nums 15,22,49,57 --forms both --provider both --s
 
 ## 5. プロンプトの内部構造
 
-`src.utils.dataset.build_dalle_prompt` / `build_gemini_prompt` が組み立てる本文の主要ブロック (上から順)。
+`src.utils.dataset.build_dalle_prompt` / `build_gemini_prompt` が組み立てる本文の主要ブロックと、Stage 2 後に加わる尾の要点。
 
 | 順序 | ブロック名                                            | 内容                                                                                                          | 出典フィールド                                                                 |
 | ---- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
@@ -595,6 +596,7 @@ python -m src.batch_generate --nums 15,22,49,57 --forms both --provider both --s
 | 8    | `[禁止語]` / negative                                 | 形態共通データセットの `disallow_cross_form_keywords[]` + `negative_keywords`                                 | `Works_NumberTales.json` + `ai_hints.forms.{form}.negative_keywords`           |
 | 6.5  | `[形態共通データセット]`                              | 形態定義・シルエット要約・共通装備 + **DB原典/識別モチーフ(en)** (両形態) / **DB原典/尾の構造(en)・尾の立体解釈(en)（サソリ型のみ）・種別・身長** (humanoid 限定) | `_ideas/form_common_datasets/{Work}.json` + `db_record.AppearanceDetail`(`#Element_Motif`/`#Element_CostumeItem`、旧 `IdentityMotif.Motif_EN` 廃止済み) / `db_record.TailsUnit`（構造化） / `db_record.RaceType`・`Height_cm`（曖昧フィールド解決） |
 | 9    | `[シーン・追加要望]`                                  | `--scene` / `--style` / `--composition` / `--background` の指定値                                             | CLI フラグ                                                                     |
+| 追加 | `[尾の要点]` (Stage 2 後) | ラフ・単体と合同の清書・ラフと清書の検査に渡す。humanoid には尾の本数・節・分岐・注記を渡す。corefolder で DB から渡すのは分岐のないサソリ型の日本語注記に限る。どちらの形態も尾に触れた観察を補助に用い、分岐や束ね方は原典どおりにする | DB 原典の `TailsUnit`（corefolder は `Note_JP`）、Stage 2 の公式部位図・設定画の観察 |
 
 **2026-11-19: AIHints 構造再同期への追従**
 
@@ -644,7 +646,7 @@ Stage 1 の要約や i2i の `prompt_override` でも、Gemini/OpenAI の送信�
 
 > **2026-12-07 追加（尾の部位図の向き）**: 尾の部位図（`attr/tailsUnit`）は、キャラクターを背面から見た向きで描いてある（User 確認）。背面から見た図では画面の右が本人の右になる。生成（Gemini の添付・合同のラベル）、Stage 2 の観察、検査の添付ラベルに `detail_view_note()` でこの向きを書き足す（`TAILS_UNIT_VIEW_NOTE`）。
 > **2026-12-09 更新（サソリ型尾とヘイローの誤解釈対策）**: `corefolder` の固有装飾は形態別の `silhouette_notes.attached_items` を使う。旧 `body_description` の人型混入フィルターを維持し、 `[DB部位別仕様]` に、`Scorpion-type` などの尾タイプ名は分類ラベル（taxonomy）であり、生物そのものを描き足す指示ではない旨を追記した。尾の形・節・分岐は部位図と属性値を優先する。
-> **2026-11-22 更新**: 尾構造参考画像を corefolder にも渡す。全体図の枠ではなく部位図の枠（`attr/` の拡大資料）で添付するので、コアフォルダの全体図の枚数と並びは変わらない。外していたあいだ、333(トリニティア) の房状の尾が「scorpion」の語どおりの節と毒針の尾で描かれたため。尾の構造テキスト（ブロック 6.5）は従来どおり humanoid 限定。
+> **2026-11-22 更新**: 尾構造参考画像を corefolder にも渡す。全体図の枠ではなく部位図の枠（`attr/` の拡大資料）で添付するので、コアフォルダの全体図の枚数と並びは変わらない。外していたあいだ、333(トリニティア) の房状の尾が「scorpion」の語どおりの節と毒針の尾で描かれたため。ブロック 6.5 の尾の構造テキストは humanoid 限定。Stage 2 後の `[尾の要点]` は上の表にある形態別の条件で注記を渡す。
 
 > **2026-12-09 更新（Issue #103）**: サソリ型の尾（22 / 3x11 / 333 など）は humanoid のブロック 6.5 に「DB原典/尾の立体解釈(en)」を足す。個体の本数・節数・束ね方と形態に合う部位図を優先し、姿勢は場面に合わせる。
 
