@@ -56,6 +56,25 @@ def test_block_lists_db_note_and_tail_observations():
     assert '"tail_points"' not in block      # JSON に重ねて入れない
 
 
+def test_tail_block_preserves_canonical_humanoid_branches():
+    record = {"data": {"Num": 57, "TailsUnit": [{
+        "TailShapeType": "#TailShapeType_FoxBranched",
+        "Count": 7,
+        "Branches": [
+            {"Laterality": "#Lat_Upper", "ClusterCount": 2, "TailCount": 5},
+            {"Laterality": "#Lat_Lower", "ClusterCount": 1, "TailCount": 2},
+        ],
+    }]}}
+    points = dataset.tail_point_lines(record, "humanoid")
+    design = _design(form="humanoid", tail_points=points, observations=[], unknowns=[])
+
+    block = dr.tail_block(design)
+
+    assert "キツネ(枝分かれ)型7本(上2束5本+下1束2本)" in block
+    assert "尾の本数・分岐・束ね方は原典どおり" in block
+    assert "原典にない分岐を足さない" in block
+
+
 def test_block_has_tail_item_from_observations_alone():
     assert "[尾の要点]" in dr.design_reference_block(_design())
 
