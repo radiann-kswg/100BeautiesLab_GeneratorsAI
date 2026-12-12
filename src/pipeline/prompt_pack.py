@@ -39,6 +39,9 @@ _FORMS = ("corefolder", "humanoid")
 _TEXT_LIMITS = {"scene": 600, "composition": 200, "style": 200, "background": 200, "prompt_additions": 600}
 _KNOWN_KEYS = {"schema", "approved_by", "tested_in", "target", "scene", "composition", "style", "background",
                "prompt_additions", "avoid", "run", "notes", "sc"}
+_TARGET_KEYS = {"num", "form"}
+_RUN_KEYS = {"rough_count"}
+SCENE_TEXT_MAX = 600    # 補足と描かないものを足した場面の文の上限。MCP の scene と同じ（CLI と MCP で同じ pack を使えるように）
 
 
 @dataclass(frozen=True)
@@ -114,6 +117,7 @@ def parse_pack(data: Any, *, source: str = "") -> PromptPack:
         raise ValueError("prompt-pack の target に num と form を書いてください。")
     if "nums" in target:
         raise ValueError("prompt-pack v1 は単体生成だけです。target.nums ではなく target.num に 1 体を書いてください。")
+    _reject_unknown(target, _TARGET_KEYS, "target")
     num = target.get("num")
     if isinstance(num, bool) or not isinstance(num, (int, str)) or (isinstance(num, str) and not num.strip()):
         raise ValueError("prompt-pack の target.num（バッジか番号）が空です。")
@@ -136,6 +140,7 @@ def parse_pack(data: Any, *, source: str = "") -> PromptPack:
     run = data.get("run") or {}
     if not isinstance(run, dict):
         raise ValueError("prompt-pack の run は対応表で書いてください。")
+    _reject_unknown(run, _RUN_KEYS, "run")
     rough_count = run.get("rough_count")
     if rough_count is not None:
         if isinstance(rough_count, bool) or not isinstance(rough_count, int) \
@@ -143,13 +148,25 @@ def parse_pack(data: Any, *, source: str = "") -> PromptPack:
             raise ValueError(
                 f"prompt-pack の run.rough_count は {ROUGH_COUNT_MIN}〜{ROUGH_COUNT_MAX} の整数にしてください: {rough_count!r}")
 
-    return PromptPack(
+    pack = PromptPack(
         num=num.strip() if isinstance(num, str) else num, form=form, scene=scene, approved_by=approved_by,
         composition=_text(data, "composition"), style=_text(data, "style"), background=_text(data, "background"),
         prompt_additions=_text(data, "prompt_additions"),
         avoid=tuple(item.strip() for item in avoid if item.strip()), rough_count=rough_count,
         tested_in=_text(data, "tested_in"), notes=_text(data, "notes"), source=source, raw=dict(data),
     )
+    if len(pack.scene_text()) > SCENE_TEXT_MAX:
+        raise ValueError(
+            f"prompt-pack の scene・prompt_additions・avoid を合わせた場面の文が長すぎます"
+            f"（{len(pack.scene_text())} 文字。上限 {SCENE_TEXT_MAX}）。")
+    return pack
+
+
+def _reject_unknown(section: dict, allowed: set[str], name: str) -> None:
+    """書き間違えた項目が黙って既定値に置き換わらないように止める（例: run.rough_counts でラフが 5 枚になる）。"""
+    unknown = sorted(set(section) - allowed)
+    if unknown:
+        raise ValueError(f"prompt-pack の {name} に知らない項目があります: {', '.join(unknown)}")
 
 
 def load_pack(path_or_text: str, *, allow_path: bool = True) -> PromptPack:

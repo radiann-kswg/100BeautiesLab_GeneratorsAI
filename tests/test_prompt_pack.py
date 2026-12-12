@@ -81,6 +81,9 @@ def test_path_is_not_read_when_paths_are_not_allowed(tmp_path):
     ({"run": {"rough_count": True}}, "rough_count"),
     ({"features": "耳は狐"}, "知らない項目"),
     ({"scene": "あ" * 601}, "長すぎ"),
+    ({"scene": "あ" * 400, "prompt_additions": "い" * 400}, "合わせた場面の文が長すぎ"),
+    ({"target": {"num": 25, "from": "humanoid"}}, "target に知らない項目"),
+    ({"run": {"rough_counts": 2}}, "run に知らない項目"),
 ])
 def test_invalid_packs_are_rejected(changes, message):
     with pytest.raises(ValueError, match=message):
