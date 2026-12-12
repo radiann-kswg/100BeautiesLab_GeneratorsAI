@@ -149,3 +149,14 @@ def test_mcp_input_fills_fields_from_pack():
         GenerateCharacterInput(pack=_PACK, num=52)
     with pytest.raises(ValueError):
         GenerateCharacterInput(num=25, rough_count=1)
+    with pytest.raises(ValueError, match="num"):
+        GenerateCharacterInput()
+
+
+def test_mcp_schema_allows_pack_without_num():
+    """公開する入力スキーマでも num は必須にしない（pack だけの呼び出しをクライアントが拒否しないように）。"""
+    from src.mcp_server.server import GenerateCharacterInput
+
+    schema = GenerateCharacterInput.model_json_schema()
+    assert "num" not in schema.get("required", [])
+    assert {"pack", "rough_count"} <= set(schema["properties"])

@@ -193,14 +193,22 @@ class GenerateCharacterInput(_GenerateInput):
             filled[key] = value
         return filled
 
-    num: Union[int, str] = Field(
-        ...,
-        description="キャラクターのバッジ (DB の Num_Badge, 例: '2B' / '67B')、番号 (正の整数。例: 57 / 333)、特殊ID ('2-alt' 等)、またはキャラ名 (例: 57 / '2B' / 'バイナ')。NumberTales 以外の作品は作品コード付きのバッジ (例: 'SAR-EZ1' / 'SCG-ENE'。work_key は不要)",
+    num: Optional[Union[int, str]] = Field(
+        default=None,
+        description="キャラクターのバッジ (DB の Num_Badge, 例: '2B' / '67B')、番号 (正の整数。例: 57 / 333)、特殊ID ('2-alt' 等)、またはキャラ名 (例: 57 / '2B' / 'バイナ')。NumberTales 以外の作品は作品コード付きのバッジ (例: 'SAR-EZ1' / 'SCG-ENE'。work_key は不要)。必須。ただし pack を渡すときは省く",
     )
+
+    @model_validator(mode="after")
+    def _require_num(self) -> "GenerateCharacterInput":
+        if self.num is None:
+            raise ValueError("num（キャラクター）か pack のどちらかを指定してください。")
+        return self
 
     @field_validator("num")
     @classmethod
-    def _validate_num(cls, v: Union[int, str]) -> Union[int, str]:
+    def _validate_num(cls, v: Optional[Union[int, str]]) -> Optional[Union[int, str]]:
+        if v is None:
+            return v
         v = resolve_badge(v)
         if isinstance(v, int) and v < 1:
             raise ValueError(f"整数 num は 1 以上で指定してください: {v}")
