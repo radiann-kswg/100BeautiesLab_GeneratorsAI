@@ -1,4 +1,7 @@
 """prompt-pack（確定済みの構図の受け渡し, Issue #112）の読み込みと、ラフの枚数の指定 (課金なし)。"""
+import asyncio
+import sys
+
 import pytest
 
 from src.pipeline.prompt_pack import ROUGH_COUNT_MAX, ROUGH_COUNT_MIN, load_pack, parse_pack
@@ -84,6 +87,8 @@ def test_path_is_not_read_when_paths_are_not_allowed(tmp_path):
     ({"scene": "あ" * 400, "prompt_additions": "い" * 400}, "合わせた場面の文が長すぎ"),
     ({"target": {"num": 25, "from": "humanoid"}}, "target に知らない項目"),
     ({"run": {"rough_counts": 2}}, "run に知らない項目"),
+    ({"run": {1: 2, "rough_counts": 2}}, "run に知らない項目"),
+    ({"run": False}, "run は対応表"),
 ])
 def test_invalid_packs_are_rejected(changes, message):
     with pytest.raises(ValueError, match=message):
@@ -151,12 +156,64 @@ def test_mcp_input_fills_fields_from_pack():
         GenerateCharacterInput(num=25, rough_count=1)
     with pytest.raises(ValueError, match="num"):
         GenerateCharacterInput()
+    with pytest.raises(ValueError, match="images は pack と一緒に"):
+        GenerateCharacterInput(pack=_PACK, images=[
+            {"object_key": "test-image.png", "role": "composition", "provenance": "own_work"},
+        ])
 
 
-def test_mcp_schema_allows_pack_without_num():
-    """公開する入力スキーマでも num は必須にしない（pack だけの呼び出しをクライアントが拒否しないように）。"""
+def test_mcp_rejects_oversize_pack_before_parsing(monkeypatch):
     from src.mcp_server.server import GenerateCharacterInput
+    from src.pipeline import prompt_pack
 
-    schema = GenerateCharacterInput.model_json_schema()
-    assert "num" not in schema.get("required", [])
-    assert {"pack", "rough_count"} <= set(schema["properties"])
+    def unexpected_load(*args, **kwargs):
+        pytest.fail("上限を超える入力を YAML として読み込んだ")
+
+    monkeypatch.setattr(prompt_pack, "load_pack", unexpected_load)
+    with pytest.raises(ValueError, match="4000"):
+        GenerateCharacterInput(pack="a" * 4001)
+
+
+def test_mcp_schema_accepts_num_or_pack():
+    """実際に公開された MCP スキーマで num と pack の入力契約を確かめる。"""
+    from jsonschema import Draft202012Validator
+    from src.mcp_server.server import mcp
+
+    tool = next(tool for tool in asyncio.run(mcp.list_tools()) if tool.name == "numbertales_generate_character")
+    validator = Draft202012Validator(tool.inputSchema)
+    assert validator.is_valid({"params": {"pack": _PACK, "dry_run": True}})
+    assert validator.is_valid({"params": {"num": 25}})
+    assert not validator.is_valid({"params": {"dry_run": True}})
+    assert not validator.is_valid({"params": {"pack": " ", "dry_run": True}})
+    assert not validator.is_valid({"params": {"num": 25, "pack": _PACK}})
+
+
+@pytest.mark.parametrize("flag, value", [("--story", "story.md"), ("--form", "corefolder")])
+def test_cli_rejects_conflicts_before_reading_pack(flag, value, monkeypatch, capsys):
+    from src.pipeline.image_pipeline import main
+
+    monkeypatch.setattr(sys, "argv", ["image_pipeline", "--from-pack", "missing.yaml", flag, value])
+    with pytest.raises(SystemExit) as err:
+        main()
+    assert err.value.code == 2
+    assert f"--from-pack は {flag} と一緒に使えません" in capsys.readouterr().err
+
+
+def test_mcp_dry_run_receives_joined_pack_scene(monkeypatch):
+    import yaml
+    from src.mcp_server import server
+
+    payload = yaml.safe_dump(_data(scene="場" * 400, prompt_additions="補" * 150), allow_unicode=True)
+    seen = {}
+
+    async def dry_run(**options):
+        seen.update(options)
+        return '{"status": "dry_run"}'
+
+    monkeypatch.setattr(server, "_dry_run", dry_run)
+    asyncio.run(server.mcp.call_tool("numbertales_generate_character", {"params": {"pack": payload, "dry_run": True}}))
+
+    assert seen["scene"] == load_pack(payload, allow_path=False).scene_text()
+    assert seen["nums"] == [25]
+    assert seen["rough_count"] == 3
+    assert seen["images"] == []
