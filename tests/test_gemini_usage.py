@@ -1,6 +1,9 @@
 """Gemini 呼び出しの記録と 1 回の実行あたりの画像の上限（Issue #112）。課金のある API は呼ばない。"""
+import asyncio
+import json
 import sys
 import threading
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -150,3 +153,48 @@ def test_text_client_records_purpose_and_failure(monkeypatch):
     assert [(c["kind"], c["stage"], c["ok"]) for c in summary["calls"]] == [
         ("text", "prompt_refine", True), ("text", "prompt_refine", False)]
     assert summary["totals"]["text_calls"] == 2 and summary["totals"]["total_token_count"] == 7
+    assert summary["calls"][1]["error"] == "ValueError"
+
+
+def test_image_response_without_an_image_is_recorded_as_failed(tmp_path, monkeypatch):
+    monkeypatch.setattr(g, "_extract_generated_image_bytes", lambda response: [])
+    results = []
+    with gemini_usage.run_scope() as usage:
+        g._generate_loop(usage, "stage3_rough", 1, 52, "humanoid", tmp_path,
+                         SimpleNamespace(models=_ImageModels()), _Types, "m", "p", [], 0, [], results, [])
+        call, = usage.calls
+    assert results[0]["status"] == "failed"
+    assert call["ok"] is False and call["error"] == "missing_image"
+    assert call["usage"]["total_token_count"] == 1390
+
+
+def test_natural_parse_is_included_in_cli_and_mcp_run_logs(tmp_path, monkeypatch):
+    from src.mcp_server import server
+    from src.pipeline import image_pipeline, natural_parser
+
+    def parse(text, *, prefer_gemini):
+        assert prefer_gemini
+        gemini_usage.record_text_call("t", "natural_parse", ok=True)
+        return [{"num": 57, "form": "humanoid"}]
+
+    def pipeline(**kwargs):
+        result = image_pipeline.PipelineResult(57, "humanoid", "#Works_NumberTales", str(tmp_path))
+        image_pipeline._save_summary(tmp_path, result, datetime.now())
+        return result
+
+    monkeypatch.setattr(natural_parser, "parse_generation_request", parse)
+    monkeypatch.setattr(image_pipeline, "run_image_pipeline", pipeline)
+    monkeypatch.setattr(sys, "argv", ["image_pipeline", "--natural", "57", "--prefer-gemini-parse"])
+    image_pipeline.main()
+    summary_path = tmp_path / "pipeline_summary.json"
+    cli_usage = json.loads(summary_path.read_text(encoding="utf-8"))["gemini_usage"]
+    assert [call["stage"] for call in cli_usage["calls"]] == ["natural_parse"]
+    assert gemini_usage.current() is None
+
+    monkeypatch.setattr(server, "_run_and_publish", lambda result: {})
+    monkeypatch.setattr(server.MANAGER, "submit", lambda kind, params, job, **kwargs: job())
+    monkeypatch.setattr(server, "_submit_response", json.dumps)
+    params = server.GenerateFromNaturalInput(text="57", prefer_gemini_parse=True)
+    reply = json.loads(asyncio.run(server.numbertales_generate_from_natural(params)))
+    assert reply["gemini_usage"] == cli_usage
+    assert json.loads(summary_path.read_text(encoding="utf-8"))["gemini_usage"] == cli_usage

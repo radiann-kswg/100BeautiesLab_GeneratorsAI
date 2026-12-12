@@ -19,7 +19,7 @@ class _RecordingModels:
         try:
             response = self._models.generate_content(model=model, **kwargs)
         except Exception as err:
-            gemini_usage.record_text_call(model, self._purpose, ok=False, error=f"{type(err).__name__}: {err}")
+            gemini_usage.record_text_call(model, self._purpose, ok=False, error=type(err).__name__)
             raise
         gemini_usage.record_text_call(model, self._purpose, ok=True, response=response)
         return response

@@ -273,6 +273,8 @@ MCP の結果と分割 CLI の `pipeline_state.json` の `stage5` にも同じ�
 | `gemini_usage`     | この実行（CLI は 1 プロセス、MCP は 1 ジョブ。自然文の解析と曖昧な項目の LLM 解決を含む）の Gemini 呼び出し。`calls[]`（`kind`: `image` / `text`、`model`、`stage`: 画像は段階フォルダ名・テキストは用途 `prompt_refine` / `random_scene` / `natural_parse` / `text_review` / `ambiguous_field`、`ok`、`usage`、`error`）、`totals`（呼び出し数・失敗数・画像数・テキスト数・トークン数の合計）、`by_model`（`種類:モデル` ごとの集計）、`image_call_limit`、`image_limit_reached`、`skipped_images`。上限で画像を省いたときは `errors` に枚数を書き、`status` を `partial` にする |
 | `elapsed_seconds`  | パイプライン全体の所要秒数                                                                  |
 
+Gemini の呼び出し記録の `error` には例外の型名、または画像が返らなかった場合の `missing_image` を記録する。付随する情報はモデル名・段階・成否・回数・トークン数に限る。自然文生成の MCP ジョブでは、キャラクターを抽出できずパイプラインを作れなかった場合も、ジョブ結果の `gemini_usage` で解析時の呼び出しを確認できる。
+
 Stage 1 の `stage1_meta.json` にも各キャラクターの `gemini_refinement` を保存する。テキスト加工を省いた実行では `prompt_gemini.txt` にも同じ土台を保存する。
 `refined` は完了した応答の本文を取得できた場合。`fallback_error`（呼び出し失敗）、
 `fallback_incomplete`（出力上限などで打ち切り）、`fallback_empty`（本文なし）、

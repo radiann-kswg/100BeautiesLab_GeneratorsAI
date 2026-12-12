@@ -552,20 +552,19 @@ def _generate_loop(usage, stage_label, count, num, form, output_dir, client, typ
         response, err = _generate_content_with_retry(
             client, types, multimodal_model, prompt_text, ref_parts
         )
+        generated = _extract_generated_image_bytes(response) if err is None and response is not None else []
+        if generated:
+            image_data = generated[0]
         usage.record(
             kind="image", model=multimodal_model, stage=stage_label,
-            ok=err is None and response is not None,
+            ok=image_data is not None,
             usage_metadata=getattr(response, "usage_metadata", None),
-            error=f"{type(err).__name__}: {err}" if err is not None else "",
+            error=type(err).__name__ if err is not None else ("missing_image" if image_data is None else ""),
         )
-        if err is None and response is not None:
-            generated = _extract_generated_image_bytes(response)
-            if generated:
-                image_data = generated[0]
-            else:
-                attempt_errors.append(f"画像 {i + 1} の生成結果が空でした。")
-        else:
+        if err is not None:
             attempt_errors.append(f"画像 {i + 1}: 生成に失敗しました ({err})")
+        elif image_data is None:
+            attempt_errors.append(f"画像 {i + 1} の生成結果が空でした。")
 
         if image_data is None:
             print(f"[WARN] 画像 {i + 1}: 画像データが取得できませんでした。スキップします。")
