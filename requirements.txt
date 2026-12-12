@@ -12,5 +12,6 @@ openai>=1.30.0
 
 # Utilities
 python-dotenv>=1.0.0
+PyYAML>=6.0   # prompt-pack の読み込み (src/pipeline/prompt_pack.py)
 requests>=2.31.0
 Pillow>=10.0.0
