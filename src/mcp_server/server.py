@@ -40,6 +40,7 @@ from mcp.server.fastmcp import FastMCP
 from src.mcp_server import output_sink, state_store
 from src.mcp_server.auth import SimpleOAuthProvider, register_consent_route
 from src.mcp_server.jobs import MANAGER
+from src.pipeline.prompt_pack import SCENE_TEXT_MAX
 from src.utils.dataset import DESIGN_BRIEF_MAX_CHARS, design_brief_scope, resolve_badge, resolve_target
 
 # ── サーバ設定 ──────────────────────────────────────────────────
@@ -159,23 +160,82 @@ class _GenerateInput(_Base):
     )
 
 
+_PACK_TEXT_MAX = 4000
+
+
 class GenerateCharacterInput(_GenerateInput):
     """単体キャラ生成の入力。"""
 
-    num: Union[int, str] = Field(
-        ...,
-        description="キャラクターのバッジ (DB の Num_Badge, 例: '2B' / '67B')、番号 (正の整数。例: 57 / 333)、特殊ID ('2-alt' 等)、またはキャラ名 (例: 57 / '2B' / 'バイナ')。NumberTales 以外の作品は作品コード付きのバッジ (例: 'SAR-EZ1' / 'SCG-ENE'。work_key は不要)",
+    model_config = ConfigDict(json_schema_extra={"oneOf": [
+        {"required": ["num"], "properties": {"num": {"anyOf": [
+            {"type": "integer"}, {"type": "string", "pattern": r"\S"},
+        ]}}},
+        {"required": ["pack"], "properties": {"pack": {"pattern": r"\S"}}},
+    ]})
+
+    pack: str = Field(
+        default="", max_length=_PACK_TEXT_MAX,
+        description=(
+            "定額のチャットで確定した構図の prompt-pack（YAML の本文。schema: prompt-pack/v1）。渡すと num・form・scene・"
+            "composition・style・background・rough_count を pack から埋める（同じ項目を別に渡すとエラー）。"
+            "images とは併用できない。形式は docs/usage-prompt-pack.md。確定していない案は渡さない"
+        ),
     )
+    rough_count: Optional[int] = Field(
+        default=None, ge=2, le=5,
+        description="Stage 3 のラフの枚数（2〜5。省略時は既定の 5）。確定済みの構図から描くときに減らして節約する",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _apply_pack(cls, data: Any) -> Any:
+        """pack があれば、その中身で num などを埋める。pack と別の指定が重なったら止める。"""
+        if not isinstance(data, dict):
+            return data
+        text = data.get("pack")
+        if not isinstance(text, str) or not text.strip():
+            return data
+        if len(text) > _PACK_TEXT_MAX:
+            raise ValueError(f"pack は {_PACK_TEXT_MAX} 文字までです。")
+        if data.get("images"):
+            raise ValueError("images は pack と一緒に指定できません。")
+        from src.pipeline.prompt_pack import load_pack
+
+        pack = load_pack(text, allow_path=False)
+        filled = dict(data)
+        for key, value in pack.generate_kwargs().items():
+            if value in (None, ""):
+                continue
+            given = filled.get(key)
+            if isinstance(given, str):
+                given = given.strip()
+            if given not in (None, ""):
+                raise ValueError(f"{key} は pack に書いてあります。pack と一緒に渡さないでください。")
+            filled[key] = value
+        return filled
+
+    num: Optional[Union[int, str]] = Field(
+        default=None,
+        description="キャラクターのバッジ (DB の Num_Badge, 例: '2B' / '67B')、番号 (正の整数。例: 57 / 333)、特殊ID ('2-alt' 等)、またはキャラ名 (例: 57 / '2B' / 'バイナ')。NumberTales 以外の作品は作品コード付きのバッジ (例: 'SAR-EZ1' / 'SCG-ENE'。work_key は不要)。必須。ただし pack を渡すときは省く",
+    )
+
+    @model_validator(mode="after")
+    def _require_num(self) -> "GenerateCharacterInput":
+        if self.num in (None, ""):
+            raise ValueError("num（キャラクター）か pack のどちらかを指定してください。")
+        return self
 
     @field_validator("num")
     @classmethod
-    def _validate_num(cls, v: Union[int, str]) -> Union[int, str]:
+    def _validate_num(cls, v: Optional[Union[int, str]]) -> Optional[Union[int, str]]:
+        if v is None:
+            return v
         v = resolve_badge(v)
         if isinstance(v, int) and v < 1:
             raise ValueError(f"整数 num は 1 以上で指定してください: {v}")
         return v
     form: Form = Field(default=Form.COREFOLDER, description="形態 (corefolder / humanoid)")
-    scene: str = Field(default="", description="シーン・ポーズ説明。空ならランダム自動生成 (例: '図書館で本を読んでいるシーン')", max_length=600)
+    scene: str = Field(default="", description="シーン・ポーズ説明。空ならランダム自動生成 (例: '図書館で本を読んでいるシーン')", max_length=SCENE_TEXT_MAX)
     style: str = Field(default="", description="作風ヒント (例: 'watercolor')", max_length=200)
     composition: str = Field(default="", description="構図ヒント (例: 'bust shot')", max_length=200)
     background: str = Field(default="", description="背景ヒント", max_length=200)
@@ -628,6 +688,8 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
             - rough_provider (RoughProvider): 'gemini'(既定) | 'sdxl-guide'(SDXLアタリをGemini構図参照に使う・GCE VM課金)
             - work_key (str): 作品キー
             - design_brief (str): 作者指定の設計メモ（この実行だけ。DB に保存しない）
+            - pack (str): 確定済みの構図の prompt-pack（YAML）。num などを pack から埋める
+            - rough_count (int): Stage 3 のラフの枚数（2〜5）
 
     Returns:
         str: JSON 文字列。スキーマ::
@@ -645,11 +707,12 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
                 nums=[p.num], forms=[p.form.value], work_key=p.work_key, scene=p.scene, style=p.style,
                 composition=p.composition, background=p.background, costume=p.costume, states=[p.state],
                 field_overrides=p.field_overrides, images=_images(p), skip_canva=p.skip_canva, tripo_check=p.tripo_check,
-                permits=list(p.permits))
+                permits=list(p.permits), rough_count=p.rough_count)
     _job_id = uuid.uuid4().hex[:12]
 
     def _job() -> dict[str, Any]:
         from src.pipeline.image_pipeline import run_image_pipeline
+        from src.pipeline.prompt_pack import load_pack
 
         with _design_brief_scope(p):   # ジョブは別スレッドで動くので、そのスレッドの中で有効にする
             result = run_image_pipeline(
@@ -669,6 +732,8 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
                 stage_callback=_make_stage_callback(_job_id),
                 reference_confirmation=lambda warning: MANAGER.confirm_reference(_job_id, warning),
                 images=_images(p),
+                rough_count=p.rough_count,
+                prompt_pack=load_pack(p.pack, allow_path=False).meta() if p.pack else None,
             )
         return _run_and_publish(result)
 

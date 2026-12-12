@@ -209,12 +209,42 @@ def collect_design_reference(
     return design
 
 
+def _is_tail_text(text: str) -> bool:
+    return "尾" in text or "tail" in text.lower()
+
+
+def tail_block(design: dict) -> str:
+    """尾の要点を独立した項目にする（#63）。DB 原典の注記と、部位図・設定画の観察で尾に触れた行。
+
+    観察は JSON の中にも入っているが、清書では束の形と先端の色が崩れた（333、2026-12-10）。SC は観察で背面視を
+    正しく読めていたので、尾の観察を項目として残す。どちらも無ければ空文字。
+    """
+    points = [str(x) for x in design.get("tail_points") or [] if str(x).strip()]
+    observed = [str(x) for x in design.get("observations") or [] if _is_tail_text(str(x))]
+    unknown = [str(x) for x in design.get("unknowns") or [] if _is_tail_text(str(x))]
+    if not (points or observed):
+        return ""
+    lines = ["[尾の要点]",
+             "束の形・節の形・先端の色を守る。尾の本数・分岐・束ね方は原典どおりとし、原典にない分岐を足さない。"
+             "本数の数え上げで判断せず、形と配色で合わせる。"]
+    if points:
+        lines.append("DB 原典の尾の記述（正典）:")
+        lines += [f"- {item}" for item in points]
+    if observed:
+        lines.append("公式の部位図・設定画の観察で読めた尾（補助。DB 原典と食い違えば DB 原典を採る）:")
+        lines += [f"- {item}" for item in observed]
+    if unknown:
+        lines.append("- 画像から分からなかった点（確定した特徴として描かない）: " + " / ".join(unknown))
+    return "\n".join(lines) + "\n\n"
+
+
 def design_reference_block(design: dict) -> str:
     canonical = design.get("ai_hints") or {}
     form = design.get("form", "corefolder")
     current = generation_ai_hints({"ai_hints": {"common": canonical.get("common") or {},
                                   "forms": {form: canonical.get("form") or {}}}})
-    model_design = {**design, "ai_hints": {"common": current["common"], "form": current["forms"][form]}}
+    model_design = {key: value for key, value in design.items() if key != "tail_points"}
+    model_design["ai_hints"] = {"common": current["common"], "form": current["forms"][form]}
     return (
         "[キャラクターデザイン遵守]\n"
         "AIHints は正典。対象形態の ai_tags を優先した以下の文面を守ること。画像観察は補助情報であり、"
@@ -222,6 +252,7 @@ def design_reference_block(design: dict) -> str:
         "公式画像は個体デザイン、構図ガイド・過去の生成画像は構図だけの参考。"
         "シーンや衣装変更でも不変特徴を変えない。\n"
         + json.dumps(model_design, ensure_ascii=False) + "\n\n"
+        + tail_block(design)
     )
 
 
