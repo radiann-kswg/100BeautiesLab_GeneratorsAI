@@ -93,6 +93,18 @@ _STAGE3_COMP_ROUGH_COUNT = 2   # Stage 3 comp rough: 全体構図ラフ枚数（
 _STAGE5_SYNTH_COUNT = 2        # Stage 5: 合同の完成画像の上限。構図ラフ 1 枚につき 1 枚（_synth_plans を参照）
 
 
+def _rough_count_or_default(rough_count: int | None) -> int:
+    """単体のラフの枚数。None は既定の _ROUGH_COUNT。範囲外は ValueError（課金の前に止める）。"""
+    from src.pipeline.prompt_pack import ROUGH_COUNT_MAX, ROUGH_COUNT_MIN
+
+    if rough_count is None:
+        return _ROUGH_COUNT
+    if isinstance(rough_count, bool) or not isinstance(rough_count, int) \
+            or not ROUGH_COUNT_MIN <= rough_count <= ROUGH_COUNT_MAX:
+        raise ValueError(f"rough_count は {ROUGH_COUNT_MIN}〜{ROUGH_COUNT_MAX} の整数にしてください: {rough_count!r}")
+    return rough_count
+
+
 def _fmt_num(num: int | str | None) -> str:
     """num を 3 桁表示 or そのまま文字列に変換する。
 
@@ -205,6 +217,7 @@ class PipelineResult:
     errors: list[str] = field(default_factory=list)
     elapsed_seconds: float = 0.0
     tripo_review: dict | None = None
+    prompt_pack: dict = field(default_factory=dict)   # 確定済みの構図から実行したときの pack の要約 (src/pipeline/prompt_pack.py)
 
 
 #: 起点の絵があり、場面も修正指示も無いときに Stage 1 へ渡す場面（ランダムな場面で起点を描き変えない）。
@@ -309,6 +322,7 @@ def plan_pipeline(
     tripo_check: bool = True,
     field_overrides: dict[str, str] | None = None,
     permits: "list[str] | None" = None,
+    rough_count: int | None = None,
 ) -> dict:
     """生成せずに、実行される内容（プロンプトの土台と、役割の付いた画像の一覧）を返す。dry_run が使う。
 
@@ -325,6 +339,8 @@ def plan_pipeline(
     from src.utils.iterate import parse_revisions
 
     joint = len(nums) > 1
+    if rough_count is not None and joint:
+        raise ValueError("ラフの枚数の指定 (rough_count) は単体生成だけで使えます。")
     chosen_states = list(states or []) + [""] * len(nums)
     targets = _resolve_cast(nums, form or (forms[0] if forms else "corefolder"), work_key, forms, work_keys)
     primary_work = targets[0].work_key
@@ -446,10 +462,11 @@ def plan_pipeline(
         "characters": characters,
         "input_images": [input_images.describe(image) for image in inputs],
         "joint_input_block": joint_block,
+        "rough_count": None if joint else _rough_count_or_default(rough_count),
         "notes": [
             "base_prompt は Stage 1 の LLM が加工する前の土台です。本番のプロンプトは実行フォルダーの stage1_prompt/ に残ります。",
             "未指定の曖昧フィールドは候補を表示しています。選択が必要な場合は field_overrides で明示してください。",
-            "画像生成の回数の目安: 単体はラフ 5・修正 最大 5・合成 3。合同は 1 体につきラフ 3・修正 最大 3、構図ラフ 2（検査に落ちた分は 1 回ずつ描き直すので最大 4）、合成 最大 2（検査を通った構図ラフ 1 枚につき 1）。",
+            "画像生成の回数の目安: 単体はラフ rough_count 枚（既定 5）・修正 最大でラフと同数・合成 3。合同は 1 体につきラフ 3・修正 最大 3、構図ラフ 2（検査に落ちた分は 1 回ずつ描き直すので最大 4）、合成 最大 2（検査を通った構図ラフ 1 枚につき 1）。",
         ],
     }
 
@@ -713,6 +730,8 @@ def _run_image_pipeline(
     images: "list[dict] | str | None" = None,
     tripo_check: bool = True,
     permits: "list[str] | None" = None,
+    rough_count: int | None = None,
+    prompt_pack: dict | None = None,
 ) -> PipelineResult:
     """画像生成パイプライン全体 (Stage 1→2→3→4→5) を実行する。
 
@@ -744,12 +763,16 @@ def _run_image_pipeline(
     images:          依頼者が渡す入力画像 [{role, path か object_key, note, provenance}]
                      (役割ごとの枚数と渡すステージは src/pipeline/input_images.py)。
                      役割 base の画像は、iterate_from より優先して加筆の起点になる。
+    rough_count:     Stage 3 のラフの枚数 (None で既定の _ROUGH_COUNT)。確定済みの構図 (prompt-pack) から
+                     実行するときに減らす。範囲は src/pipeline/prompt_pack.py の ROUGH_COUNT_MIN〜MAX。
+    prompt_pack:     prompt-pack から実行したときの pack の要約。pipeline_summary.json に残す。
 
     Returns
     -------
     PipelineResult — 全ステージの実行結果
     """
     start_time = datetime.now()
+    rough_total = _rough_count_or_default(rough_count)   # 範囲外は出力フォルダーを作る前に止める
 
     num, form, work_key = resolve_target(num, form, work_key)  # バッジ → Num / 他作品は humanoid
     pipeline_dir = build_run_output_dir(
@@ -764,7 +787,7 @@ def _run_image_pipeline(
 
     result = PipelineResult(
         num=num, form=form, work_key=work_key,
-        pipeline_dir=str(pipeline_dir),
+        pipeline_dir=str(pipeline_dir), prompt_pack=dict(prompt_pack or {}),
     )
     print(f"[Pipeline] correction_mode={correction_mode}")
 
@@ -867,10 +890,10 @@ def _run_image_pipeline(
     # Stage 3: ラフ 5 案生成 (Adobe + Gemini)
     # ──────────────────────────────────────
     stage3_mode = f"i2i ({iterate_from})" if iterate_from else "T2I"
-    print(f"\n[=] Stage 3: ラフ {_ROUGH_COUNT} 案生成 (mode={stage3_mode}, provider={rough_provider})")
+    print(f"\n[=] Stage 3: ラフ {rough_total} 案生成 (mode={stage3_mode}, provider={rough_provider})")
     rough_results = generate_rough_images(
         record, form, prompts=prompts,
-        pipeline_dir=pipeline_dir, count=_ROUGH_COUNT, work_key=work_key,
+        pipeline_dir=pipeline_dir, count=rough_total, work_key=work_key,
         scene=scene, background=background, style=style,
         iterate_from=iterate_from, revisions=revisions,
         rough_provider=rough_provider,
@@ -2121,6 +2144,14 @@ def main() -> None:
             "例: 'コアフォルダ姿の25(フィズ)がチョコレートを咥えている絵'"
         ),
     )
+    char_group.add_argument(
+        "--from-pack", dest="from_pack", metavar="FILE",
+        help=(
+            "定額のチャットで確定した構図の prompt-pack (YAML) から単体生成する (Issue #112)。\n"
+            "キャラクター・形態・場面・構図・ラフの枚数を pack から読む。形式は docs/usage-prompt-pack.md。\n"
+            "例: _ideas/approved/20261212_25-library.yaml"
+        ),
+    )
     parser.add_argument(
         "--story",
         metavar="FILE",
@@ -2281,8 +2312,28 @@ def main() -> None:
     # ──── 入力モード別キャラクターパラメータの収集 ────
 
     char_params: list[dict] = []
+    pack = None
 
-    if args.natural or args.story:
+    if args.from_pack:
+        from src.pipeline.prompt_pack import load_pack
+
+        if args.quick or args.iterate_from or args.images:
+            sys.exit("[ERROR] --from-pack は --quick / --iterate-from / --images と一緒に使えません。")
+        try:
+            pack = load_pack(args.from_pack)
+        except ValueError as err:
+            sys.exit(f"[ERROR] {err}")
+        kwargs = pack.generate_kwargs()
+        print(f"[INFO] prompt-pack を読みました: {pack.source} (#{kwargs['num']} {kwargs['form']}, "
+              f"ラフ {kwargs['rough_count'] or _ROUGH_COUNT} 枚)")
+        char_params.append({
+            "state": args.state, "num": _resolve_num_arg(str(kwargs["num"])), "form": kwargs["form"],
+            "scene": kwargs["scene"], "style": kwargs["style"], "composition": kwargs["composition"],
+            "background": kwargs["background"], "costume": args.costume,
+            "field_overrides": dict(field_override), "work_key": args.work,
+        })
+
+    elif args.natural or args.story:
         if args.dry_run or args.images:
             sys.exit("[ERROR] --dry-run と --images は --badge / --nums と一緒に使ってください"
                      "（--natural / --story は対象外です）。")
@@ -2361,7 +2412,7 @@ def main() -> None:
         })
 
     else:
-        parser.error("--num / --nums / --natural / --story のいずれかを指定してください。")
+        parser.error("--num / --nums / --natural / --story / --from-pack のいずれかを指定してください。")
 
     if args.design_brief:
         if len(char_params) != 1:
@@ -2395,7 +2446,7 @@ def main() -> None:
                 states=[cp.get("state", args.state) for cp in char_params],
                 iterate_from=args.iterate_from, revisions=args.revisions, images=args.images, out_dir=args.out,
                 quick=args.quick, skip_canva=args.skip_canva, tripo_check=args.tripo_check, field_overrides=first.get("field_overrides") or field_override,
-                permits=args.permit,
+                permits=args.permit, rough_count=pack.rough_count if pack else None,
             )
         except ValueError as err:
             print(f"[ERROR] {err}")
@@ -2446,6 +2497,8 @@ def main() -> None:
             rough_provider=args.rough_provider,
             images=args.images,
             permits=args.permit,
+            rough_count=pack.rough_count if pack else None,
+            prompt_pack=pack.meta() if pack else None,
         )
         print(f"\n[完了] ステータス: {result.status}")
         if result.scene_used:

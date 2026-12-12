@@ -123,6 +123,7 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 
 - **百花繚乱研究所の作画・改稿**は [`100btys-lab-imagegen`](.agents/skills/100btys-lab-imagegen/SKILL.md) を読み、提供された MCP ツールまたはローカルのランチャーで実行する。CLI の例は [生成ガイド](docs/usage-generation.md)、i2i と入力画像は [改稿ガイド](docs/usage-iterate.md)、接続・ジョブ・ログは [MCP 運用ガイド](docs/mcp-server.md)、PowerShell の呼び出しは [ランチャー例](docs/agent-config.md#powershell-での確認) を参照する。
 - **生成の事前確認**では、入力画像の出所を1枚ずつ依頼者に確認する。明示バッジ・合同・改稿では `--dry-run`（MCP は `dry_run: true`）の場面、状態・衣装、参照画像、入力画像の役割を共有し、承認後に課金を伴う本実行へ進む。バッチは RUN/SKIP と capability も共有する。自然文・ストーリーの解釈には LLM を使う場合があるため、課金なしの確認には明示バッジと場面指定を使う。
+- **定額のチャットで確定した構図**は prompt-pack（`_ideas/approved/*.yaml`）に起こし、`--from-pack`（MCP は `pack`）で生成する。試行と方向決めはチャット、量産だけを API で行う。チャットで作った画像はパイプラインに入れず、チャットに渡す画像は写っている全員が `ai_training.allowed` のものだけにする。pack に DB の特徴は書かない（[prompt-pack ガイド](docs/usage-prompt-pack.md)）。
 - **生成パイプラインの確認・引き継ぎ**は [Codex での確認手順](docs/agent-config.md#6-codex-で生成パイプラインを確認する) を参照し、実装・CLI・ローカルデータ・既存ログで確かめた範囲と実生成で残る確認を報告する。
 - **形状変化絵（TF）**は ShapeChangerAI の `100btys-lab-tf-imagegen` を使う。実行環境と運用手順は ShapeChangerAI 側で確認する。
 - **3D 化**（完成画像から Tripo Studio で 3D モデル・リグ・モーションを作る）は、[Tripo 連携ガイド](docs/usage-mcp-tripo.md) の手順と素材の条件に従う。キャラクターを渡すのは有料プランのアカウントだけ。

@@ -54,6 +54,7 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 | `--nums` | — | 複数キャラクター番号 カンマ区切り (例: `25,52`) — **2 件以上で全員を 1 枚に合同生成** |
 | `--natural TEXT` | — | 自然文からパラメータを LLM 抽出 |
 | `--story FILE` | — | テキストファイルから LLM 抽出 |
+| `--from-pack FILE` | — | 定額のチャットで確定した構図の prompt-pack (YAML) から単体生成。ラフの枚数も pack で減らせる。[usage-prompt-pack.md](usage-prompt-pack.md) |
 | `--form` | corefolder | 形態 (`--natural` 時は LLM 判定を優先) |
 | `--scene` | `""` | シーン説明。**省略時は Stage 1 でキャラクターに合ったシーンを自動生成** |
 | `--style` / `--composition` / `--background` | `""` | 作風・構図・背景ヒント |

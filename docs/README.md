@@ -17,6 +17,7 @@
 | [`usage-generation.md`](usage-generation.md) | `src.gemini` / `src.openai` / `src.adobe` / `src.canva` / `src.batch_generate` の基本コマンドとフラグ |
 | [`usage-mcp-canva-adobe.md`](usage-mcp-canva-adobe.md) | Claude(Cowork) 経由で接続済み Adobe / Canva MCP を使う対話的ワークフロー、Canva 接続手順 |
 | [`usage-mcp-tripo.md`](usage-mcp-tripo.md) | Claude(Cowork) 経由の Tripo Studio で完成画像を 3D にする手順（両リポジトリ共通の正本）、渡してよい素材、出力と記録 |
+| [`usage-prompt-pack.md`](usage-prompt-pack.md) | 定額のチャットで確定した構図を `--from-pack`（MCP は `pack`）で生成する受け渡し形式。ラフの枚数を減らして節約する |
 | [`usage-iterate.md`](usage-iterate.md)       | `--iterate-from` / `--revisions` による i2i (前回画像をベースに改稿) のワークフロー         |
 | [`usage-roleplay.md`](usage-roleplay.md)     | `src.roleplay.export` — 上流生成済みロールプレイプロンプトのゲート付き消費 (漏洩ガード)      |
 | [`output-and-logs.md`](output-and-logs.md)   | `output/` の3階層レイアウト、`prompt.txt` / `run_meta.json` / `notes.md` の役割と書式       |
