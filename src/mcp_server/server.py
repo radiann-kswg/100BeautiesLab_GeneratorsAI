@@ -849,7 +849,15 @@ async def numbertales_generate_from_natural(params: GenerateFromNaturalInput) ->
             run_image_pipeline,
         )
         from src.pipeline.natural_parser import parse_generation_request
+        from src.utils import gemini_usage
 
+        # 自然文の解析もこのジョブの Gemini 呼び出しに数える（パイプラインは外側の記録をそのまま使う。#112）
+        with gemini_usage.run_scope() as usage:
+            result = _natural_job(parse_generation_request, run_image_pipeline, run_combined_pipeline)
+            result["gemini_usage"] = usage.summary()
+            return result
+
+    def _natural_job(parse_generation_request, run_image_pipeline, run_combined_pipeline) -> dict[str, Any]:
         char_params = parse_generation_request(p.text, prefer_gemini=p.prefer_gemini_parse)
         if not char_params:
             return {

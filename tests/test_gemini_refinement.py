@@ -24,9 +24,10 @@ from src.utils import gemini_text
         (RuntimeError("400"), None, "fallback_error"),
     ],
 )
-def test_stage1_gemini_response_and_saved_status(monkeypatch, tmp_path, response, finish, expected_status):
+@pytest.mark.parametrize("model", ["gemini-2.5-flash", "gemini-2.5-flash-lite"])
+def test_stage1_gemini_response_and_saved_status(monkeypatch, tmp_path, response, finish, expected_status, model):
     monkeypatch.setenv("GEMINI_API_KEY", "test-only")
-    monkeypatch.setenv("GEMINI_TEXT_MODEL", "gemini-2.5-flash")
+    monkeypatch.setenv("GEMINI_TEXT_MODEL", model)
     constructor = Mock()
     monkeypatch.setattr(gemini_text.genai, "Client", constructor)
     generate = constructor.return_value.models.generate_content
@@ -74,6 +75,7 @@ def test_pipeline_can_skip_gemini_text_without_changing_the_image_prompt(monkeyp
 
 def test_other_developer_instructions_reach_the_beta_client(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "test-only")
+    monkeypatch.delenv("GEMINI_TEXT_MODEL", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     constructor = Mock()
     monkeypatch.setattr(gemini_text.genai, "Client", constructor)
@@ -88,6 +90,8 @@ def test_other_developer_instructions_reach_the_beta_client(monkeypatch):
     generate.return_value.text = '{"value":"A"}'
     assert _llm_pick_candidate_value((("A", "", ""),), "test #48")[:2] == ("A", "llm_gemini")
     assert constructor.call_count == generate.call_count == 4
+    assert all(call.kwargs["model"] == "gemini-2.5-flash-lite" for call in generate.call_args_list)
+    assert generate.call_args_list[2].kwargs["config"].thinking_config.thinking_budget == 0
     assert all(call.kwargs["http_options"].api_version == "v1beta" for call in constructor.call_args_list)
     assert all(call.kwargs["config"].system_instruction for call in generate.call_args_list)
 

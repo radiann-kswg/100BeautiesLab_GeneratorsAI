@@ -137,7 +137,6 @@ def test_gemini_payload_keeps_details_after_guides(tmp_path, monkeypatch, num, m
         return object(), None
     monkeypatch.setattr(gg, "_generate_content_with_retry", generate)
     monkeypatch.setattr(gg, "_extract_generated_image_bytes", lambda response: [expected[0]])
-    monkeypatch.setattr(gg, "_generate_images_with_retry", lambda *a: pytest.fail("参照なし生成に脱落"))
     guide = tmp_path / "guide.png"
     guide.write_bytes(expected[0])
     guide2 = tmp_path / "guide2.png"

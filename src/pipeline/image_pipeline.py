@@ -48,7 +48,7 @@ Copyright © RadianN_kswg — CC BY-NC 4.0
     FIREFLY_CLIENT_SECRET      — Adobe IMS 認証用
     ADOBE_STORAGE_TYPE         — "local" (PIL fallback, デフォルト) / "dropbox" / "s3"
     CANVA_ACCESS_TOKEN         — Canva フィニッシング用 (--skip-canva で不要)
-    GEMINI_TEXT_MODEL          — Gemini テキストモデル (デフォルト: gemini-2.5-flash)
+    GEMINI_TEXT_MODEL          — Gemini テキストモデル (デフォルト: gemini-2.5-flash-lite)
     GPT_MODEL                  — OpenAI テキストモデル (デフォルト: gpt-4o)
 """
 
@@ -73,7 +73,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from src.utils import build_run_output_dir, content_policy, extract_char_name  # noqa: E402
+from src.utils import build_run_output_dir, content_policy, extract_char_name, gemini_usage  # noqa: E402
 from src.pipeline.prompt_refiner import refine_prompt_dual, generate_random_scene  # noqa: E402
 from src.pipeline.tripo_review import DESCRIPTION as TRIPO_DESCRIPTION, check_first_final
 from src.pipeline.db_collector import collect_character_data  # noqa: E402
@@ -189,6 +189,7 @@ class MultiCharPipelineResult:
     elapsed_seconds: float = 0.0
     tripo_review: dict | None = None
     work_keys: list[str] = field(default_factory=list)   # nums / forms と同順
+    gemini_usage: dict = field(default_factory=dict)   # この実行の Gemini 呼び出しの記録と集計 (src/utils/gemini_usage.py)
 
 
 @dataclass
@@ -218,6 +219,7 @@ class PipelineResult:
     elapsed_seconds: float = 0.0
     tripo_review: dict | None = None
     prompt_pack: dict = field(default_factory=dict)   # 確定済みの構図から実行したときの pack の要約 (src/pipeline/prompt_pack.py)
+    gemini_usage: dict = field(default_factory=dict)   # この実行の Gemini 呼び出しの記録と集計 (src/utils/gemini_usage.py)
 
 
 #: 起点の絵があり、場面も修正指示も無いときに Stage 1 へ渡す場面（ランダムな場面で起点を描き変えない）。
@@ -561,6 +563,7 @@ def _screen_content(result: Any, records: list[dict], permits: "list[str] | None
     return False
 
 
+@gemini_usage.scoped
 def run_quick_edit(
     num: int | str,
     form: str = "corefolder",
@@ -700,7 +703,7 @@ def run_image_pipeline(*args: Any, state: str = "", **kwargs: Any) -> "PipelineR
     # 指定は、本体が検索に使うのと同じ（作品コード付きのバッジを解決した）番号と作品キーに結び付ける
     num, _, work_key = resolve_target(params["num"], params["form"], params["work_key"])
     with character_selection({(work_key, num): {"state": state, "costume": params["costume"]}}), \
-            content_policy.permits_scope(params.get("permits")):
+            content_policy.permits_scope(params.get("permits")), gemini_usage.run_scope():
         if params["costume"] in costume_names(num, work_key):
             params["costume"] = ""      # DB にある衣装は部位別仕様で描く。自由な衣装差分として LLM へ渡さない
         note = ((find_character(num, work_key) or {}).get("_selection") or {}).get("state_note")
@@ -1420,7 +1423,8 @@ def run_combined_pipeline(*args: Any, states: "list[str] | None" = None, **kwarg
     chosen += [""] * (len(cast) - len(chosen))
     selection = {(target.work_key, target.num): {"state": state, "costume": params["costume"]}
                  for target, state in zip(cast, chosen)}
-    with character_selection(selection), content_policy.permits_scope(params.get("permits")):
+    with character_selection(selection), content_policy.permits_scope(params.get("permits")), \
+            gemini_usage.run_scope():
         if any(params["costume"] in costume_names(target.num, target.work_key) for target in cast):
             params["costume"] = ""      # DB にある衣装は部位別仕様で描く。自由な衣装差分として LLM へ渡さない
         return _run_combined_pipeline(*bound.args, **bound.kwargs)
@@ -1999,6 +2003,16 @@ def _save_summary(
             review["status"] != "reviewed" or review["assessment"] == "mismatch"
         ):
             result.status = "partial"
+    usage = gemini_usage.current()
+    if usage is not None:
+        result.gemini_usage = usage.summary()
+        skipped = result.gemini_usage["skipped_images"]
+        note = (f"Gemini の画像呼び出しが 1 回の実行の上限（{usage.image_call_limit} 回）に達したため、"
+                f"{skipped} 枚を生成しませんでした。")
+        if skipped and note not in result.errors:
+            result.errors.append(note)
+            if result.status == "ok":
+                result.status = "partial"
     elapsed = (datetime.now() - start_time).total_seconds()
     result.elapsed_seconds = round(elapsed, 1)
     (pipeline_dir / "pipeline_summary.json").write_text(
@@ -2110,6 +2124,7 @@ def _maybe_prompt_ambiguous_fields_interactively(
 _CLI_SCOPES = contextlib.ExitStack()
 
 
+@gemini_usage.scoped
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(

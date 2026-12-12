@@ -90,8 +90,8 @@ def _random_scene_gemini(system: str, user_msg: str) -> str:
     from google.genai import types as genai_types
     from src.utils.gemini_text import text_client
 
-    response = text_client(api_key).models.generate_content(
-        model=os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash"),
+    response = text_client(api_key, "random_scene").models.generate_content(
+        model=os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash-lite"),
         contents=user_msg,
         config=genai_types.GenerateContentConfig(system_instruction=system, max_output_tokens=80),
     )
@@ -226,7 +226,7 @@ def _refine_gemini(
         print("[WARN] GEMINI_API_KEY が未設定です。Gemini プロンプト加工をスキップします。")
         return "", "fallback_missing_key"
 
-    text_model = os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash")
+    text_model = os.environ.get("GEMINI_TEXT_MODEL", "gemini-2.5-flash-lite")
     char_name = extract_char_name(record)
     if base_prompt is None:
         base_prompt = build_gemini_prompt(
@@ -234,7 +234,7 @@ def _refine_gemini(
             background=background, field_overrides=field_overrides,
         )["prompt"]
     try:
-        client = text_client(api_key)
+        client = text_client(api_key, "prompt_refine")
         response = client.models.generate_content(
             model=text_model,
             contents=_user_message(base_prompt, scene, style, composition, background, costume),
@@ -244,7 +244,7 @@ def _refine_gemini(
                 # 長い公式仕様を英訳する枠を確保する。2.5 Flash の思考も同じ枠を消費する。
                 max_output_tokens=2048,
                 thinking_config=(genai_types.ThinkingConfig(thinking_budget=0)
-                                 if text_model == "gemini-2.5-flash" else None),
+                                 if text_model in ("gemini-2.5-flash", "gemini-2.5-flash-lite") else None),
             ),
         )
         if response.candidates and response.candidates[0].finish_reason != genai_types.FinishReason.STOP:
