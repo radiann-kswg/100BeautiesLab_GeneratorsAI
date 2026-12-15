@@ -27,7 +27,7 @@ GitHub Copilot / Claude / GPT Codex のエージェントは **57(イズナ)** �
 |---|---|---|
 | Stage 1 | プロンプト生成・シーン自動生成 | GPT-4o + Gemini Flash |
 | Stage 2 | キャラクター DB・参照画像取得 | manifest.jsonl + creations-db |
-| Stage 3 | ラフ生成（単体 5 枚 / 合同 3 枚×N 人 + 構図ラフ） | Gemini Imagen 4 |
+| Stage 3 | ラフ生成（単体 5 枚 / 合同 3 枚×N 人 + 構図ラフ） | Gemini |
 | Stage 4 | 違反特徴の検出・修正（キャラ別） | OpenAI Vision + Gemini i2i |
 | Stage 5 | 完成画像 3 枚合成 → Canva 仕上げ | Gemini + Canva Connect API |
 
@@ -92,7 +92,7 @@ git submodule update --init --recursive
 │   │   ├── image_pipeline.py    #   5 ステージ画像生成（メイン）
 │   │   ├── stage_cli.py         #   ステージ分割 CLI（時間制約環境向け）
 │   │   └── text_pipeline.py     #   テキスト生成（GPT-4o + Gemini）
-│   ├── gemini/generate.py       # Gemini Imagen 単体
+│   ├── gemini/generate.py       # Gemini 単体
 │   ├── openai/generate.py       # OpenAI DALL-E / gpt-image-1 単体
 │   ├── adobe/                   # Adobe Firefly / Lightroom / Photoshop
 │   ├── canva/generate.py        # Canva Connect API
