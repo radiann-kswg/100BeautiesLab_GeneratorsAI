@@ -7,6 +7,8 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.gemini import generate as g
@@ -198,3 +200,19 @@ def test_natural_parse_is_included_in_cli_and_mcp_run_logs(tmp_path, monkeypatch
     reply = json.loads(asyncio.run(server.numbertales_generate_from_natural(params)))
     assert reply["gemini_usage"] == cli_usage
     assert json.loads(summary_path.read_text(encoding="utf-8"))["gemini_usage"] == cli_usage
+
+
+def test_mcp_job_result_returns_gemini_usage(monkeypatch, tmp_path):
+    """MCP のジョブ結果に gemini_usage が載り、GCS を読まずに集計できる（#112）。"""
+    pytest.importorskip("mcp")
+    from src.mcp_server import server
+
+    monkeypatch.setattr(server.output_sink, "publish", lambda paths, **kw: [])
+    monkeypatch.setattr(server.output_sink, "publish_intermediate", lambda paths, **kw: [])
+    monkeypatch.setattr(server.output_sink, "store_run", lambda run_dir: {})
+    monkeypatch.setattr(server.output_sink, "current_sink", lambda: "local")
+    usage = {"totals": {"calls": 3}, "image_limit_reached": False}
+    summary = server._run_and_publish({"status": "ok", "pipeline_dir": str(tmp_path / "run"),
+                                       "gemini_usage": usage})
+    assert summary["gemini_usage"] == usage
+    assert server._run_and_publish({"status": "ok"})["gemini_usage"] is None

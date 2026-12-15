@@ -539,6 +539,8 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
         "content_screening": rd.get("content_screening"),
         "content_review": rd.get("content_review") or {},
         "stage5_withheld": withheld,
+        # この実行の Gemini 呼び出しの記録（回数・トークン・上限で外した画像。#112）。GCS を読まずに集計できるよう返す
+        "gemini_usage": rd.get("gemini_usage"),
         "image_count": image_count,
         "outputs": outputs,
         "sink": output_sink.current_sink(),
