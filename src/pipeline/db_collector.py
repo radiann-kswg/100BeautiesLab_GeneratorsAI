@@ -49,6 +49,8 @@ def collect_character_data(
     pipeline_dir: Path,
     work_key: str = "#Works_NumberTales",
     reference_confirmation: Callable[[dict], bool | None] | None = None,
+    *,
+    observation_cache_dir: Path | None = None,
 ) -> dict | None:
     """Stage 2: キャラクターを選定し DB から原典画像・特徴を取得する。
 
@@ -89,6 +91,7 @@ def collect_character_data(
 
     spec["design_reference"] = collect_design_reference(
         record, form, references, stage_dir, confirm=reference_confirmation,
+        cache_dir=observation_cache_dir,
     )
     # 尾の要点は観察の保存（run_meta）に含めず、毎回 DB から組む。生成と検査が同じ文面を読む（#63）。
     spec["design_reference"]["tail_points"] = tail_point_lines(record, form)
