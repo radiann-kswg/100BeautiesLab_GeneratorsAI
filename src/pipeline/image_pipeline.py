@@ -322,7 +322,7 @@ def _prepare_inputs(
     return inputs, records, iterate_from
 
 
-def _plan_observation_cache(characters: list[dict], out_dir: str | None) -> dict:
+def _plan_observation_cache(out_dir: str | None) -> dict:
     """dry-run 用: 観察キャッシュの置き場と、同じ公式画像の観察が既にあるかの目安（キーは本番で観察の指示文から作る）。"""
     cache = observation_cache_dir(out_dir)
     entries = len(list(cache.glob("*.json"))) if cache.is_dir() else 0
@@ -500,7 +500,7 @@ def plan_pipeline(
         "joint_input_block": joint_block,
         "rough_count": None if joint else _rough_count_or_default(rough_count),
         "final_count": final_total,
-        "observation_cache": _plan_observation_cache(characters, out_dir) if observation_cache else None,
+        "observation_cache": _plan_observation_cache(out_dir) if observation_cache else None,
         "notes": [
             "base_prompt は Stage 1 の LLM が加工する前の土台です。本番のプロンプトは実行フォルダーの stage1_prompt/ に残ります。",
             "未指定の曖昧フィールドは候補を表示しています。選択が必要な場合は field_overrides で明示してください。",

@@ -252,7 +252,8 @@ def test_mcp_decision_schema_and_log_routing():
 def _cached_observe(calls):
     def observe(prompt, refs):
         calls.append(prompt)
-        return {"observations": ["耳は上部"], "unknowns": [], "conflicts": [], "sources": ["official.png"]}
+        return {"observations": ["耳は上部"], "unknowns": [], "conflicts": [],
+                "sources": refs.get("local_paths") or refs.get("urls") or ["official.png"]}
     return observe
 
 
@@ -261,13 +262,17 @@ def test_observation_cache_is_reused_across_runs(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(dr, "_observe", _cached_observe(calls))
     cache = tmp_path / "cache"
-    first = dr.collect_design_reference(record(), "corefolder", {}, tmp_path / "run1", cache_dir=cache)
-    second = dr.collect_design_reference(record(), "corefolder", {}, tmp_path / "run2", cache_dir=cache)
+    monkeypatch.setattr(dr, "_official_settings", lambda refs, *_: refs)
+    image = tmp_path / "official.png"
+    image.write_bytes(b"v1")
+    refs = {"local_paths": [str(image)], "urls": []}
+    first = dr.collect_design_reference(record(), "corefolder", refs, tmp_path / "run1", cache_dir=cache)
+    second = dr.collect_design_reference(record(), "corefolder", refs, tmp_path / "run2", cache_dir=cache)
     assert first == second and len(calls) == 1
     meta = json.loads((tmp_path / "run2" / "design_reference" / "run_meta.json").read_text("utf-8"))
     assert meta["status"] == "ok" and meta["observation_cache"]["hit"] is True
     # 同じ実行の再開は、キャッシュではなくその実行の保存を使う
-    assert dr.collect_design_reference(record(), "corefolder", {}, tmp_path / "run2", cache_dir=cache) == first
+    assert dr.collect_design_reference(record(), "corefolder", refs, tmp_path / "run2", cache_dir=cache) == first
     assert len(calls) == 1
 
 
@@ -312,3 +317,31 @@ def test_fallback_without_observation_is_not_cached(tmp_path, monkeypatch):
                                          confirm=lambda warning: True, cache_dir=cache)
     assert design.get("fallback") is True
     assert not cache.exists() or not any(cache.glob("*.json"))
+
+
+@pytest.mark.parametrize("bad_cache", [[], {"design_reference": {"observations": []}}])
+def test_invalid_observation_cache_is_a_miss(tmp_path, monkeypatch, bad_cache):
+    calls = []
+    monkeypatch.setattr(dr, "_observe", _cached_observe(calls))
+    monkeypatch.setattr(dr, "_official_settings", lambda refs, *_: refs)
+    cache = tmp_path / "cache"
+    image = tmp_path / "official.png"
+    image.write_bytes(b"v1")
+    refs = {"local_paths": [str(image)], "urls": []}
+    dr.collect_design_reference(record(), "corefolder", refs, tmp_path / "a", cache_dir=cache)
+    (entry,) = cache.glob("*.json")
+    saved = json.loads(entry.read_text(encoding="utf-8"))
+    entry.write_text(json.dumps(saved | bad_cache if isinstance(bad_cache, dict) else bad_cache), encoding="utf-8")
+    dr.collect_design_reference(record(), "corefolder", refs, tmp_path / "b", cache_dir=cache)
+    assert len(calls) == 2
+
+
+def test_url_only_observations_are_never_cached(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(dr, "_observe", _cached_observe(calls))
+    monkeypatch.setattr(dr, "_official_settings", lambda refs, *_: refs)
+    refs = {"local_paths": [], "urls": ["https://database.numbertales-radiann.net/data/official.png"]}
+    cache = tmp_path / "cache"
+    for run in ("a", "b"):
+        dr.collect_design_reference(record(), "corefolder", refs, tmp_path / run, cache_dir=cache)
+    assert len(calls) == 2 and not cache.exists()
