@@ -148,7 +148,15 @@ def review_images(
     renders: list[Path | None] | None = None,
     scene: str = "",
     markup: Path | None = None,
+    inspected: dict[str, tuple[FinalReview, dict]] | None = None,
+    max_attempts: int | None = None,
 ) -> list[Path]:
+    """清書を検査し、指摘があれば 1 枚につき描き直しと部分修正を 1 回ずつまで試す。
+
+    ``inspected`` は {run_key: (検査結果, 検査の記録)}。3 段の経路 (#119) は候補を選ぶために検査済みなので、
+    同じ画像をもう一度検査しない。``max_attempts`` は 1 枚あたりの修正の回数の上限（省略で上限なし）。
+    3 段は 1 回だけにする（指摘が残れば manual_fix へ退避する）。
+    """
     def key(path):
         return run_key(path, run_dir)
 
@@ -162,8 +170,9 @@ def review_images(
     redraw_rejected = any(entry["method"] == "redraw" and not entry["accepted"] and "skipped" not in entry
                           for entry in log.get("stage5_retries", []))
     for original in images:
-        report, inspection = _inspect(original, members, renders, scene, markup)
+        report, inspection = (inspected or {}).get(key(original)) or _inspect(original, members, renders, scene, markup)
         kept = original
+        attempts = 0
         log.setdefault("stage5_inspection", {})[key(original)] = inspection
         # 左右の反転だけなら部分修正。ほかの指摘もあれば描き直し、残った左右の反転を採用中の清書から部分修正する。
         # 描き直しだけで終えると、ほかの指摘と一緒に出た左右の反転が残り続けた（2026-12-02 の 25 の番号）
@@ -185,6 +194,10 @@ def review_images(
             if method == "redraw" and redraw_rejected:
                 entry["skipped"] = "この実行で先の描き直しが採用されなかったため、描き直しを省略"
                 continue
+            if max_attempts is not None and attempts >= max_attempts:
+                entry["skipped"] = f"修正は {max_attempts} 回までのため省略"
+                continue
+            attempts += 1
             rules = laterality.EDIT if method == "side_edit" else (
                 "指摘された問題を直し、作画指定を守って清書し直してください。"
                 "元画像の構図と、指摘されていないキャラクターの特徴を維持してください。"

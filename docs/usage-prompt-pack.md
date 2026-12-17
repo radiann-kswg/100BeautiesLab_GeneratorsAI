@@ -33,6 +33,8 @@ run:
   rough_count: 3              # Stage 3 のラフの枚数（2〜5。省略すると 5）
   final_count: 1              # 完成画像の枚数（1〜3。省略すると 3）
   observation_cache: true     # 公式画の観察を実行をまたいで使い回す（省略すると使わない）
+  route: five_stage           # 生成の経路（five_stage か three_stage。省略すると five_stage）
+  candidate_count: 3          # 3 段の清書の候補の枚数（2〜3。three_stage のときだけ。省略すると 3）
 notes: "Gemini 試行 2026-12-12 の 1 枚目"
 ```
 
@@ -43,6 +45,16 @@ notes: "Gemini 試行 2026-12-12 の 1 枚目"
 - `rough_count` の下限が 2 なのは、Stage 5 の合成がラフを 2 枚まで添付するためです。
 - `final_count` と `observation_cache` は、3 段生成との比較（Issue #119）で 5 段側の条件をそろえるための設定です。比較では納品枚数を 1 枚にそろえ、対にする 2 回の実行で同じ観察結果を使います。
 - `observation_cache: true` のとき、Stage 2 の公式画の観察（OpenAI Vision）を出力ベースの `_cache/design_reference/<キー>.json` に残し、次の実行で使い回します。キーは観察の指示文（AIHints の生成用文面・部位仕様・観察する状態）、正典の AIHints、形態、番号、観察に渡す公式画像それぞれの中身の SHA-256、観察モデル（`GPT_MODEL`）から作るので、どれかが変われば観察し直します。残すのは観察に成功した結果だけで、観察なしで続行を承認した結果は残しません。観察し直したいときはキャッシュのファイルを消してください。
+
+### 3 段の経路（`route: three_stage`, Issue #119）
+
+5 段（ラフ → 修正 → 清書）と比べるための経路です。既定は 5 段のままで、pack に `route: three_stage` を書いたときだけ通ります。
+
+1. 準備: DB から決まるプロンプト（OpenAI のプロンプト加工を省く。曖昧フィールドの解決は 5 段と同じ）と、公式画の観察（観察キャッシュを必ず使う）
+2. 候補: Gemini で清書を `candidate_count` 枚。ラフと Stage 4 の修正を経ません
+3. 選択と修正: 候補を清書と同じ検査にかけ、出せる → 検査済み → 重い指摘（体数・重複・取り違え・蛇足・禁止事項）が少ない → 指摘が少ない、の順で 1 枚を選びます。指摘があれば 1 回だけ直し（部分修正か描き直し）、指摘が残れば `manual_fix/` に退避して Canva に回しません（`status: manual_fix`）。禁止事項が残れば出しません
+
+受け付けるのは pack からの単体・人型（`form: humanoid`）・完成画像 1 枚だけです。コアフォルダ・合同・起点の絵や入力画像・修正指示・自由な衣装・`final_count` が 2 以上のときは、5 段へ振り替えずに止めます（比べる組が崩れないように）。
 
 ## 3. 実行
 
@@ -61,3 +73,21 @@ python -m src.pipeline.image_pipeline --from-pack _ideas/approved/20261212_25-li
 ## 4. 記録
 
 本実行の `pipeline_summary.json` の `prompt_pack` に、pack の出所（ファイルのパスか `inline`）・`approved_by`・`tested_in`・`notes`・`rough_count`・`final_count`・`observation_cache` が残ります。dry-run の結果にも `rough_count`・`final_count` と、観察キャッシュの置き場・件数が出ます。観察キャッシュを使ったかどうかは、実行フォルダーの `stage2_db/design_reference/run_meta.json` の `observation_cache`（`hit` が true なら使い回し）に残ります。
+
+`pipeline_summary.json` には、どちらの経路でも `route`、Gemini の呼び出しの記録 `gemini_usage`、OpenAI の呼び出しの記録 `openai_usage`（文章・観察・画像の回数とトークン数）が残ります。3 段では `three_stage` に、候補ごとの検査結果と順位・選んだ候補と理由・修正の記録・観察キャッシュの命中・結果（`adopted` / `manual_fix` / `withheld` / `failed`）・段階ごとの所要時間が残ります。MCP のジョブ結果にも同じ項目が出ます。
+
+### 3 段と 5 段の比較の集計
+
+同じ pack を 5 段と 3 段で 1 回ずつ実行した「組」の採否を、次の CSV に書きます（採否は手直しなしで 1 枚を採用したら 1）。
+
+```csv
+pair,five_run,three_run,five_adopted,three_adopted
+1,output/20261218/..._pipeline_humanoid_num057,output/20261218/..._pipeline_humanoid_num057,1,0
+```
+
+```powershell
+python scripts/route_compare.py pairs.csv          # 表で出す（課金なし）
+python scripts/route_compare.py pairs.csv --json   # JSON で出す
+```
+
+採用率の差（3 段 − 5 段）の Newcombe 法の片側 95% 下限・1 組あたりの Gemini 画像の呼び出しの減り・採用 1 件あたりの費用・3 段で選ばれた候補の順番を出し、30 組に届いたら採用基準（下限 > −20 ポイント、呼び出し 30% 以上減、採用 1 件あたりの費用が下がる）に照らします。10 組・20 組は中間の集計で、打ち切るかは User と決めます。候補の枚数（2 か 3）は、最初の 10 組で 3 枚目が選ばれた割合を見て決めます。

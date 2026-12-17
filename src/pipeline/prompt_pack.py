@@ -22,6 +22,8 @@ pack には DB の特徴（耳・尻尾・髪色など）を書かない。チ�
       rough_count: 3              # ラフの枚数（2〜5。省略時はパイプラインの既定 5）
       final_count: 1              # 完成画像の枚数（1〜3。省略時は既定 3。3段との比較では 1 にそろえる, #119）
       observation_cache: true     # 公式画の観察を実行をまたいで使い回す（省略時は使わない, #119）
+      route: five_stage           # 生成の経路（five_stage か three_stage。省略時は five_stage, #119）
+      candidate_count: 3          # 3段の清書の候補の枚数（2〜3。three_stage のときだけ。省略時は 3）
     notes: "Gemini 試行 2026-12-12 の 1 枚目"
 
 読み込みは :func:`load_pack`（ファイルのパスか YAML の文字列）。:meth:`PromptPack.generate_kwargs` が
@@ -44,7 +46,7 @@ _TEXT_LIMITS = {"scene": 600, "composition": 200, "style": 200, "background": 20
 _KNOWN_KEYS = {"schema", "approved_by", "tested_in", "target", "scene", "composition", "style", "background",
                "prompt_additions", "avoid", "run", "notes", "sc"}
 _TARGET_KEYS = {"num", "form"}
-_RUN_KEYS = {"rough_count", "final_count", "observation_cache"}
+_RUN_KEYS = {"rough_count", "final_count", "observation_cache", "route", "candidate_count"}
 SCENE_TEXT_MAX = 600    # 補足と描かないものを足した場面の文の上限。MCP の scene と同じ（CLI と MCP で同じ pack を使えるように）
 
 
@@ -64,6 +66,8 @@ class PromptPack:
     rough_count: int | None = None
     final_count: int | None = None
     observation_cache: bool = False
+    route: str = "five_stage"
+    candidate_count: int | None = None
     tested_in: str = ""
     notes: str = ""
     source: str = ""
@@ -88,13 +92,15 @@ class PromptPack:
 
     def run_options(self) -> dict[str, Any]:
         """``run_image_pipeline`` に渡す実行の設定（場面などの入力と分けて、MCP の入力欄に混ぜない）。"""
-        return {"final_count": self.final_count, "observation_cache": self.observation_cache}
+        return {"final_count": self.final_count, "observation_cache": self.observation_cache,
+                "route": self.route, "candidate_count": self.candidate_count}
 
     def meta(self) -> dict[str, Any]:
         """実行記録に残す pack の要約。"""
         return {"schema": SCHEMA, "source": self.source, "approved_by": self.approved_by,
                 "tested_in": self.tested_in, "notes": self.notes, "rough_count": self.rough_count,
-                "final_count": self.final_count, "observation_cache": self.observation_cache}
+                "final_count": self.final_count, "observation_cache": self.observation_cache,
+                "route": self.route, "candidate_count": self.candidate_count}
 
 
 def _text(data: dict, key: str) -> str:
@@ -167,14 +173,24 @@ def parse_pack(data: Any, *, source: str = "") -> PromptPack:
     observation_cache = run.get("observation_cache", False)
     if not isinstance(observation_cache, bool):
         raise ValueError(f"prompt-pack の run.observation_cache は true か false にしてください: {observation_cache!r}")
+    route = run.get("route", "five_stage")
+    candidate_count = run.get("candidate_count")
+    if route != "five_stage" or candidate_count is not None:
+        from src.pipeline.three_stage import check_acceptance
+
+        try:    # 3段が受け付けない pack（コアフォルダ・完成画像 2 枚以上など）は読み込みで止める
+            check_acceptance(route=route, form=form, from_pack=True, final_count=final_count,
+                             candidate_count=candidate_count)
+        except ValueError as err:
+            raise ValueError(f"prompt-pack の run: {err}") from err
 
     pack = PromptPack(
         num=num.strip() if isinstance(num, str) else num, form=form, scene=scene, approved_by=approved_by,
         composition=_text(data, "composition"), style=_text(data, "style"), background=_text(data, "background"),
         prompt_additions=_text(data, "prompt_additions"),
         avoid=tuple(item.strip() for item in avoid if item.strip()), rough_count=rough_count,
-        final_count=final_count, observation_cache=observation_cache,
-        tested_in=_text(data, "tested_in"), notes=_text(data, "notes"), source=source, raw=dict(data),
+        final_count=final_count, observation_cache=observation_cache, route=route,
+        candidate_count=candidate_count, tested_in=_text(data, "tested_in"), notes=_text(data, "notes"), source=source, raw=dict(data),
     )
     if len(pack.scene_text()) > SCENE_TEXT_MAX:
         raise ValueError(

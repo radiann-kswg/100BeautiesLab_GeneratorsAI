@@ -73,7 +73,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from src.utils import build_run_output_dir, content_policy, extract_char_name, gemini_usage  # noqa: E402
+from src.utils import build_run_output_dir, content_policy, extract_char_name, gemini_usage, openai_usage  # noqa: E402
 from src.pipeline.prompt_refiner import refine_prompt_dual, generate_random_scene  # noqa: E402
 from src.pipeline.tripo_review import DESCRIPTION as TRIPO_DESCRIPTION, check_first_final
 from src.pipeline.db_collector import collect_character_data  # noqa: E402
@@ -210,6 +210,7 @@ class MultiCharPipelineResult:
     tripo_review: dict | None = None
     work_keys: list[str] = field(default_factory=list)   # nums / forms と同順
     gemini_usage: dict = field(default_factory=dict)   # この実行の Gemini 呼び出しの記録と集計 (src/utils/gemini_usage.py)
+    openai_usage: dict = field(default_factory=dict)   # この実行の OpenAI 呼び出しの記録と集計 (src/utils/openai_usage.py, #119)
 
 
 @dataclass
@@ -239,7 +240,10 @@ class PipelineResult:
     elapsed_seconds: float = 0.0
     tripo_review: dict | None = None
     prompt_pack: dict = field(default_factory=dict)   # 確定済みの構図から実行したときの pack の要約 (src/pipeline/prompt_pack.py)
+    route: str = "five_stage"   # 生成の経路 (src/pipeline/three_stage.py, #119)
+    three_stage: dict = field(default_factory=dict)   # 3段の候補・選択・修正・所要時間の記録
     gemini_usage: dict = field(default_factory=dict)   # この実行の Gemini 呼び出しの記録と集計 (src/utils/gemini_usage.py)
+    openai_usage: dict = field(default_factory=dict)   # この実行の OpenAI 呼び出しの記録と集計 (src/utils/openai_usage.py, #119)
 
 
 #: 起点の絵があり、場面も修正指示も無いときに Stage 1 へ渡す場面（ランダムな場面で起点を描き変えない）。
@@ -356,6 +360,8 @@ def plan_pipeline(
     rough_count: int | None = None,
     final_count: int | None = None,
     observation_cache: bool = False,
+    route: str = "five_stage",
+    candidate_count: int | None = None,
 ) -> dict:
     """生成せずに、実行される内容（プロンプトの土台と、役割の付いた画像の一覧）を返す。dry_run が使う。
 
@@ -377,6 +383,20 @@ def plan_pipeline(
     if (final_count is not None or observation_cache) and joint:
         raise ValueError("完成画像の枚数 (final_count) と観察キャッシュ (observation_cache) は単体生成だけで使えます。")
     final_total = None if joint else _final_count_or_default(final_count)
+    three = None
+    if route != "five_stage" or candidate_count is not None:
+        from src.pipeline import three_stage
+
+        # 経路は prompt-pack の run 節からだけ渡る（CLI の --prompt-pack と MCP の pack）
+        first = _resolve_cast(nums, form or (forms[0] if forms else "corefolder"), work_key, forms, work_keys)[0]
+        three = three_stage.check_acceptance(
+            route=route, form="joint" if joint else first.form, from_pack=not joint,
+            iterate_from=iterate_from, images=images, revisions=revisions,
+            costume="" if costume in costume_names(first.num, first.work_key) else costume,
+            final_count=final_count, candidate_count=candidate_count,
+        )
+        if three is not None:
+            final_total, observation_cache = 1, True
     chosen_states = list(states or []) + [""] * len(nums)
     targets = _resolve_cast(nums, form or (forms[0] if forms else "corefolder"), work_key, forms, work_keys)
     primary_work = targets[0].work_key
@@ -488,7 +508,7 @@ def plan_pipeline(
     return {
         "status": "dry_run",
         "message": "生成していません。内容を利用者に示し、承認を得てから dry_run なしで呼んでください。",
-        "pipeline": "joint-five-stage" if joint else "five-stage",
+        "pipeline": "joint-five-stage" if joint else "three-stage" if three else "five-stage",
         "canva_finishing": not skip_canva,
         "tripo_review": TRIPO_DESCRIPTION if tripo_check else None,
         "work_key": primary_work,
@@ -501,9 +521,11 @@ def plan_pipeline(
         "rough_count": None if joint else _rough_count_or_default(rough_count),
         "final_count": final_total,
         "observation_cache": _plan_observation_cache(characters, out_dir) if observation_cache else None,
+        "three_stage": three_stage.plan(three) if three else None,
         "notes": [
             "base_prompt は Stage 1 の LLM が加工する前の土台です。本番のプロンプトは実行フォルダーの stage1_prompt/ に残ります。",
             "未指定の曖昧フィールドは候補を表示しています。選択が必要な場合は field_overrides で明示してください。",
+            "画像生成の回数の目安は three_stage.expected_calls を見てください（3 段の経路）。" if three else
             "画像生成の回数の目安: 単体はラフ rough_count 枚（既定 5）・修正 最大でラフと同数・合成 3。合同は 1 体につきラフ 3・修正 最大 3、構図ラフ 2（検査に落ちた分は 1 回ずつ描き直すので最大 4）、合成 最大 2（検査を通った構図ラフ 1 枚につき 1）。",
         ],
     }
@@ -739,7 +761,7 @@ def run_image_pipeline(*args: Any, state: str = "", **kwargs: Any) -> "PipelineR
     # 指定は、本体が検索に使うのと同じ（作品コード付きのバッジを解決した）番号と作品キーに結び付ける
     num, _, work_key = resolve_target(params["num"], params["form"], params["work_key"])
     with character_selection({(work_key, num): {"state": state, "costume": params["costume"]}}), \
-            content_policy.permits_scope(params.get("permits")), gemini_usage.run_scope():
+            content_policy.permits_scope(params.get("permits")), gemini_usage.run_scope(), openai_usage.run_scope():
         if params["costume"] in costume_names(num, work_key):
             params["costume"] = ""      # DB にある衣装は部位別仕様で描く。自由な衣装差分として LLM へ渡さない
         note = ((find_character(num, work_key) or {}).get("_selection") or {}).get("state_note")
@@ -773,6 +795,8 @@ def _run_image_pipeline(
     prompt_pack: dict | None = None,
     final_count: int | None = None,
     observation_cache: bool = False,
+    route: str = "five_stage",
+    candidate_count: int | None = None,
 ) -> PipelineResult:
     """画像生成パイプライン全体 (Stage 1→2→3→4→5) を実行する。
 
@@ -809,6 +833,9 @@ def _run_image_pipeline(
     prompt_pack:     prompt-pack から実行したときの pack の要約。pipeline_summary.json に残す。
     final_count:     完成画像の枚数 (None で既定の 3)。3 段との比較 (#119) では 1 にそろえる。
     observation_cache: True なら公式画の観察を実行をまたいで使い回す (出力ベースの _cache/design_reference)。
+    route:           生成の経路。"five_stage"（既定）か "three_stage"（src/pipeline/three_stage.py, #119）。
+                     3段は prompt-pack からの単体・人型・完成画像 1 枚だけを受け付け、観察キャッシュを必ず使う。
+    candidate_count: 3段の清書の候補の枚数 (2〜3。None で 3)。
 
     Returns
     -------
@@ -819,6 +846,13 @@ def _run_image_pipeline(
     final_total = _final_count_or_default(final_count)
 
     num, form, work_key = resolve_target(num, form, work_key)  # バッジ → Num / 他作品は humanoid
+    from src.pipeline import three_stage
+    candidates = three_stage.check_acceptance(      # 受け付けない指定は 5 段へ振り替えずに止める
+        route=route, form=form, from_pack=bool(prompt_pack), iterate_from=iterate_from, images=images,
+        revisions=revisions, costume=costume, final_count=final_count, candidate_count=candidate_count,
+    )
+    if candidates is not None:
+        final_total, observation_cache = 1, True
     pipeline_dir = build_run_output_dir(
         provider="pipeline",
         num=num,
@@ -831,7 +865,7 @@ def _run_image_pipeline(
 
     result = PipelineResult(
         num=num, form=form, work_key=work_key,
-        pipeline_dir=str(pipeline_dir), prompt_pack=dict(prompt_pack or {}),
+        pipeline_dir=str(pipeline_dir), prompt_pack=dict(prompt_pack or {}), route=route,
     )
     print(f"[Pipeline] correction_mode={correction_mode}")
 
@@ -882,6 +916,14 @@ def _run_image_pipeline(
     if _screen_content(result, [_pre_record], permits, scene=scene, style=style, composition=composition,
                        background=background, costume=costume, revisions=revisions, inputs=inputs,
                        field_overrides=field_overrides):
+        _save_summary(pipeline_dir, result, start_time)
+        return result
+
+    if candidates is not None:
+        _run_three_stage(result, _pre_record, form, work_key, pipeline_dir, out_dir, candidates,
+                         scene=scene, style=style, composition=composition, background=background,
+                         field_overrides=field_overrides, skip_canva=skip_canva, tripo_check=tripo_check,
+                         reference_confirmation=reference_confirmation, stage_callback=stage_callback)
         _save_summary(pipeline_dir, result, start_time)
         return result
 
@@ -1036,6 +1078,72 @@ def _run_image_pipeline(
     )
     _save_summary(pipeline_dir, result, start_time)
     return result
+
+
+def _run_three_stage(
+    result: PipelineResult, pre_record: dict, form: str, work_key: str, pipeline_dir: Path,
+    out_dir: str | None, candidates: int, *, scene: str, style: str, composition: str, background: str,
+    field_overrides: dict[str, str] | None, skip_canva: bool, tripo_check: bool,
+    reference_confirmation: "Callable[[dict], bool | None] | None",
+    stage_callback: "Callable[[str, dict, str], None] | None",
+) -> None:
+    """3段の経路（src/pipeline/three_stage.py）。権利のゲートと内容の事前判定は呼び出し側で済んでいる。"""
+    from src.pipeline import three_stage
+
+    print(f"\n[=] 3段 準備: DB のプロンプト + 公式画の観察 (候補 {candidates} 枚)")
+    prompts = three_stage.deterministic_prompts(
+        pre_record, form, scene=scene, style=style, composition=composition, background=background,
+        field_overrides=field_overrides,
+    )
+    result.scene_used = scene
+    result.stage1_prompts = {k: (v if isinstance(v, str) else f"[{len(v)} items]")
+                             for k, v in prompts.items() if k not in ("ref_urls", "ref_locals")}
+    (pipeline_dir / "stage1_prompt").mkdir(parents=True, exist_ok=True)
+    _save_stage1(pipeline_dir / "stage1_prompt", prompts)
+    char_data = collect_character_data(
+        result.num, form, pipeline_dir, work_key, reference_confirmation,
+        observation_cache_dir=observation_cache_dir(out_dir),
+    )
+    if char_data is None:
+        result.status = "failed"
+        result.errors.append(f"3段 準備: キャラクター #{result.num} のデータ取得に失敗しました。")
+        return
+    record, char_spec = char_data["record"], char_data["spec"]
+    prompts = add_design_reference(prompts, char_spec)
+    result.stage2_summary = {
+        "char_name": char_spec.get("char_name", ""),
+        "ref_url_count": len(char_data["references"]["urls"]),
+        "ref_local_count": len(char_data["references"]["local_paths"]),
+        "violation_feature_count": len(char_spec["violation_features"]),
+    }
+
+    print(f"\n[=] 3段 候補・選択・修正 (清書 {candidates} 枚 → 1 枚)")
+    log: dict = {}
+    finished = three_stage.run(record, form, char_spec=char_spec, prompts=prompts, pipeline_dir=pipeline_dir,
+                               work_key=work_key, scene=scene, skip_canva=skip_canva, candidates=candidates,
+                               log=log)
+    _record_final_review(result, log)
+    result.three_stage = log.get("three_stage", {})
+    result.stage5_paths = {k: [str(p) for p in finished[k]] for k in ("candidates", "canva", "all", "manual_fix")}
+    if stage_callback:
+        try:
+            stage_callback("stage5", result.stage5_paths, str(pipeline_dir))
+        except Exception as cb_err:  # noqa: BLE001
+            print(f"[WARN] stage_callback(stage5) error: {cb_err}")
+    outcome = finished["outcome"]
+    if outcome == "failed":
+        result.errors.append("3段: 清書の候補を 1 枚も生成できませんでした。")
+    elif outcome == "manual_fix":
+        result.errors.append("3段: 修正を 1 回しても指摘が残ったため、manual_fix/ に退避しました（Canva に回していません）。")
+    if tripo_check and finished["all"]:
+        result.tripo_review = check_first_final(finished["all"], pipeline_dir, [(record, form)],
+                                                f"{scene}\n{composition}")
+    result.status = (
+        "manual_fix" if outcome == "manual_fix"
+        else "failed" if outcome == "failed"
+        else "ok" if outcome == "adopted" and not (result.stage5_unverified or result.stage5_withheld)
+        else "partial"
+    )
 
 
 def _build_multi_char_composition_prompt(
@@ -1469,7 +1577,7 @@ def run_combined_pipeline(*args: Any, states: "list[str] | None" = None, **kwarg
     selection = {(target.work_key, target.num): {"state": state, "costume": params["costume"]}
                  for target, state in zip(cast, chosen)}
     with character_selection(selection), content_policy.permits_scope(params.get("permits")), \
-            gemini_usage.run_scope():
+            gemini_usage.run_scope(), openai_usage.run_scope():
         if any(params["costume"] in costume_names(target.num, target.work_key) for target in cast):
             params["costume"] = ""      # DB にある衣装は部位別仕様で描く。自由な衣装差分として LLM へ渡さない
         return _run_combined_pipeline(*bound.args, **bound.kwargs)
@@ -2058,6 +2166,9 @@ def _save_summary(
             result.errors.append(note)
             if result.status == "ok":
                 result.status = "partial"
+    openai_record = openai_usage.current()
+    if openai_record is not None:
+        result.openai_usage = openai_record.summary()
     elapsed = (datetime.now() - start_time).total_seconds()
     result.elapsed_seconds = round(elapsed, 1)
     (pipeline_dir / "pipeline_summary.json").write_text(

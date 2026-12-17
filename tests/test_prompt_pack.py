@@ -40,8 +40,10 @@ def test_pack_maps_to_pipeline_arguments():
     assert kwargs["scene"] == "図書館で本を読んでいる; 補足: 午後のやわらかい自然光; 描かないもの: 文字、背景の人物"
     assert pack.meta() == {"schema": "prompt-pack/v1", "source": "inline", "approved_by": "radiann",
                            "tested_in": "gemini-app", "notes": "Gemini 試行 2026-12-12", "rough_count": 3,
-                           "final_count": None, "observation_cache": False}
-    assert pack.run_options() == {"final_count": None, "observation_cache": False}
+                           "final_count": None, "observation_cache": False, "route": "five_stage",
+                           "candidate_count": None}
+    assert pack.run_options() == {"final_count": None, "observation_cache": False, "route": "five_stage",
+                                  "candidate_count": None}
     assert "final_count" not in kwargs and "observation_cache" not in kwargs   # MCP の入力欄には混ぜない
 
 
@@ -225,7 +227,8 @@ def test_mcp_dry_run_receives_joined_pack_scene(monkeypatch):
 def test_run_section_reads_final_count_and_observation_cache():
     """3 段との比較 (#119) 用: 完成画像の枚数と観察キャッシュを pack の run 節で指定できる。"""
     pack = parse_pack(_data(run={"rough_count": 3, "final_count": 1, "observation_cache": True}))
-    assert pack.run_options() == {"final_count": 1, "observation_cache": True}
+    assert pack.run_options() == {"final_count": 1, "observation_cache": True, "route": "five_stage",
+                                  "candidate_count": None}
     assert pack.meta()["final_count"] == 1 and pack.meta()["observation_cache"] is True
 
 

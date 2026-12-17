@@ -517,8 +517,11 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
 
     # 出力先が手元でなければ、改稿の起点にできるよう、記録と完成画像を GCS にも置く。
     # 記録の完成画像一覧に判定の無い画像が残る実行は、その画像まで GCS に置かれるので保存しない
+    # 3段で修正後も指摘が残った清書 (#119)。内容判定は通っているので、手で直せるよう実行ごと保存する
+    manual_fix = list(s5.get("manual_fix") or [])
     stored_run = (output_sink.store_run(run_dir)
-                  if run_dir and stage5_all and not unjudged and output_sink.current_sink() != "local" else None)
+                  if run_dir and (stage5_all or manual_fix) and not unjudged
+                  and output_sink.current_sink() != "local" else None)
 
     return {
         "status": rd.get("status", "unknown"),
@@ -541,6 +544,10 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
         "stage5_withheld": withheld,
         # この実行の Gemini 呼び出しの記録（回数・トークン・上限で外した画像。#112）。GCS を読まずに集計できるよう返す
         "gemini_usage": rd.get("gemini_usage"),
+        "openai_usage": rd.get("openai_usage"),   # OpenAI の呼び出しの記録（3段と5段の費用の比較, #119）
+        "route": rd.get("route", "five_stage"),
+        "three_stage": rd.get("three_stage") or {},
+        "manual_fix": manual_fix,
         "image_count": image_count,
         "outputs": outputs,
         "sink": output_sink.current_sink(),
@@ -591,7 +598,7 @@ def _images(params: Any) -> list[dict[str, Any]]:
 
 
 def _pack_run_options(pack: str | None) -> dict[str, Any]:
-    """pack の run 節にある実行の設定（完成画像の枚数・観察キャッシュ, #119）。pack が無ければ既定のまま。"""
+    """pack の run 節にある実行の設定（完成画像の枚数・観察キャッシュ・経路・候補の枚数, #119）。無ければ既定のまま。"""
     if not pack:
         return {}
     from src.pipeline.prompt_pack import load_pack
