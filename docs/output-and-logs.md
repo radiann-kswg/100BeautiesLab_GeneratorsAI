@@ -218,6 +218,20 @@ output/{YYYYMMDD}/{ts}_pipeline_{form}_num{NNN}/      # ← 1 実行 = 1 フォ�
 └── pipeline_summary.json  # 全 Stage の結果パスとメタ
 ```
 
+3 段の経路（prompt-pack の `run.route: three_stage`、Issue #119）では、`stage3_rough/` と `stage4_correct/` を作らない。
+
+```text
+output/{YYYYMMDD}/{ts}_pipeline_humanoid_num{NNN}/
+├── stage1_prompt/         # DB から決まる土台（OpenAI のプロンプト加工なし。prompt_openai.txt は空）
+├── stage2_db/             # 観察キャッシュを必ず使う
+├── stage5_final/
+│   ├── candidates/        # 清書の候補 2〜3 枚（子生成はフラット 1 段）
+│   ├── retry/             # 選んだ候補の修正 1 回（部分修正か描き直し）
+│   └── canva/             # 採用した 1 枚の Canva 仕上げ
+├── manual_fix/            # 指摘や品質の未確認が残った、内容判定済みの清書の写し（status: manual_fix）
+└── pipeline_summary.json
+```
+
 ### 合同キャラクター (`--nums`)
 
 作品をまたぐ合同では、実行名の `nums` と人物別の `char_` に作品コードを含める。
@@ -270,6 +284,9 @@ MCP の結果と分割 CLI の `pipeline_state.json` の `stage5` にも同じ�
 | `input_images`     | 依頼者が渡した入力画像の記録 (`role` / `note` / `provenance` / `source` / `bytes` / `width` / `height` / `sha256` / `stages` / `grayscale` / `file`) |
 | `status`           | `"ok"` / `"failed"` / `"partial"`                                                           |
 | `errors`           | 各 Stage のエラー要旨                                                                        |
+| `route` | 生成の経路。`five_stage`（既定）か `three_stage`。2026-12-17 以前のログには無い |
+| `three_stage` | 3 段のときだけ。`candidate_count`、`candidates[]`（`image`・`attempt`（試行順）・`rank`（出せない・検査が未完了・重い指摘の数・指摘の数。小さいほど良い）・`reasons`・`complete`・`content`）、`selected` と `selection_reason`、`fix`（修正 1 回の記録。無ければ `null`）、`kept`（最後に残った清書）、`observation_cache_hit`、`outcome`（`adopted` / `manual_fix` / `withheld` / `failed`）、`seconds`（候補・検査・修正・合計の秒数） |
+| `openai_usage` | この実行の OpenAI 呼び出し（[`src/utils/openai_usage.py`](../src/utils/openai_usage.py)）。`calls[]`（`kind`: `chat` / `responses` / `image_generate` / `image_edit`、`model`、`ok`、`usage`＝トークン数、画像は `images`＝返った枚数、失敗時の `error`＝例外の型名）、`totals`（呼び出し数・失敗数・画像数・テキスト数・トークン数）、`by_model`、`complete`（SDK の呼び出しをすべて記録できたか）、`instrumented`（記録できた呼び出しの種類）。`complete: false` の実行は比較の呼び出し集計から外す。単体と合同のパイプラインで記録し、MCP のジョブ結果にも載る。2026-12-17 以前のログには無い |
 | `gemini_usage`     | この実行（CLI は 1 プロセス、MCP は 1 ジョブ。自然文の解析と曖昧な項目の LLM 解決を含む）の Gemini 呼び出し。`calls[]`（`kind`: `image` / `text`、`model`、`stage`: 画像は段階フォルダ名・テキストは用途 `prompt_refine` / `random_scene` / `natural_parse` / `text_review` / `ambiguous_field`、`ok`、`usage`、`error`）、`totals`（呼び出し数・失敗数・画像数・テキスト数・トークン数の合計）、`by_model`（`種類:モデル` ごとの集計）、`image_call_limit`、`image_limit_reached`、`skipped_images`。上限で画像を省いたときは `errors` に枚数を書き、`status` を `partial` にする |
 | `elapsed_seconds`  | パイプライン全体の所要秒数                                                                  |
 
@@ -308,6 +325,13 @@ MCP の `numbertales_get_run_logs` でも `stages.stage4.unverified` に元ラ�
 `appearance_detail_spec`（対象形態の部位仕様原文）、`ai_tags`（対象形態の現行特徴）、`detail_reference_paths`（Stage 4・合同合成へ渡す部位図）も保存する。
 保存済み `design_reference.ai_hints` は原文を維持し、Stage 3・4 への投入時にも同じ生成用文面へ整える。
 参照候補リストと実添付は異なるため、観察に使われた画像は `design_reference.sources` で確認する。
+
+観察キャッシュ（prompt-pack の `run.observation_cache: true`、Issue #119）を使うと、観察に成功した結果を出力ベースの
+`_cache/design_reference/<キー>.json` に残し、次の実行で使い回す（実行フォルダーの外。`output/` 直下や `--out` の直下）。
+キーは観察の指示文・正典の AIHints・形態・番号・観察に渡す公式画像それぞれの中身の SHA-256・観察モデルから作る。
+`run_meta.json` の `observation_cache` に `key` と `hit`（`true` なら使い回し、`false` なら観察してキャッシュに書いた）を残す。
+キャッシュを使わない実行には `observation_cache` が無い。観察なしで続行を承認した結果（`fallback_approved`）はキャッシュに残さない。
+観察し直したいときは該当するキャッシュのファイルを消す。
 
 状態は `running` → `ok`、または `awaiting_confirmation` → `fallback_approved` / `cancelled`。
 中止済み run は再利用せず新規実行する。同一 run の再開では入力が一致する保存結果を使い、

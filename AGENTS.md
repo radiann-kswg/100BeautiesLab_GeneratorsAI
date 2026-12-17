@@ -158,6 +158,7 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 - Stage 2 の観察を Stage 3 のラフ生成と Stage 4 の検査に渡す。観察失敗時はラフ生成前に停止し、理由を表示して利用者に続行/中止を確認する。
 - 利用者が明示的に続行を選んだ場合だけ、AIHints と既存参照画像へフォールバックする。無回答・期限切れは承認ではない。権利軸の拒否はこの確認で解除できない。
 - 観察・根拠・警告・回答は `stage2_db/design_reference/` の `prompt.txt` / `run_meta.json` / `notes.md` に保存する。合同では各 `char_{NNN}/stage2_db/` 配下。詳細は [docs/output-and-logs.md](docs/output-and-logs.md)、確認手順は [docs/usage-generation.md](docs/usage-generation.md) を参照。
+- 観察キャッシュ（prompt-pack の `run.observation_cache`）を使う実行は、観察に成功した結果を出力ベースの `_cache/design_reference/<キー>.json` に残して使い回し、`run_meta.json` の `observation_cache`（`key`・`hit`）に命中を記録する。キーと消し方は [docs/output-and-logs.md](docs/output-and-logs.md#stage-2-画像観察ログ) を参照。
 
 - Stage 4 の差し戻しは再生成後の検査合格で清書候補に入る。未解決の元ラフは `needs_regen`、検査不能は `unverified` で追跡する（[出力ログ](docs/output-and-logs.md)）。
 - 各実行ディレクトリ配下に必ず次の 3 ファイルを残す（上書き禁止・追記マージのみ）。
@@ -168,6 +169,7 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 - 失敗時もログは必ず残し、成功プロンプトとの差分を後から比較できるようにする。
 - Gemini の呼び出しは 1 回の実行ごとに記録する（[`src/utils/gemini_usage.py`](src/utils/gemini_usage.py)）。パイプライン（CLI は 1 プロセス、MCP は 1 ジョブ）は `pipeline_summary.json` の `gemini_usage` に全呼び出しと集計を、各生成の `run_meta.json` の `gemini_usage` にはその生成の画像呼び出しを残す。`GEMINI_MAX_IMAGE_CALLS_PER_RUN` の上限で省いた画像は `results[].status: "skipped_limit"` とし、パイプラインは `errors` に枚数を書いて `partial` にする（[出力とログ](docs/output-and-logs.md)）。
 
+- OpenAI の呼び出しも 1 回の実行ごとに記録し、`pipeline_summary.json` の `openai_usage` に残す（[`src/utils/openai_usage.py`](src/utils/openai_usage.py)）。3 段の経路（`route: three_stage`）は `stage5_final/candidates/`・`retry/` と、修正 1 回で指摘が残った清書の `manual_fix/` を作り、`pipeline_summary.json` の `route`・`three_stage` に候補・選択・修正・結果を残す（[出力とログ](docs/output-and-logs.md)）。
 - 合同のキャラクター別加工と任意検査の省略理由は [実行ログの仕様](docs/output-and-logs.md) に従って記録する。
 
 ## 画像 MIME チェック

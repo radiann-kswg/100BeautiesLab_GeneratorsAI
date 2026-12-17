@@ -39,7 +39,12 @@ def test_pack_maps_to_pipeline_arguments():
     assert kwargs["composition"] == "斜め前から、上半身"
     assert kwargs["scene"] == "図書館で本を読んでいる; 補足: 午後のやわらかい自然光; 描かないもの: 文字、背景の人物"
     assert pack.meta() == {"schema": "prompt-pack/v1", "source": "inline", "approved_by": "radiann",
-                           "tested_in": "gemini-app", "notes": "Gemini 試行 2026-12-12", "rough_count": 3}
+                           "tested_in": "gemini-app", "notes": "Gemini 試行 2026-12-12", "rough_count": 3,
+                           "final_count": None, "observation_cache": False, "route": "five_stage",
+                           "candidate_count": None}
+    assert pack.run_options() == {"final_count": None, "observation_cache": False, "route": "five_stage",
+                                  "candidate_count": None}
+    assert "final_count" not in kwargs and "observation_cache" not in kwargs   # MCP の入力欄には混ぜない
 
 
 def test_pack_without_extras_keeps_scene_and_default_roughs():
@@ -217,3 +222,72 @@ def test_mcp_dry_run_receives_joined_pack_scene(monkeypatch):
     assert seen["nums"] == [25]
     assert seen["rough_count"] == 3
     assert seen["images"] == []
+
+
+def test_run_section_reads_final_count_and_observation_cache():
+    """3 段との比較 (#119) 用: 完成画像の枚数と観察キャッシュを pack の run 節で指定できる。"""
+    pack = parse_pack(_data(run={"rough_count": 3, "final_count": 1, "observation_cache": True}))
+    assert pack.run_options() == {"final_count": 1, "observation_cache": True, "route": "five_stage",
+                                  "candidate_count": None}
+    assert pack.meta()["final_count"] == 1 and pack.meta()["observation_cache"] is True
+
+
+@pytest.mark.parametrize("run, message", [
+    ({"final_count": 0}, "final_count"),
+    ({"final_count": 4}, "final_count"),
+    ({"final_count": True}, "final_count"),
+    ({"observation_cache": "yes"}, "observation_cache"),
+    ({"final_counts": 1}, "知らない項目"),
+])
+def test_invalid_run_options_are_rejected(run, message):
+    with pytest.raises(ValueError, match=message):
+        parse_pack(_data(run=run))
+
+
+def test_final_count_is_checked_before_any_output(tmp_path):
+    from src.pipeline.image_pipeline import _final_count_or_default, _run_image_pipeline
+
+    assert _final_count_or_default(None) == 3
+    assert _final_count_or_default(1) == 1
+    with pytest.raises(ValueError, match="final_count"):
+        _run_image_pipeline(25, "humanoid", out_dir=str(tmp_path), final_count=5)
+    assert not any(tmp_path.iterdir())
+
+
+def test_final_count_and_observation_cache_reach_their_stages(tmp_path, monkeypatch):
+    """完成画像の枚数が Stage 5 に、観察キャッシュの置き場が Stage 2 に渡る (API は呼ばない)。"""
+    from pathlib import Path
+
+    from src.pipeline import image_pipeline
+    from src.utils import find_character
+
+    if find_character(25, "#Works_NumberTales") is None:
+        pytest.skip("CreationsAI のサブモジュールが無い環境")
+    seen = {}
+
+    def fake_collect(*_args, observation_cache_dir=None, **_kwargs):
+        seen["cache_dir"] = observation_cache_dir
+        return {"record": find_character(25, "#Works_NumberTales"),
+                "spec": {"char_name": "25", "violation_features": []},
+                "references": {"urls": [], "local_paths": []}}
+
+    rough = tmp_path / "rough.png"
+    rough.write_bytes(b"x")
+
+    def fake_final(*_args, count, **_kwargs):
+        seen["count"] = count
+        return {"synth": [], "canva": [], "all": []}
+
+    monkeypatch.setattr(image_pipeline, "_screen_content", lambda *a, **k: False)
+    monkeypatch.setattr(image_pipeline, "refine_prompt_dual", lambda *a, **k: {"openai": "o", "gemini": "g"})
+    monkeypatch.setattr(image_pipeline, "collect_character_data", fake_collect)
+    monkeypatch.setattr(image_pipeline, "add_design_reference", lambda prompts, _spec: prompts)
+    monkeypatch.setattr(image_pipeline, "generate_rough_images", lambda *a, **k: {"all": [rough], "gemini": [rough]})
+    monkeypatch.setattr(image_pipeline, "correct_rough_images", lambda *a, **k: {"all": [rough], "passed": [rough]})
+    monkeypatch.setattr(image_pipeline, "generate_final_images", fake_final)
+    out = tmp_path / "out"
+    image_pipeline._run_image_pipeline(
+        25, "humanoid", out_dir=str(out), scene="図書館で本を読んでいる", skip_canva=True, tripo_check=False,
+        rough_count=3, final_count=1, observation_cache=True)
+    assert seen["count"] == 1
+    assert seen["cache_dir"] == Path(out) / "_cache" / "design_reference"
