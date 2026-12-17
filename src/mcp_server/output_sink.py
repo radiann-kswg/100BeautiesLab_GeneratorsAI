@@ -548,6 +548,23 @@ def run_final_files(summary: dict[str, Any], run_name: str) -> list[PurePosixPat
     return list(dict.fromkeys(rel for rel in relatives if rel is not None))
 
 
+def run_start_files(summary: dict[str, Any], run_name: str) -> list[PurePosixPath]:
+    """改稿の起点にできる画像。完成画像のあとに、内容判定を通過した手動修正用画像（3段の manual_fix/）を並べる。
+
+    完成画像が無く手動修正用画像だけが残った実行も、実行フォルダー名で起点にできるようにする（#121）。
+    """
+    from src.utils import content_policy
+
+    files = run_final_files(summary, run_name)
+    verdicts = summary.get("content_review") or {}
+    for path in (summary.get("stage5_paths") or {}).get("manual_fix") or []:
+        rel = run_relative(str(path), run_name)
+        if (rel is not None and rel.parts[0] == "manual_fix" and rel not in files
+                and content_policy.releasable(verdicts.get(rel.as_posix()))):
+            files.append(rel)
+    return files
+
+
 def store_run(run_dir: str) -> dict[str, Any]:
     """実行の記録・完成画像・内容判定を通過した手動修正用画像・Stage 1 の土台を GCS に置く。
 
@@ -563,14 +580,7 @@ def store_run(run_dir: str) -> dict[str, Any]:
     try:
         bucket = _bucket()
         summary = json.loads(summary_file.read_text(encoding="utf-8"))
-        from src.utils import content_policy
-
-        files = run_final_files(summary, root.name)
-        verdicts = summary.get("content_review") or {}
-        for path in (summary.get("stage5_paths") or {}).get("manual_fix") or []:
-            rel = run_relative(path, root.name)
-            if rel is not None and rel.parts[0] == "manual_fix" and content_policy.releasable(verdicts.get(rel.as_posix())):
-                files.append(rel)
+        files = run_start_files(summary, root.name)
         files.extend(PurePosixPath(rel) for rel in _RUN_EXTRA_FILES)
         for rel in [*files, PurePosixPath(_RUN_SUMMARY)]:      # 記録は、画像がそろってから置く
             local = root.joinpath(*rel.parts)
@@ -598,7 +608,7 @@ def restore_run(run_id: str, output_base: Path | str) -> Path | None:
         return None
     if not isinstance(summary, dict):
         return None
-    finals = run_final_files(summary, name)
+    finals = run_start_files(summary, name)
     if not finals:
         return None
     date = name[:8]

@@ -2282,6 +2282,7 @@ _CLI_SCOPES = contextlib.ExitStack()
 
 
 @gemini_usage.scoped
+@openai_usage.scoped
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(

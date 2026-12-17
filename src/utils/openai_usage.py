@@ -15,7 +15,9 @@ import functools
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator, TypeVar
+
+_F = TypeVar("_F", bound=Callable[..., Any])
 
 #: usage から拾うトークン数の項目（chat は prompt/completion、responses と画像は input/output）。
 _TOKEN_FIELDS = ("prompt_tokens", "completion_tokens", "input_tokens", "output_tokens", "total_tokens")
@@ -138,6 +140,15 @@ def install() -> bool:
                 setattr(owner, method_name, _wrap(method, kind))
             _WRAPPED.add(kind)
         return len(_WRAPPED) == len(_TARGETS)
+
+
+def scoped(fn: _F) -> _F:
+    """関数の実行を :func:`run_scope` で囲むデコレーター（CLI の自然文の解析も実行の記録に入れる）。"""
+    @functools.wraps(fn)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        with run_scope():
+            return fn(*args, **kwargs)
+    return wrapper  # type: ignore[return-value]
 
 
 @contextmanager

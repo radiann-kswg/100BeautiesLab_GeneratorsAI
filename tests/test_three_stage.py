@@ -454,3 +454,66 @@ def test_documented_pack_examples_load():
     block = re.search(r"```yaml\n(schema: prompt-pack/v1.*?)```", doc, re.S)
     assert block, "docs の pack の例が見つからない"
     prompt_pack.parse_pack(__import__("yaml").safe_load(block.group(1)))
+
+
+def test_route_compare_accepts_an_exact_30_percent_reduction(tmp_path):
+    """30 組で 5段 100 回・3段 70 回はちょうど 30% 減。平均どうしの割り算の誤差で落とさない（Copilot のレビュー指摘）。"""
+    compare = _compare()
+    pairs = []
+    for index in range(30):
+        five = compare.read_run(str(_summary(tmp_path, f"five{index}", 4 if index < 10 else 3)), 0.6)
+        three = compare.read_run(str(_summary(tmp_path, f"three{index}", 3 if index < 10 else 2)), 0.4)
+        pairs.append(compare.Pair(str(index), True, True, five, three))
+    report = compare.evaluate(pairs, target=30)
+    assert report.call_reduction == pytest.approx(0.3) and report.noninferior
+    assert report.passed is True
+
+
+def test_manual_fix_only_run_can_be_restored_and_iterated(tmp_path, monkeypatch):
+    """完成画像が無く manual_fix/ だけの 3 段の実行も、実行フォルダー名で改稿の起点に戻せる（Copilot のレビュー指摘）。"""
+    import json
+
+    from src.mcp_server import output_sink
+    from src.utils import iterate
+
+    run = "20261217_120000_pipeline_humanoid_num25"
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+    rel = "manual_fix/num025_humanoid_01.png"
+    withheld = "manual_fix/num025_humanoid_02.png"
+    summary = {"status": "manual_fix",
+               "stage5_paths": {"all": [], "manual_fix": [f"output/{run}/{rel}", f"output/{run}/{withheld}"]},
+               "content_review": {rel: {"status": "clear"}, withheld: {"status": "blocked"}}}
+    store: dict[str, bytes] = {}
+
+    class _Blob:
+        def __init__(self, key):
+            self.key = key
+
+        def upload_from_filename(self, path):
+            store[self.key] = Path(path).read_bytes()
+
+    class _Bucket:
+        def blob(self, key):
+            return _Blob(key)
+
+    local = tmp_path / "local" / run
+    for name in (rel, withheld):
+        (local / name).parent.mkdir(parents=True, exist_ok=True)
+        (local / name).write_bytes(png)
+    (local / "pipeline_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    assert iterate._pipeline_final(local) == local / rel
+
+    monkeypatch.setattr(output_sink, "_bucket", lambda: _Bucket())
+    monkeypatch.delenv("GCS_PREFIX", raising=False)
+    output_sink.store_run(str(local))
+    assert not any(key.endswith(withheld) for key in store)      # 内容判定を通らなかった画像は置かない
+
+    def read_object(key, limit):
+        if key not in store:
+            raise ValueError(key)
+        return store[key]
+
+    monkeypatch.setattr(output_sink, "read_object", read_object)
+    restored = output_sink.restore_run(run, tmp_path / "restored")
+    assert restored is not None and (restored / rel).read_bytes() == png
+    assert iterate._pipeline_final(restored) == restored / rel

@@ -129,7 +129,7 @@ def _locate_run(value: str) -> Path | None:
 
 
 def _pipeline_final(run_dir: Path) -> Path | None:
-    """パイプラインの実行フォルダーの記録から、完成画像の先頭を返す（記録が無い・画像が無いなら None）。"""
+    """パイプラインの実行フォルダーの記録から、完成画像（無ければ内容判定済みの手動修正用画像）の先頭を返す（無いなら None）。"""
     import json
 
     summary_file = run_dir / "pipeline_summary.json"
@@ -143,7 +143,7 @@ def _pipeline_final(run_dir: Path) -> Path | None:
         return None
     if not isinstance(summary, dict):
         return None
-    for rel in output_sink.run_final_files(summary, run_dir.name):
+    for rel in output_sink.run_start_files(summary, run_dir.name):   # 完成画像が無ければ手動修正用画像
         candidate = run_dir.joinpath(*rel.parts)
         if candidate.is_file() and candidate.suffix.lower() in _SUPPORTED_IMAGE_SUFFIXES:
             return candidate

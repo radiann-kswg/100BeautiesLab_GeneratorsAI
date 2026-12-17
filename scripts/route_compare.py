@@ -32,6 +32,7 @@ import json
 import math
 import sys
 from dataclasses import dataclass, field
+from fractions import Fraction
 from pathlib import Path
 
 Z_ONE_SIDED_95 = 1.6448536269514722
@@ -207,9 +208,12 @@ def evaluate(pairs: list[Pair], *, delta: float = DELTA, target: int = TARGET_PA
     counts_complete = len(measured) == n
     if not counts_complete:
         notes.append(f"両経路の画像呼び出しを確認できたのは {len(measured)} / {n} 組。呼び出しと費用はその組だけで集計")
-    calls_five = _mean([p.five.gemini_images + p.five.openai_images for p in measured])
-    calls_three = _mean([p.three.gemini_images + p.three.openai_images for p in measured])
-    reduction = 1 - calls_three / calls_five if calls_five else None
+    total_five = sum(p.five.gemini_images + p.five.openai_images for p in measured)
+    total_three = sum(p.three.gemini_images + p.three.openai_images for p in measured)
+    calls_five = total_five / len(measured) if measured else None
+    calls_three = total_three / len(measured) if measured else None
+    # 平均どうしで割ると、ちょうど 30% 減が 0.2999… になって落ちる。整数の総計で比べる
+    reduction = Fraction(total_five - total_three, total_five) if total_five else None
     adopted_five = sum(p.five_adopted for p in measured)
     adopted_three = sum(p.three_adopted for p in measured)
     costs_recorded = bool(measured) and all(p.five.api_usd is not None and p.three.api_usd is not None for p in measured)
@@ -229,14 +233,14 @@ def evaluate(pairs: list[Pair], *, delta: float = DELTA, target: int = TARGET_PA
     stage = "final" if n >= target else "interim"
     passed = None
     if stage == "final" and counts_complete and costs_recorded:
-        passed = bool(noninferior and reduction is not None and reduction >= CALL_REDUCTION
+        passed = bool(noninferior and reduction is not None and reduction >= Fraction(str(CALL_REDUCTION))
                       and per_five is not None and per_three is not None and per_three < per_five)
     elif stage == "interim" and n in INTERIM_PAIRS:
         notes.append(f"{n} 組の中間集計。打ち切るかどうかは User と相談する")
     return Report(
         pairs=n, table={"both": both, "three_only": three_only, "five_only": five_only, "neither": neither},
         rate_five=(both + five_only) / n, rate_three=(both + three_only) / n, lower_bound=lower, delta=delta,
-        noninferior=noninferior, calls_five=calls_five, calls_three=calls_three, call_reduction=reduction,
+        noninferior=noninferior, calls_five=calls_five, calls_three=calls_three, call_reduction=float(reduction) if reduction is not None else None,
         cost_per_adopted_five=per_five, cost_per_adopted_three=per_three, stage=stage, passed=passed,
         candidate_choice=dict(sorted(choice.items())), notes=notes,
     )
