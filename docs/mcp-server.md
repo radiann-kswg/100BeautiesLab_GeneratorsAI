@@ -73,7 +73,7 @@ job_status(job_id) → {"status": "succeeded", "result": {"outputs": [ {url …}
 
 ### 改稿の起点を GCS に残す
 
-`OUTPUT_SINK` が `local` 以外で `GCS_BUCKET` があれば、完成画像が出た実行の `pipeline_summary.json`・完成画像・`stage1_prompt/prompt_base_gemini.txt` を、GCS の `<GCS_PREFIX>/runs/<実行フォルダー名>/` にも置く（`output_sink.store_run()`）。Cloud Run のインスタンスが止まって出力フォルダーが消えたあとも、`iterate_from` に `run_id` を渡せば、`output_sink.restore_run()` が出力フォルダーへ戻して改稿を続けられる。`runs/` には消す設定を入れていない。期間を決めてライフサイクルのルールを足すかどうかは、使ってみてから決める。
+`OUTPUT_SINK` が `local` 以外で `GCS_BUCKET` があれば、完成画像が出た実行（3 段で内容判定を通った `manual_fix/` の画像だけが残った実行も含む）の `pipeline_summary.json`・完成画像（無ければその手動修正用画像）・`stage1_prompt/prompt_base_gemini.txt` を、GCS の `<GCS_PREFIX>/runs/<実行フォルダー名>/` にも置く（`output_sink.store_run()`）。Cloud Run のインスタンスが止まって出力フォルダーが消えたあとも、`iterate_from` に `run_id` を渡せば、`output_sink.restore_run()` が出力フォルダーへ戻して改稿を続けられる。`runs/` には消す設定を入れていない。期間を決めてライフサイクルのルールを足すかどうかは、使ってみてから決める。
 
 ### Stage 別シンク分離
 
