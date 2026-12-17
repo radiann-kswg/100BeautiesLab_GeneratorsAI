@@ -309,6 +309,13 @@ MCP の `numbertales_get_run_logs` でも `stages.stage4.unverified` に元ラ�
 保存済み `design_reference.ai_hints` は原文を維持し、Stage 3・4 への投入時にも同じ生成用文面へ整える。
 参照候補リストと実添付は異なるため、観察に使われた画像は `design_reference.sources` で確認する。
 
+観察キャッシュ（prompt-pack の `run.observation_cache: true`、Issue #119）を使うと、観察に成功した結果を出力ベースの
+`_cache/design_reference/<キー>.json` に残し、次の実行で使い回す（実行フォルダーの外。`output/` 直下や `--out` の直下）。
+キーは観察の指示文・正典の AIHints・形態・番号・観察に渡す公式画像それぞれの中身の SHA-256・観察モデルから作る。
+`run_meta.json` の `observation_cache` に `key` と `hit`（`true` なら使い回し、`false` なら観察してキャッシュに書いた）を残す。
+キャッシュを使わない実行には `observation_cache` が無い。観察なしで続行を承認した結果（`fallback_approved`）はキャッシュに残さない。
+観察し直したいときは該当するキャッシュのファイルを消す。
+
 状態は `running` → `ok`、または `awaiting_confirmation` → `fallback_approved` / `cancelled`。
 中止済み run は再利用せず新規実行する。同一 run の再開では入力が一致する保存結果を使い、
 プロンプト・ノートを初期化し直さない。AIHints / 参照候補が変わった場合は新規実行が必要。
