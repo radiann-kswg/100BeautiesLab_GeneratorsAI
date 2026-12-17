@@ -105,6 +105,26 @@ def _rough_count_or_default(rough_count: int | None) -> int:
     return rough_count
 
 
+def _final_count_or_default(final_count: int | None) -> int:
+    """単体の完成画像の枚数。None は既定の 3。3 段との比較 (#119) では納品枚数をそろえるため 1 にする。"""
+    from src.pipeline.final_generator import _FINAL_IMAGE_COUNT
+    from src.pipeline.prompt_pack import FINAL_COUNT_MAX, FINAL_COUNT_MIN
+
+    if final_count is None:
+        return _FINAL_IMAGE_COUNT
+    if isinstance(final_count, bool) or not isinstance(final_count, int) \
+            or not FINAL_COUNT_MIN <= final_count <= FINAL_COUNT_MAX:
+        raise ValueError(f"final_count は {FINAL_COUNT_MIN}〜{FINAL_COUNT_MAX} の整数にしてください: {final_count!r}")
+    return final_count
+
+
+def observation_cache_dir(out_dir: str | None) -> Path:
+    """実行をまたいで公式画の観察を使い回すときの置き場（出力ベースの _cache/design_reference）。"""
+    from src.utils.paths import default_output_base
+
+    return (Path(out_dir) if out_dir else default_output_base()) / "_cache" / "design_reference"
+
+
 def _fmt_num(num: int | str | None) -> str:
     """num を 3 桁表示 or そのまま文字列に変換する。
 
@@ -302,6 +322,15 @@ def _prepare_inputs(
     return inputs, records, iterate_from
 
 
+def _plan_observation_cache(out_dir: str | None) -> dict:
+    """dry-run 用: 観察キャッシュの置き場と、同じ公式画像の観察が既にあるかの目安（キーは本番で観察の指示文から作る）。"""
+    cache = observation_cache_dir(out_dir)
+    entries = len(list(cache.glob("*.json"))) if cache.is_dir() else 0
+    return {"dir": str(cache), "entries": entries,
+            "note": "命中すると Stage 2 の公式画の観察 (OpenAI Vision) を省きます。AIHints・部位仕様・公式画像・観察モデルが"
+                    "変わると別のキーになり、観察し直します。"}
+
+
 def plan_pipeline(
     nums: "list[int | str]",
     forms: "list[str] | None" = None,
@@ -325,6 +354,8 @@ def plan_pipeline(
     field_overrides: dict[str, str] | None = None,
     permits: "list[str] | None" = None,
     rough_count: int | None = None,
+    final_count: int | None = None,
+    observation_cache: bool = False,
 ) -> dict:
     """生成せずに、実行される内容（プロンプトの土台と、役割の付いた画像の一覧）を返す。dry_run が使う。
 
@@ -343,6 +374,9 @@ def plan_pipeline(
     joint = len(nums) > 1
     if rough_count is not None and joint:
         raise ValueError("ラフの枚数の指定 (rough_count) は単体生成だけで使えます。")
+    if (final_count is not None or observation_cache) and joint:
+        raise ValueError("完成画像の枚数 (final_count) と観察キャッシュ (observation_cache) は単体生成だけで使えます。")
+    final_total = None if joint else _final_count_or_default(final_count)
     chosen_states = list(states or []) + [""] * len(nums)
     targets = _resolve_cast(nums, form or (forms[0] if forms else "corefolder"), work_key, forms, work_keys)
     primary_work = targets[0].work_key
@@ -465,6 +499,8 @@ def plan_pipeline(
         "input_images": [input_images.describe(image) for image in inputs],
         "joint_input_block": joint_block,
         "rough_count": None if joint else _rough_count_or_default(rough_count),
+        "final_count": final_total,
+        "observation_cache": _plan_observation_cache(out_dir) if observation_cache else None,
         "notes": [
             "base_prompt は Stage 1 の LLM が加工する前の土台です。本番のプロンプトは実行フォルダーの stage1_prompt/ に残ります。",
             "未指定の曖昧フィールドは候補を表示しています。選択が必要な場合は field_overrides で明示してください。",
@@ -735,6 +771,8 @@ def _run_image_pipeline(
     permits: "list[str] | None" = None,
     rough_count: int | None = None,
     prompt_pack: dict | None = None,
+    final_count: int | None = None,
+    observation_cache: bool = False,
 ) -> PipelineResult:
     """画像生成パイプライン全体 (Stage 1→2→3→4→5) を実行する。
 
@@ -769,6 +807,8 @@ def _run_image_pipeline(
     rough_count:     Stage 3 のラフの枚数 (None で既定の _ROUGH_COUNT)。確定済みの構図 (prompt-pack) から
                      実行するときに減らす。範囲は src/pipeline/prompt_pack.py の ROUGH_COUNT_MIN〜MAX。
     prompt_pack:     prompt-pack から実行したときの pack の要約。pipeline_summary.json に残す。
+    final_count:     完成画像の枚数 (None で既定の 3)。3 段との比較 (#119) では 1 にそろえる。
+    observation_cache: True なら公式画の観察を実行をまたいで使い回す (出力ベースの _cache/design_reference)。
 
     Returns
     -------
@@ -776,6 +816,7 @@ def _run_image_pipeline(
     """
     start_time = datetime.now()
     rough_total = _rough_count_or_default(rough_count)   # 範囲外は出力フォルダーを作る前に止める
+    final_total = _final_count_or_default(final_count)
 
     num, form, work_key = resolve_target(num, form, work_key)  # バッジ → Num / 他作品は humanoid
     pipeline_dir = build_run_output_dir(
@@ -872,7 +913,10 @@ def _run_image_pipeline(
     # Stage 2: キャラクター選定 + DB データ取得
     # ──────────────────────────────────────
     print("\n[=] Stage 2: キャラクター選定 + 創作 DB データ取得")
-    char_data = collect_character_data(num, form, pipeline_dir, work_key, reference_confirmation)
+    char_data = collect_character_data(
+        num, form, pipeline_dir, work_key, reference_confirmation,
+        observation_cache_dir=observation_cache_dir(out_dir) if observation_cache else None,
+    )
     if char_data is None:
         result.status = "failed"
         result.errors.append(f"Stage 2: キャラクター #{num} のデータ取得に失敗しました。")
@@ -963,7 +1007,7 @@ def _run_image_pipeline(
     # ──────────────────────────────────────
     # Stage 5: Canva 作風調整 + 仕上げ (3 枚固定)
     # ──────────────────────────────────────
-    print("\n[=] Stage 5: Canva 作風調整 + 完成画像生成 (3 枚固定)")
+    print(f"\n[=] Stage 5: Canva 作風調整 + 完成画像生成 ({final_total} 枚)")
     stage5_log: dict = {}
     final_results = generate_final_images(
         record, form,
@@ -972,6 +1016,7 @@ def _run_image_pipeline(
         work_key=work_key,
         skip_canva=skip_canva,
         prompts=prompts,
+        count=final_total,
         inputs=inputs,
         char_spec=char_spec,
         review_log=stage5_log,
@@ -2476,6 +2521,7 @@ def main() -> None:
                 iterate_from=args.iterate_from, revisions=args.revisions, images=args.images, out_dir=args.out,
                 quick=args.quick, skip_canva=args.skip_canva, tripo_check=args.tripo_check, field_overrides=first.get("field_overrides") or field_override,
                 permits=args.permit, rough_count=pack.rough_count if pack else None,
+                **(pack.run_options() if pack else {}),
             )
         except ValueError as err:
             print(f"[ERROR] {err}")
@@ -2528,6 +2574,7 @@ def main() -> None:
             permits=args.permit,
             rough_count=pack.rough_count if pack else None,
             prompt_pack=pack.meta() if pack else None,
+            **(pack.run_options() if pack else {}),
         )
         print(f"\n[完了] ステータス: {result.status}")
         if result.scene_used:

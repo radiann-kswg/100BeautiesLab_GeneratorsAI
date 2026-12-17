@@ -31,6 +31,8 @@ prompt_additions: |           # チャットで効いた言い回し（任意。
 avoid: ["文字", "背景の人物"]   # 描かないもの（任意）
 run:
   rough_count: 3              # Stage 3 のラフの枚数（2〜5。省略すると 5）
+  final_count: 1              # 完成画像の枚数（1〜3。省略すると 3）
+  observation_cache: true     # 公式画の観察を実行をまたいで使い回す（省略すると使わない）
 notes: "Gemini 試行 2026-12-12 の 1 枚目"
 ```
 
@@ -39,6 +41,8 @@ notes: "Gemini 試行 2026-12-12 の 1 枚目"
 - `scene` に `prompt_additions` と `avoid` を足した文は、合わせて 600 字までです（MCP の `scene` と同じ上限。CLI と MCP で同じ pack を使えるように）。
 - 知らない項目があると読み込みで止まります。`target` と `run` の中も同じです（`run.rough_counts` のような書き間違いで、ラフが黙って 5 枚に戻らないように）。ShapeChangerAI 用の `sc:` 節は GA では読みません。
 - `rough_count` の下限が 2 なのは、Stage 5 の合成がラフを 2 枚まで添付するためです。
+- `final_count` と `observation_cache` は、3 段生成との比較（Issue #119）で 5 段側の条件をそろえるための設定です。比較では納品枚数を 1 枚にそろえ、対にする 2 回の実行で同じ観察結果を使います。
+- `observation_cache: true` のとき、Stage 2 の公式画の観察（OpenAI Vision）を出力ベースの `_cache/design_reference/<キー>.json` に残し、次の実行で使い回します。キーは観察の指示文（AIHints の生成用文面・部位仕様・観察する状態）、正典の AIHints、形態、番号、観察に渡す公式画像それぞれの中身の SHA-256、観察モデル（`GPT_MODEL`）から作るので、どれかが変われば観察し直します。残すのは観察に成功した結果だけで、観察なしで続行を承認した結果は残しません。画像の中身を固定できるローカル公式画の観察だけに適用し、URL から観察した場合は実行ごとに観察します。観察し直したいときはキャッシュのファイルを消してください。
 
 ## 3. 実行
 
@@ -56,4 +60,4 @@ python -m src.pipeline.image_pipeline --from-pack _ideas/approved/20261212_25-li
 
 ## 4. 記録
 
-本実行の `pipeline_summary.json` の `prompt_pack` に、pack の出所（ファイルのパスか `inline`）・`approved_by`・`tested_in`・`notes`・`rough_count` が残ります。dry-run の結果にも `rough_count` が出ます。
+本実行の `pipeline_summary.json` の `prompt_pack` に、pack の出所（ファイルのパスか `inline`）・`approved_by`・`tested_in`・`notes`・`rough_count`・`final_count`・`observation_cache` が残ります。dry-run の結果にも `rough_count`・`final_count` と、観察キャッシュの置き場・件数が出ます。観察キャッシュを使ったかどうかは、実行フォルダーの `stage2_db/design_reference/run_meta.json` の `observation_cache`（`hit` が true なら使い回し）に残ります。
