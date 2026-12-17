@@ -143,15 +143,17 @@ def _generate(record: dict, form: str, work_key: str, out_dir: Path, prompt: str
 
 
 def generate_candidates(record: dict, form: str, work_key: str, out_dir: Path, prompt: str, count: int,
-                        generate: Callable[..., list[Path]] = _generate) -> list[Path]:
-    """清書の候補を count 枚、1 枚ずつ生成する（呼び出しごとに描き分けさせる）。"""
+                        generate: Callable[..., list[Path]] = _generate) -> list[tuple[int, Path]]:
+    """候補を1枚ずつ生成し、成功した画像に試行順を添える。"""
     sleep = float(os.environ.get("GEMINI_IMAGE_SLEEP", "6"))
-    paths: list[Path] = []
-    for index in range(count):
-        if index:
+    paths: list[tuple[int, Path]] = []
+    for attempt in range(1, count + 1):
+        if attempt > 1:
             time.sleep(sleep)
-        print(f"[3段-候補] ({index + 1}/{count}) 清書を生成中...")
-        paths.extend(generate(record, form, work_key, out_dir, CLEAN_COPY_HEADER + prompt))
+        print(f"[3段-候補] ({attempt}/{count}) 清書を生成中...")
+        # 生成器は秒単位で出力名を付けるので、同じ秒の候補も試行番号で分ける。
+        candidates = generate(record, form, work_key, out_dir / f"{attempt:02d}", CLEAN_COPY_HEADER + prompt)
+        paths.extend((attempt, path) for path in candidates)
     return paths
 
 
@@ -214,15 +216,15 @@ def run(record: dict, form: str, *, char_spec: dict, prompts: dict, pipeline_dir
 
     restrictions = [content_policy.restriction_for(record)]
     rows = []
-    for path in paths:
+    for attempt, path in paths:
         report, inspection = inspect(path, [member], None, scene, None)
         judged = content_policy.verdict(list(inspection["members"].values()), restrictions)
-        rows.append({"path": path, "report": report, "inspection": inspection, "judged": judged})
+        rows.append({"attempt": attempt, "path": path, "report": report, "inspection": inspection, "judged": judged})
     for row in rows:
         log.setdefault("stage5_inspection", {})[key(row["path"])] = row["inspection"]
-    chosen = min(rows, key=lambda row: (rank(row["report"], row["judged"]), rows.index(row)))
+    chosen = min(rows, key=lambda row: (rank(row["report"], row["judged"]), row["attempt"]))
     record_log["candidates"] = [{
-        "image": key(row["path"]), "rank": list(rank(row["report"], row["judged"])),
+        "image": key(row["path"]), "attempt": row["attempt"], "rank": list(rank(row["report"], row["judged"])),
         "reasons": row["report"].reasons, "complete": row["report"].complete,
         "content": row["judged"]["status"],
     } for row in rows]
@@ -248,14 +250,15 @@ def run(record: dict, form: str, *, char_spec: dict, prompts: dict, pipeline_dir
     kept = pipeline_dir / kept_key if not Path(kept_key).is_absolute() else Path(kept_key)
     timings["fix"] = round(time.monotonic() - started - timings["candidates"] - timings["inspection"], 1)
 
-    result = {"candidates": paths, "all": [], "canva": [], "manual_fix": []}
+    result = {"candidates": [path for _, path in paths], "all": [], "canva": [], "manual_fix": []}
     if not released:
         outcome = "withheld"
-    elif log.get("stage5_checks", {}).get(kept_key):
+    elif log.get("stage5_checks", {}).get(kept_key) or log.get("stage5_unverified", {}).get(kept_key):
         # 1 回直しても指摘が残った清書は、手で直す前提で退避する（自動の仕上げ・外部保存に回さない）
         target = pipeline_dir / "manual_fix" / kept.name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(kept, target)
+        log["stage5_content"][key(target)] = {**log["stage5_content"][kept_key], "source": kept_key}
         result["manual_fix"] = [target]
         outcome = "manual_fix"
     else:

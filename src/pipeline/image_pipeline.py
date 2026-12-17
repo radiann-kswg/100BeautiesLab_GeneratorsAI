@@ -362,6 +362,7 @@ def plan_pipeline(
     observation_cache: bool = False,
     route: str = "five_stage",
     candidate_count: int | None = None,
+    from_pack: bool = False,
 ) -> dict:
     """生成せずに、実行される内容（プロンプトの土台と、役割の付いた画像の一覧）を返す。dry_run が使う。
 
@@ -384,13 +385,13 @@ def plan_pipeline(
         raise ValueError("完成画像の枚数 (final_count) と観察キャッシュ (observation_cache) は単体生成だけで使えます。")
     final_total = None if joint else _final_count_or_default(final_count)
     three = None
+    targets = _resolve_cast(nums, form or (forms[0] if forms else "corefolder"), work_key, forms, work_keys)
     if route != "five_stage" or candidate_count is not None:
         from src.pipeline import three_stage
 
-        # 経路は prompt-pack の run 節からだけ渡る（CLI の --prompt-pack と MCP の pack）
-        first = _resolve_cast(nums, form or (forms[0] if forms else "corefolder"), work_key, forms, work_keys)[0]
+        first = targets[0]
         three = three_stage.check_acceptance(
-            route=route, form="joint" if joint else first.form, from_pack=not joint,
+            route=route, form="joint" if joint else first.form, from_pack=from_pack and not joint,
             iterate_from=iterate_from, images=images, revisions=revisions,
             costume="" if costume in costume_names(first.num, first.work_key) else costume,
             final_count=final_count, candidate_count=candidate_count,
@@ -398,7 +399,6 @@ def plan_pipeline(
         if three is not None:
             final_total, observation_cache = 1, True
     chosen_states = list(states or []) + [""] * len(nums)
-    targets = _resolve_cast(nums, form or (forms[0] if forms else "corefolder"), work_key, forms, work_keys)
     primary_work = targets[0].work_key
     policy = content_policy.load()
     content_policy.check_permits(permits, [target.work_key for target in targets], policy)
@@ -518,15 +518,16 @@ def plan_pipeline(
         "characters": characters,
         "input_images": [input_images.describe(image) for image in inputs],
         "joint_input_block": joint_block,
-        "rough_count": None if joint else _rough_count_or_default(rough_count),
+        "rough_count": None if joint or three else _rough_count_or_default(rough_count),
         "final_count": final_total,
         "observation_cache": _plan_observation_cache(out_dir) if observation_cache else None,
         "three_stage": three_stage.plan(three) if three else None,
         "notes": [
+            "base_prompt の土台は LLM で加工せず、公式画の観察を追加して候補を生成します。" if three else
             "base_prompt は Stage 1 の LLM が加工する前の土台です。本番のプロンプトは実行フォルダーの stage1_prompt/ に残ります。",
             "未指定の曖昧フィールドは候補を表示しています。選択が必要な場合は field_overrides で明示してください。",
             "画像生成の回数の目安は three_stage.expected_calls を見てください（3 段の経路）。" if three else
-            "画像生成の回数の目安: 単体はラフ rough_count 枚（既定 5）・修正 最大でラフと同数・合成 3。合同は 1 体につきラフ 3・修正 最大 3、構図ラフ 2（検査に落ちた分は 1 回ずつ描き直すので最大 4）、合成 最大 2（検査を通った構図ラフ 1 枚につき 1）。",
+            "画像生成の回数の目安: 単体はラフ rough_count 枚（既定 5）・修正 最大でラフと同数・合成 final_count 枚（既定 3）。合同は 1 体につきラフ 3・修正 最大 3、構図ラフ 2（検査に落ちた分は 1 回ずつ描き直すので最大 4）、合成 最大 2（検査を通った構図ラフ 1 枚につき 1）。",
         ],
     }
 
@@ -1134,7 +1135,7 @@ def _run_three_stage(
     if outcome == "failed":
         result.errors.append("3段: 清書の候補を 1 枚も生成できませんでした。")
     elif outcome == "manual_fix":
-        result.errors.append("3段: 修正を 1 回しても指摘が残ったため、manual_fix/ に退避しました（Canva に回していません）。")
+        result.errors.append("3段: 指摘または品質の未確認が残ったため、manual_fix/ に退避しました。")
     if tripo_check and finished["all"]:
         result.tripo_review = check_first_final(finished["all"], pipeline_dir, [(record, form)],
                                                 f"{scene}\n{composition}")
@@ -2631,7 +2632,7 @@ def main() -> None:
                 states=[cp.get("state", args.state) for cp in char_params],
                 iterate_from=args.iterate_from, revisions=args.revisions, images=args.images, out_dir=args.out,
                 quick=args.quick, skip_canva=args.skip_canva, tripo_check=args.tripo_check, field_overrides=first.get("field_overrides") or field_override,
-                permits=args.permit, rough_count=pack.rough_count if pack else None,
+                permits=args.permit, rough_count=pack.rough_count if pack else None, from_pack=pack is not None,
                 **(pack.run_options() if pack else {}),
             )
         except ValueError as err:

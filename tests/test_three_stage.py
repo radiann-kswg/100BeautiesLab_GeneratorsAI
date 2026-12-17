@@ -122,7 +122,7 @@ def test_best_candidate_is_chosen_and_adopted_without_fix(tmp_path, monkeypatch)
     assert len(fake.calls) == 3 and all(call["prompt"].startswith(three_stage.CLEAN_COPY_HEADER)
                                         for call in fake.calls)
     record = log["three_stage"]
-    assert record["selected"] == "stage5_final/candidates/img2.png"
+    assert record["selected"] == "stage5_final/candidates/02/img2.png"
     assert record["fix"] is None and record["outcome"] == "adopted"
     assert len(record["candidates"]) == 3
 
@@ -145,7 +145,7 @@ def test_one_fix_then_manual_fix_when_findings_remain(tmp_path, monkeypatch):
     assert (tmp_path / "manual_fix" / "img1.png").is_file()
     attempts = [entry for entry in log["stage5_retries"] if "skipped" not in entry]
     assert len(attempts) == 1 and attempts[0]["method"] == "redraw" and not attempts[0]["accepted"]
-    assert fake.calls[-1]["extra_ref_locals"] == [str(tmp_path / "stage5_final/candidates/img1.png")]
+    assert fake.calls[-1]["extra_ref_locals"] == [str(tmp_path / "stage5_final/candidates/01/img1.png")]
     assert log["three_stage"]["outcome"] == "manual_fix"
 
 
@@ -259,13 +259,13 @@ def test_newcombe_lower_bound_matches_the_plan():
     assert compare.newcombe_paired_lower(14, 3, 5, 8) < -0.20
 
 
-def _summary(tmp_path, name, images, *, three=None):
+def _summary(tmp_path, name, images, *, three=None, openai_images=0):
     import json
 
     run = tmp_path / name
     run.mkdir()
     data = {"gemini_usage": {"totals": {"image_calls": images, "text_calls": 0}},
-            "openai_usage": {"totals": {"calls": 9, "total_tokens": 900}}, "elapsed_seconds": 100.0}
+            "openai_usage": {"totals": {"calls": 9, "image_calls": openai_images, "total_tokens": 900}}, "elapsed_seconds": 100.0}
     if three:
         data["three_stage"] = three
     (run / "pipeline_summary.json").write_text(json.dumps(data), encoding="utf-8")
@@ -276,11 +276,11 @@ def test_route_compare_reports_interim_and_final(tmp_path, capsys):
     compare = _compare()
     three = {"outcome": "adopted", "selected": "c/2.png",
              "candidates": [{"image": "c/1.png"}, {"image": "c/2.png"}, {"image": "c/3.png"}]}
-    rows = ["pair,five_run,three_run,five_adopted,three_adopted"]
+    rows = ["pair,five_run,three_run,five_adopted,three_adopted,five_api_usd,three_api_usd"]
     for index in range(30):
         five = _summary(tmp_path, f"five{index}", 5)
         three_run = _summary(tmp_path, f"three{index}", 3, three=three)
-        rows.append(f"{index},{five},{three_run},{int(index % 3 != 0)},{int(index % 3 != 1)}")
+        rows.append(f"{index},{five},{three_run},{int(index % 3 != 0)},{int(index % 3 != 1)},0.6,0.4")
     table = tmp_path / "pairs.csv"
     table.write_text("\n".join(rows[:11]) + "\n", encoding="utf-8")
     assert compare.main([str(table)]) == 0
@@ -340,3 +340,70 @@ def test_pipeline_routes_three_stage_pack_runs(tmp_path, monkeypatch):
     assert seen == {"cache_dir": Path(out) / "_cache" / "design_reference", "candidates": 2, "prompt": "BASE"}
     assert result.route == "three_stage" and result.status == "manual_fix"
     assert result.three_stage["outcome"] == "manual_fix"
+
+
+def test_candidate_slots_remain_distinct_after_a_failed_draw(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEMINI_IMAGE_SLEEP", "0")
+
+    def generate(record, form, work_key, out_dir, prompt):
+        if out_dir.name == "02":
+            return []
+        out_dir.mkdir(parents=True)
+        return [out_dir / "same-second.png"]
+
+    results = three_stage.generate_candidates({}, "humanoid", "work", tmp_path, "", 3, generate)
+    assert results == [(1, tmp_path / "01/same-second.png"), (3, tmp_path / "03/same-second.png")]
+
+
+def test_incomplete_quality_review_uses_manual_fix(tmp_path, monkeypatch):
+    unchecked = (_report(complete=False), {**_inspection(), "unverified": ["数え上げが未確認"]})
+    result, log = _run(tmp_path, _Fake(tmp_path, [unchecked, unchecked]), monkeypatch, candidates=2)
+    assert result["outcome"] == "manual_fix" and result["all"] == []
+    assert log["stage5_content"]["manual_fix/img1.png"]["source"] == "stage5_final/candidates/01/img1.png"
+
+
+def test_gcs_saves_only_content_cleared_manual_fix_images(tmp_path, monkeypatch):
+    import json
+    from types import SimpleNamespace
+    from src.mcp_server import output_sink
+
+    root = tmp_path / "run"
+    folder = root / "manual_fix"
+    folder.mkdir(parents=True)
+    paths = [folder / name for name in ("clear.png", "blocked.png", "unrecorded.png")]
+    for path in paths:
+        path.write_bytes(b"image")
+    (root / "pipeline_summary.json").write_text(json.dumps({
+        "stage5_paths": {"manual_fix": [str(path) for path in paths]},
+        "content_review": {"manual_fix/clear.png": {"status": "clear"},
+                           "manual_fix/blocked.png": {"status": "violation"}},
+    }), encoding="utf-8")
+    stored = []
+    def blob(key):
+        return SimpleNamespace(upload_from_filename=lambda filename: stored.append(key))
+    monkeypatch.setattr(output_sink, "_bucket", lambda: SimpleNamespace(blob=blob))
+    result = output_sink.store_run(str(root))
+    assert result["stored"] == stored
+    assert [key.split("/runs/run/")[-1] for key in stored] == ["manual_fix/clear.png", "pipeline_summary.json"]
+
+
+def test_route_compare_waits_for_full_cost_and_counts_openai_images(tmp_path):
+    compare = _compare()
+    five_dir = _summary(tmp_path, "five", 5)
+    three_dir = _summary(tmp_path, "three", 3, openai_images=2)
+    five = compare.read_run(str(five_dir), 0.6)
+    three = compare.read_run(str(three_dir))
+    paired = compare.Pair("1", True, True, five, three)
+    report = compare.evaluate([paired], target=1)
+    assert report.stage == "final" and report.call_reduction == 0 and report.passed is None
+    assert "保留" in compare.render(report)
+    three.api_usd = 0.4
+    assert compare.evaluate([paired], target=1).passed is False
+    three.image_counts_complete = False
+    report = compare.evaluate([paired], target=1)
+    assert report.call_reduction is None and report.passed is None
+
+
+def test_newcombe_paired_lower_matches_published_table():
+    compare = _compare()
+    assert compare.newcombe_paired_lower(20, 12, 2, 16, z=1.95996398454) == pytest.approx(0.0562, abs=0.0001)

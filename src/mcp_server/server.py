@@ -518,7 +518,8 @@ def _run_and_publish(result: Any) -> dict[str, Any]:
     # 出力先が手元でなければ、改稿の起点にできるよう、記録と完成画像を GCS にも置く。
     # 記録の完成画像一覧に判定の無い画像が残る実行は、その画像まで GCS に置かれるので保存しない
     # 3段で修正後も指摘が残った清書 (#119)。内容判定は通っているので、手で直せるよう実行ごと保存する
-    manual_fix = list(s5.get("manual_fix") or [])
+    manual_fix, manual_withheld = _released_finals(list(s5.get("manual_fix") or []), rd)
+    withheld.update(manual_withheld)
     stored_run = (output_sink.store_run(run_dir)
                   if run_dir and (stage5_all or manual_fix) and not unjudged
                   and output_sink.current_sink() != "local" else None)
@@ -725,7 +726,7 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
                 nums=[p.num], forms=[p.form.value], work_key=p.work_key, scene=p.scene, style=p.style,
                 composition=p.composition, background=p.background, costume=p.costume, states=[p.state],
                 field_overrides=p.field_overrides, images=_images(p), skip_canva=p.skip_canva, tripo_check=p.tripo_check,
-                permits=list(p.permits), rough_count=p.rough_count, **_pack_run_options(p.pack))
+                permits=list(p.permits), rough_count=p.rough_count, from_pack=bool(p.pack), **_pack_run_options(p.pack))
     _job_id = uuid.uuid4().hex[:12]
 
     def _job() -> dict[str, Any]:

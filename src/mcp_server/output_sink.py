@@ -549,7 +549,7 @@ def run_final_files(summary: dict[str, Any], run_name: str) -> list[PurePosixPat
 
 
 def store_run(run_dir: str) -> dict[str, Any]:
-    """実行の ``pipeline_summary.json``・完成画像・Stage 1 の土台を GCS に置く。
+    """実行の記録・完成画像・内容判定を通過した手動修正用画像・Stage 1 の土台を GCS に置く。
 
     サーバーが止まって出力フォルダーが消えたあとも、実行フォルダー名で改稿の起点にできるようにする。
     Returns ``{"stored": [object_key, ...], "note": 置けなかった理由}``。
@@ -563,7 +563,15 @@ def store_run(run_dir: str) -> dict[str, Any]:
     try:
         bucket = _bucket()
         summary = json.loads(summary_file.read_text(encoding="utf-8"))
-        files = [*run_final_files(summary, root.name), *(PurePosixPath(rel) for rel in _RUN_EXTRA_FILES)]
+        from src.utils import content_policy
+
+        files = run_final_files(summary, root.name)
+        verdicts = summary.get("content_review") or {}
+        for path in (summary.get("stage5_paths") or {}).get("manual_fix") or []:
+            rel = run_relative(path, root.name)
+            if rel is not None and rel.parts[0] == "manual_fix" and content_policy.releasable(verdicts.get(rel.as_posix())):
+                files.append(rel)
+        files.extend(PurePosixPath(rel) for rel in _RUN_EXTRA_FILES)
         for rel in [*files, PurePosixPath(_RUN_SUMMARY)]:      # 記録は、画像がそろってから置く
             local = root.joinpath(*rel.parts)
             if local.is_file():
