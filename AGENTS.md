@@ -169,6 +169,7 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 - 失敗時もログは必ず残し、成功プロンプトとの差分を後から比較できるようにする。
 - Gemini の呼び出しは 1 回の実行ごとに記録する（[`src/utils/gemini_usage.py`](src/utils/gemini_usage.py)）。パイプライン（CLI は 1 プロセス、MCP は 1 ジョブ）は `pipeline_summary.json` の `gemini_usage` に全呼び出しと集計を、各生成の `run_meta.json` の `gemini_usage` にはその生成の画像呼び出しを残す。`GEMINI_MAX_IMAGE_CALLS_PER_RUN` の上限で省いた画像は `results[].status: "skipped_limit"` とし、パイプラインは `errors` に枚数を書いて `partial` にする（[出力とログ](docs/output-and-logs.md)）。
 
+- OpenAI の呼び出しも 1 回の実行ごとに記録し、`pipeline_summary.json` の `openai_usage` に残す（[`src/utils/openai_usage.py`](src/utils/openai_usage.py)）。3 段の経路（`route: three_stage`）は `stage5_final/candidates/`・`retry/` と、修正 1 回で指摘が残った清書の `manual_fix/` を作り、`pipeline_summary.json` の `route`・`three_stage` に候補・選択・修正・結果を残す（[出力とログ](docs/output-and-logs.md)）。
 - 合同のキャラクター別加工と任意検査の省略理由は [実行ログの仕様](docs/output-and-logs.md) に従って記録する。
 
 ## 画像 MIME チェック
