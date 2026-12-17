@@ -590,6 +590,15 @@ def _images(params: Any) -> list[dict[str, Any]]:
     return [image.model_dump() for image in params.images]
 
 
+def _pack_run_options(pack: str | None) -> dict[str, Any]:
+    """pack の run 節にある実行の設定（完成画像の枚数・観察キャッシュ, #119）。pack が無ければ既定のまま。"""
+    if not pack:
+        return {}
+    from src.pipeline.prompt_pack import load_pack
+
+    return load_pack(pack, allow_path=False).run_options()
+
+
 async def _dry_run(**options: Any) -> str:
     """生成せずに、実行される内容を JSON で返す（課金なし。検証に通らない入力は status=error）。"""
     from src.pipeline.image_pipeline import plan_pipeline
@@ -709,7 +718,7 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
                 nums=[p.num], forms=[p.form.value], work_key=p.work_key, scene=p.scene, style=p.style,
                 composition=p.composition, background=p.background, costume=p.costume, states=[p.state],
                 field_overrides=p.field_overrides, images=_images(p), skip_canva=p.skip_canva, tripo_check=p.tripo_check,
-                permits=list(p.permits), rough_count=p.rough_count)
+                permits=list(p.permits), rough_count=p.rough_count, **_pack_run_options(p.pack))
     _job_id = uuid.uuid4().hex[:12]
 
     def _job() -> dict[str, Any]:
@@ -736,6 +745,7 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
                 images=_images(p),
                 rough_count=p.rough_count,
                 prompt_pack=load_pack(p.pack, allow_path=False).meta() if p.pack else None,
+                **_pack_run_options(p.pack),
             )
         return _run_and_publish(result)
 

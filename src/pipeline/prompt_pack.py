@@ -20,6 +20,8 @@ pack には DB の特徴（耳・尻尾・髪色など）を書かない。チ�
     avoid: ["文字", "背景の人物"]   # 描かないもの（任意）
     run:
       rough_count: 3              # ラフの枚数（2〜5。省略時はパイプラインの既定 5）
+      final_count: 1              # 完成画像の枚数（1〜3。省略時は既定 3。3段との比較では 1 にそろえる, #119）
+      observation_cache: true     # 公式画の観察を実行をまたいで使い回す（省略時は使わない, #119）
     notes: "Gemini 試行 2026-12-12 の 1 枚目"
 
 読み込みは :func:`load_pack`（ファイルのパスか YAML の文字列）。:meth:`PromptPack.generate_kwargs` が
@@ -35,12 +37,14 @@ from typing import Any
 SCHEMA = "prompt-pack/v1"
 ROUGH_COUNT_MIN = 2     # Stage 5 の合成はラフを 2 枚まで添付する (final_generator)。それより減らすと合成の材料が足りない
 ROUGH_COUNT_MAX = 5     # パイプラインの既定 (_ROUGH_COUNT)。pack で増やすことはしない
+FINAL_COUNT_MIN = 1
+FINAL_COUNT_MAX = 3     # 完成画像の既定 (final_generator._FINAL_IMAGE_COUNT)。pack で増やすことはしない
 _FORMS = ("corefolder", "humanoid")
 _TEXT_LIMITS = {"scene": 600, "composition": 200, "style": 200, "background": 200, "prompt_additions": 600}
 _KNOWN_KEYS = {"schema", "approved_by", "tested_in", "target", "scene", "composition", "style", "background",
                "prompt_additions", "avoid", "run", "notes", "sc"}
 _TARGET_KEYS = {"num", "form"}
-_RUN_KEYS = {"rough_count"}
+_RUN_KEYS = {"rough_count", "final_count", "observation_cache"}
 SCENE_TEXT_MAX = 600    # 補足と描かないものを足した場面の文の上限。MCP の scene と同じ（CLI と MCP で同じ pack を使えるように）
 
 
@@ -58,6 +62,8 @@ class PromptPack:
     prompt_additions: str = ""
     avoid: tuple[str, ...] = ()
     rough_count: int | None = None
+    final_count: int | None = None
+    observation_cache: bool = False
     tested_in: str = ""
     notes: str = ""
     source: str = ""
@@ -80,10 +86,15 @@ class PromptPack:
             "rough_count": self.rough_count,
         }
 
+    def run_options(self) -> dict[str, Any]:
+        """``run_image_pipeline`` に渡す実行の設定（場面などの入力と分けて、MCP の入力欄に混ぜない）。"""
+        return {"final_count": self.final_count, "observation_cache": self.observation_cache}
+
     def meta(self) -> dict[str, Any]:
         """実行記録に残す pack の要約。"""
         return {"schema": SCHEMA, "source": self.source, "approved_by": self.approved_by,
-                "tested_in": self.tested_in, "notes": self.notes, "rough_count": self.rough_count}
+                "tested_in": self.tested_in, "notes": self.notes, "rough_count": self.rough_count,
+                "final_count": self.final_count, "observation_cache": self.observation_cache}
 
 
 def _text(data: dict, key: str) -> str:
@@ -147,12 +158,22 @@ def parse_pack(data: Any, *, source: str = "") -> PromptPack:
                 or not ROUGH_COUNT_MIN <= rough_count <= ROUGH_COUNT_MAX:
             raise ValueError(
                 f"prompt-pack の run.rough_count は {ROUGH_COUNT_MIN}〜{ROUGH_COUNT_MAX} の整数にしてください: {rough_count!r}")
+    final_count = run.get("final_count")
+    if final_count is not None:
+        if isinstance(final_count, bool) or not isinstance(final_count, int) \
+                or not FINAL_COUNT_MIN <= final_count <= FINAL_COUNT_MAX:
+            raise ValueError(
+                f"prompt-pack の run.final_count は {FINAL_COUNT_MIN}〜{FINAL_COUNT_MAX} の整数にしてください: {final_count!r}")
+    observation_cache = run.get("observation_cache", False)
+    if not isinstance(observation_cache, bool):
+        raise ValueError(f"prompt-pack の run.observation_cache は true か false にしてください: {observation_cache!r}")
 
     pack = PromptPack(
         num=num.strip() if isinstance(num, str) else num, form=form, scene=scene, approved_by=approved_by,
         composition=_text(data, "composition"), style=_text(data, "style"), background=_text(data, "background"),
         prompt_additions=_text(data, "prompt_additions"),
         avoid=tuple(item.strip() for item in avoid if item.strip()), rough_count=rough_count,
+        final_count=final_count, observation_cache=observation_cache,
         tested_in=_text(data, "tested_in"), notes=_text(data, "notes"), source=source, raw=dict(data),
     )
     if len(pack.scene_text()) > SCENE_TEXT_MAX:

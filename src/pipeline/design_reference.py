@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -106,11 +107,67 @@ def _official_settings(references: dict, designated: frozenset[str] = frozenset(
     return {"local_paths": local, "urls": urls}
 
 
+#: 観察キャッシュの形式。観察の指示文やキーの組み方を変えたら上げる（古いキャッシュを読まないように）。
+OBSERVATION_CACHE_VERSION = 1
+
+
+def _file_digest(path: str) -> str:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return "missing"
+
+
+def observation_cache_key(prompt: str, canonical: dict, form: str, num: object,
+                          official: dict, model: str) -> str:
+    """実行をまたいで観察結果を使い回すときのキー（Issue #119 の 3 段化の準備段）。
+
+    観察の指示文（AIHints 生成用文面・部位仕様・観察する状態を含む）、正典の AIHints、形態、番号、観察に渡す
+    公式画像それぞれの中身の SHA-256、観察モデルから作る。どれかが変われば別のキーになり、再観察する。
+    """
+    payload = {
+        "version": OBSERVATION_CACHE_VERSION, "model": model, "num": str(num), "form": form,
+        "prompt": prompt, "ai_hints": canonical,
+        "local": [[Path(p).name, _file_digest(p)] for p in official.get("local_paths") or []],
+        "urls": list(official.get("urls") or []),
+    }
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _read_cache(cache_dir: Path, key: str) -> dict | None:
+    path = cache_dir / f"{key}.json"
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if saved.get("key") != key or saved.get("version") != OBSERVATION_CACHE_VERSION:
+        return None
+    design = saved.get("design_reference")
+    return design if isinstance(design, dict) else None
+
+
+def _write_cache(cache_dir: Path, key: str, design: dict) -> None:
+    try:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmp = cache_dir / f".{key}.tmp"
+        tmp.write_text(json.dumps({"version": OBSERVATION_CACHE_VERSION, "key": key, "design_reference": design},
+                                  ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(cache_dir / f"{key}.json")
+    except OSError as exc:      # 書けなくても生成は続ける（次回は観察し直すだけ）
+        print(f"[WARN] 観察キャッシュを保存できませんでした: {type(exc).__name__}")
+
+
 def collect_design_reference(
     record: dict, form: str, references: dict, stage_dir: Path,
     confirm: Callable[[dict], bool | None] | None = None,
+    *,
+    cache_dir: Path | None = None,
 ) -> dict:
-    """同一実行の保存済み結果を再利用。失敗時は明示承認まで呼出元へ戻らない。"""
+    """同一実行の保存済み結果を再利用。失敗時は明示承認まで呼出元へ戻らない。
+
+    cache_dir を渡すと、実行をまたいで観察結果を使い回す（:func:`observation_cache_key`）。保存するのは観察に
+    成功した結果だけで、観察なしで続行を承認した結果（fallback_approved）は保存しない。
+    """
     hints = record.get("ai_hints") or {}
     canonical = {"common": hints.get("common") or {},
                  "form": (hints.get("forms") or {}).get(form) or {}}
@@ -164,11 +221,13 @@ def collect_design_reference(
     design["num"] = record_num(record)
     design["form"] = form
     if not saved:
+        model = os.environ.get("GPT_MODEL", "gpt-4o")
         initialize_run_logs(log_dir, provider="openai", num=record_num(record),
                             form=form, work_key=record.get("work_key", "#Works_NumberTales"),
-                            model=os.environ.get("GPT_MODEL", "gpt-4o"), prompt_text=prompt,
+                            model=model, prompt_text=prompt,
                             meta={"ai_hints": canonical, "generation_ai_hints": model_hints,
                                   "references": references, "appearance_detail": appearance_detail})
+        cache_key = ""
         try:
             # AIHints は NumberTales の正典。持たない作品は AppearanceDetail の文面を正典にする。
             if not hints and (_is_numbertales(record) or not build_appearance_detail_block(record, form)):
@@ -176,7 +235,16 @@ def collect_design_reference(
             # 観察する状態の代表として上流が指定した画像（preferred_reference_images.forms.<状態>）
             preferred = ((record.get("preferred_reference_images") or {}).get("forms") or {}).get(target) or {}
             designated = frozenset(rel for rel in preferred.values() if isinstance(rel, str))
-            design.update(_observe(prompt, _official_settings(references, designated)))
+            official = _official_settings(references, designated)
+            if cache_dir is not None:
+                cache_key = observation_cache_key(prompt, canonical, form, record_num(record), official, model)
+                cached = _read_cache(Path(cache_dir), cache_key)
+                if cached is not None:
+                    print(f"[Stage2] 公式画の観察はキャッシュを使います ({cache_key[:12]})")
+                    write_run_meta(log_dir, {"status": "ok", "design_reference": cached,
+                                             "observation_cache": {"key": cache_key, "hit": True}})
+                    return cached
+            design.update(_observe(prompt, official))
         except Exception as exc:
             # SDK エラー本文には URL 等が入るため種類だけ公開する。
             reason = str(exc) if isinstance(exc, ValueError) else {
@@ -192,7 +260,11 @@ def collect_design_reference(
                        "question": "画像観察に失敗しました。AIHints と既存参照画像だけで続行しますか？"}
             write_run_meta(log_dir, {"status": "awaiting_confirmation", "warning": warning})
         else:
-            write_run_meta(log_dir, {"status": "ok", "design_reference": design})
+            meta = {"status": "ok", "design_reference": design}
+            if cache_key:
+                _write_cache(Path(cache_dir), cache_key, design)
+                meta["observation_cache"] = {"key": cache_key, "hit": False}
+            write_run_meta(log_dir, meta)
             return design
     else:
         warning = saved.get("warning") or {
