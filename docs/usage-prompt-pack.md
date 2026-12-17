@@ -34,7 +34,7 @@ run:
   final_count: 1              # 完成画像の枚数（1〜3。省略すると 3）
   observation_cache: true     # 公式画の観察を実行をまたいで使い回す（省略すると使わない）
   route: five_stage           # 生成の経路（five_stage か three_stage。省略すると five_stage）
-  candidate_count: 3          # 3 段の清書の候補の枚数（2〜3。three_stage のときだけ。省略すると 3）
+  # candidate_count: 3        # 3 段の清書の候補の枚数（2〜3。three_stage のときだけ。省略すると 3）
 notes: "Gemini 試行 2026-12-12 の 1 枚目"
 ```
 

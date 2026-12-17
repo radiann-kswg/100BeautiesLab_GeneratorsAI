@@ -407,3 +407,50 @@ def test_route_compare_waits_for_full_cost_and_counts_openai_images(tmp_path):
 def test_newcombe_paired_lower_matches_published_table():
     compare = _compare()
     assert compare.newcombe_paired_lower(20, 12, 2, 16, z=1.95996398454) == pytest.approx(0.0562, abs=0.0001)
+
+
+def test_openai_usage_wraps_what_exists_and_marks_missing_as_incomplete(monkeypatch):
+    """古い SDK で responses が無くても chat などは包み、記録を「不完全」にする（Codex のレビュー指摘）。"""
+    import types
+
+    from src.utils import openai_usage
+
+    class Chat:
+        def create(self, **kwargs):
+            return types.SimpleNamespace(usage=None)
+
+    module = types.ModuleType("fake_openai_chat")
+    module.Chat = Chat
+    monkeypatch.setitem(sys.modules, "fake_openai_chat", module)
+    monkeypatch.setattr(openai_usage, "_TARGETS", (("fake_openai_chat", "Chat", "create", "chat"),
+                                                   ("fake_openai_missing", "Responses", "create", "responses")))
+    monkeypatch.setattr(openai_usage, "_WRAPPED", set())
+    with openai_usage.run_scope() as usage:
+        Chat().create(model="gpt-x")
+        summary = usage.summary()
+    assert summary["totals"]["calls"] == 1
+    assert summary["complete"] is False and summary["instrumented"] == ["chat"]
+
+
+def test_route_compare_excludes_runs_with_incomplete_openai_records(tmp_path):
+    import json
+
+    compare = _compare()
+    run = _summary(tmp_path, "run", 3)
+    data = json.loads((run / "pipeline_summary.json").read_text(encoding="utf-8"))
+    data["openai_usage"]["totals"]["image_calls"] = 0
+    data["openai_usage"]["complete"] = False
+    (run / "pipeline_summary.json").write_text(json.dumps(data), encoding="utf-8")
+    assert compare.read_run(str(run)).image_counts_complete is False
+
+
+def test_documented_pack_examples_load():
+    """docs とモジュールの説明にある pack の例が、そのまま読み込めること。"""
+    import re
+
+    from src.pipeline import prompt_pack
+
+    doc = (Path(__file__).resolve().parents[1] / "docs" / "usage-prompt-pack.md").read_text(encoding="utf-8")
+    block = re.search(r"```yaml\n(schema: prompt-pack/v1.*?)```", doc, re.S)
+    assert block, "docs の pack の例が見つからない"
+    prompt_pack.parse_pack(__import__("yaml").safe_load(block.group(1)))

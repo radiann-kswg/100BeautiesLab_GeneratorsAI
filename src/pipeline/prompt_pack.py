@@ -23,7 +23,7 @@ pack には DB の特徴（耳・尻尾・髪色など）を書かない。チ�
       final_count: 1              # 完成画像の枚数（1〜3。省略時は既定 3。3段との比較では 1 にそろえる, #119）
       observation_cache: true     # 公式画の観察を実行をまたいで使い回す（省略時は使わない, #119）
       route: five_stage           # 生成の経路（five_stage か three_stage。省略時は five_stage, #119）
-      candidate_count: 3          # 3段の清書の候補の枚数（2〜3。three_stage のときだけ。省略時は 3）
+      # candidate_count: 3        # 3段の清書の候補の枚数（2〜3。three_stage のときだけ。省略時は 3）
     notes: "Gemini 試行 2026-12-12 の 1 枚目"
 
 読み込みは :func:`load_pack`（ファイルのパスか YAML の文字列）。:meth:`PromptPack.generate_kwargs` が

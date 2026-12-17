@@ -35,6 +35,8 @@ class RunUsage:
     """1 回の実行の OpenAI 呼び出し。"""
 
     calls: list[dict] = field(default_factory=list)
+    complete: bool = True               # SDK の呼び出しを全部包めたか。False なら回数は下限でしかない
+    instrumented: list[str] = field(default_factory=list)
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def record(self, *, kind: str, model: str, ok: bool, usage: Any = None, images: int = 0, error: str = "") -> None:
@@ -71,12 +73,21 @@ class RunUsage:
                 **totals,
             },
             "by_model": by_model,
+            "complete": self.complete,
+            "instrumented": list(self.instrumented),
         }
 
 
 _CURRENT: contextvars.ContextVar[RunUsage | None] = contextvars.ContextVar("openai_run_usage", default=None)
 _INSTALL_LOCK = threading.Lock()
-_INSTALLED = False
+#: 包む呼び出し（モジュール, クラス, メソッド, 種類）。SDK の版によって無いものは包めず、記録は「不完全」になる
+_TARGETS = (
+    ("openai.resources.chat.completions", "Completions", "create", "chat"),
+    ("openai.resources.responses", "Responses", "create", "responses"),
+    ("openai.resources.images", "Images", "generate", "image_generate"),
+    ("openai.resources.images", "Images", "edit", "image_edit"),
+)
+_WRAPPED: set[str] = set()
 
 
 def current() -> RunUsage | None:
@@ -106,24 +117,27 @@ def _wrap(method: Any, kind: str) -> Any:
 
 
 def install() -> bool:
-    """SDK の呼び出しを 1 度だけ包む。openai が入っていなければ何もせず False。"""
-    global _INSTALLED
+    """SDK の呼び出しを 1 度だけ包む。全部包めたら True（openai が無い・古い版で一部が無いときは False）。
+
+    包めた呼び出しはそれぞれ記録する。1 つが無くても、ほかは包む（古い SDK に responses が無いなど）。
+    """
+    import importlib
+
     with _INSTALL_LOCK:
-        if _INSTALLED:
-            return True
-        try:
-            from openai.resources.chat.completions import Completions
-            from openai.resources.images import Images
-            from openai.resources.responses import Responses
-        except ImportError:
-            return False
-        for owner, name, kind in ((Completions, "create", "chat"), (Responses, "create", "responses"),
-                                  (Images, "generate", "image_generate"), (Images, "edit", "image_edit")):
-            method = getattr(owner, name, None)
-            if method is not None and not getattr(method, "__openai_usage_wrapped__", False):
-                setattr(owner, name, _wrap(method, kind))
-        _INSTALLED = True
-        return True
+        for module_name, owner_name, method_name, kind in _TARGETS:
+            if kind in _WRAPPED:
+                continue
+            try:
+                owner = getattr(importlib.import_module(module_name), owner_name)
+            except (ImportError, AttributeError):
+                continue
+            method = getattr(owner, method_name, None)
+            if method is None:
+                continue
+            if not getattr(method, "__openai_usage_wrapped__", False):
+                setattr(owner, method_name, _wrap(method, kind))
+            _WRAPPED.add(kind)
+        return len(_WRAPPED) == len(_TARGETS)
 
 
 @contextmanager
@@ -133,8 +147,8 @@ def run_scope() -> Iterator[RunUsage]:
     if outer is not None:
         yield outer
         return
-    install()
-    usage = RunUsage()
+    complete = install()
+    usage = RunUsage(complete=complete, instrumented=sorted(_WRAPPED))
     token = _CURRENT.set(usage)
     try:
         yield usage

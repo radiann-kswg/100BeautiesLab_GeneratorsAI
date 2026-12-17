@@ -96,7 +96,8 @@ def read_run(run_dir: str, api_usd: float | None = None) -> RunCalls | None:
         openai_calls=int(openai.get("calls", 0)),
         openai_images=int(openai.get("image_calls", 0)),
         image_counts_complete=all(type(totals.get("image_calls")) is int and totals["image_calls"] >= 0
-                                  for totals in (gemini, openai)),
+                                  for totals in (gemini, openai))
+        and (data.get("openai_usage") or {}).get("complete") is not False,   # SDK を包めなかった記録は数え漏れがある
         api_usd=api_usd,
         openai_tokens=int(openai.get("total_tokens", 0)
                           or openai.get("input_tokens", 0) + openai.get("output_tokens", 0)
