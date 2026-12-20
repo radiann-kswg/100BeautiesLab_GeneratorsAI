@@ -26,6 +26,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from src.tools.verify_appearance_detail import (  # noqa: E402
+    DEFAULT_DB_BASE,
     _char_label,
     audit_coverage,
     build_color_attr_proposal_md,
@@ -45,6 +46,8 @@ from src.tools.verify_appearance_detail import (  # noqa: E402
 )
 
 def test_load_design_enums_resolves_split_and_inline_labels():
+    if not (Path(DEFAULT_DB_BASE) / "pkg" / "python" / "creationsdb" / "__init__.py").is_file():
+        return
     with tempfile.TemporaryDirectory() as folder:
         data = Path(folder) / "data"
         defs = data / "VarsDef"
