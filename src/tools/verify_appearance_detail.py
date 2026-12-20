@@ -491,7 +491,15 @@ def load_design_enums(creations_db_base: str = DEFAULT_DB_BASE) -> dict[str, dic
     meta_path = Path(creations_db_base) / "data" / "db_meta.json"
     if not meta_path.exists():
         return {"body_part": {}, "element": {}}
-    vars_def = (json.loads(meta_path.read_text(encoding="utf-8")).get("General") or {}).get("$VarsDef") or {}
+
+    # データの参照先を変えても、辞書の解決には固定したサブモジュールの実装を使う。
+    pkg = str(Path(DEFAULT_DB_BASE) / "pkg" / "python")
+    if pkg not in sys.path:
+        sys.path.insert(0, pkg)
+    from creationsdb import CreationsDBClient
+
+    meta = CreationsDBClient(creations_db_base).get_meta()
+    vars_def = meta["General"]["$VarsDef"]
 
     def _labels(key: str, label_key: str) -> dict[str, str]:
         return {
