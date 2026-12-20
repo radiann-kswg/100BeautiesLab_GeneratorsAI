@@ -33,6 +33,7 @@ from src.tools.verify_appearance_detail import (  # noqa: E402
     entries_signature,
     excluded_for_form,
     load_cache,
+    load_design_enums,
     format_entry,
     normalize_color_suggestions,
     normalize_hex_locations,
@@ -42,6 +43,24 @@ from src.tools.verify_appearance_detail import (  # noqa: E402
     save_cache,
     summarize,
 )
+
+def test_load_design_enums_resolves_split_and_inline_labels():
+    with tempfile.TemporaryDirectory() as folder:
+        data = Path(folder) / "data"
+        defs = data / "VarsDef"
+        defs.mkdir(parents=True)
+        meta = {"General": {"$VarsDef": {
+            "$EnumDef_DesignBodyPart": {"varsDefFile": "enum_DesignBodyPart.json"},
+            "$EnumDef_DesignElement": {"#Element_Motif": {"DesignElement_JP": "モチーフ"}},
+        }}}
+        (data / "db_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        labels = {"#BodyPart_Arm": {"BodyPart_JP": "腕"}}
+        (defs / "enum_DesignBodyPart.json").write_text(json.dumps(labels), encoding="utf-8")
+        assert load_design_enums(folder) == {
+            "body_part": {"#BodyPart_Arm": "腕"},
+            "element": {"#Element_Motif": "モチーフ"},
+        }
+
 
 _RECORD = {
     "db_record": {
@@ -285,6 +304,7 @@ def test_audit_coverage_flags_missing_body_part_per_form() -> None:
 
 
 if __name__ == "__main__":
+    test_load_design_enums_resolves_split_and_inline_labels()
     test_entries_for_form_keeps_shared_and_drops_other_form()
     test_format_entry_keeps_enum_and_text_values()
     test_normalize_results_fills_missing_and_drops_garbage()

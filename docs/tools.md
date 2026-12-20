@@ -308,6 +308,8 @@ env `CREATIONS_DB_PACKAGE_ENABLE` で動作切替。
 `_creations-ai/creations-db/` は read-only 扱いのため、指摘は直接編集ではなく
 [100BeautiesLab_CreationsDB](https://github.com/radiann-kswg/100BeautiesLab_CreationsDB) の Issue として送る。
 
+身体部位とデザイン要素の日本語ラベルは、固定した CreationsDB の Python クライアント（`CreationsDBClient.get_meta()`）で取得する。`db_meta.json` に直接書かれた定義と、`varsDefFile` で `data/VarsDef/` を参照する定義の両方を扱う。
+
 検査は 2 種類あり `--check` で切り替える。
 
 | `--check` | 問い | 出力 |
