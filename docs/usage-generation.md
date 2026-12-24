@@ -92,7 +92,7 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 - NumberTales 以外の作品はコアフォルダ形態を持たないため、`--form` の指定にかかわらず `humanoid` として扱う。プロンプトからコアフォルダ・私服の区別などの固定文言を外し、作品名も切り替える。
 - AIHints を持たない作品では、`AppearanceDetail` の文面を外見の正典として Stage 2 の観察へ進む（NumberTales は従来どおり AIHints が正典で、無ければ確認待ち）。バッチの `skip_no_hints` も同じ基準で判定する。
 - `Formation` が形態名でない項目（豹変系女子の `beforeChange` / `afterChanged`、獣爾騎兵の `normal` / `beasted`）は作品内の状態として扱う。`beforeChange` と `normal` は通常の項目、それ以外は「別状態だけの特徴。シーンがこの状態を指定した場合だけ描く」と付けて `[DB部位別仕様]` に残す。
-- インデックスが複数キーで、先頭の値だけでは一意にならない作品（アンオースドロジカ `#DB_PrimaryMobs` の `Logic.LogicSeries` `74x` と `Logic.Num` `181`）は、先頭のレコード以外をバッジ（`74x181`）で指す。`74x` だけを渡すと先頭のレコードになる。
+- インデックスが複数キーで、先頭の値だけでは一意にならない作品（アンオースドロジカ `#DB_PrimaryMobs` の `Logic.LogicSeries` `74x` と `Logic.Num` `181`）は、先頭のレコード以外をバッジ（`74x181`）で指す。`74x` だけを渡すと先頭のレコードになる。番号が系統の値で始まるもの（4000 系・4500 系）は系統を重ねず、番号だけがバッジになる（系統 `40` と番号 `4001` → `4001`）。
 - 人型とは限らない種族（アンオースドロジカのオートマトンなど）は、作品別の形態共通データセットの `race_profiles.<RaceType>`（[`tools.md`](tools.md) の 3 章）で `[形態固定ルール]`・体のつくりの禁止語・保つ特徴を置き換える。宣言の無い作品・種族は従来の人型の規則のまま。
 - 出力フォルダーは `…_{provider}_humanoid_num{識別子}`（例: `…_pipeline_humanoid_numMouse`）。作品キーは `run_meta.json` に残る。
 - 作品をまたぐ合同は `--nums` から指定する。`--natural` / `--story` の名前解決と SDXL の LoRA は NumberTales 向け。

@@ -54,6 +54,15 @@ def test_badges_follow_the_upstream_declaration():
         assert work == record["work_key"] and find_character(num, work)["id"] == record["id"], record["id"]
 
 
+def test_badge_omits_a_series_already_in_the_number():
+    # 上流 tests/graph.badge.test.js と同じ例。汎用オートマトンの実際の宣言で確かめる
+    for series, num, badge in (("40", 4001, "4001"), ("40", "40106", "40106"), ("45", "4511", "4511"),
+                               ("74x", "181", "74x181"), ("K155", "ID1", "K155ID1"), ("40", None, "40")):
+        record = {"work_key": "#Works_UnauthedLogica", "db_key": "#DB_PrimaryMobs",
+                  "data": {"Logic": {"LogicSeries": series, "Num": num}}}
+        assert record_badge(record) == badge
+
+
 @pytest.mark.parametrize("args, expected", [
     ((57,), (57, "corefolder", _NTS)),
     (("NTS-2B",), ("2-alt", "corefolder", _NTS)),
