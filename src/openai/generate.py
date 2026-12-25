@@ -41,6 +41,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 from src.utils.dataset import (  # noqa: E402
     IMAGE_TEXT_POLICY, _build_number_print_block, build_appearance_detail_block, is_detail_reference,
+    is_tails_unit_reference,
     resolve_badge,
     resolve_target,
 )
@@ -76,6 +77,68 @@ def _local_image_to_data_url(path: str) -> str | None:
     raw, mime = loaded
     encoded = base64.b64encode(raw).decode("ascii")
     return f"data:{mime};base64,{encoded}"
+
+
+MAX_EDIT_IMAGES = 16  # images.edit に渡せる入力画像の上限 (修正対象も含む)
+_DETAIL_ROLES = {
+    "numbermark": "official close-up of the number mark: match its glyph shape and orientation",
+    "halo": "official close-up of the halo: match its shape and structure",
+    "wing": "official close-up of the wings: match their shape and structure",
+}
+
+
+def _edit_reference_role(path: str, *, target: bool = False) -> str:
+    """images.edit に添付した 1 枚の役割。画像の番号と組にしてプロンプトに書く。"""
+    if target:
+        return "EDIT TARGET. Edit this image and keep everything the instructions below do not mention."
+    if is_tails_unit_reference(path):
+        return ("official close-up of the tails: match the count, bundles, branching and tip colours. "
+                "Drawn from behind, so the right side of this image is the character's own right.")
+    if is_detail_reference(path):
+        folder = Path(path).parent.name.lower()
+        return _DETAIL_ROLES.get(folder, "official close-up of a design part: match its shape and structure") + "."
+    return ("official character design: the reference for face, hair, eyes, ears, outfit and colours. "
+            "Do not copy its pose, composition or background.")
+
+
+def _edit_reference_block(attached: list[dict[str, str]]) -> str:
+    """実際に添付した順の「Image N: 役割」。読めずに外した画像は番号に数えない。"""
+    return "\n".join([
+        "[Input images, in the order attached]",
+        *(f"Image {i}: {item['role']}" for i, item in enumerate(attached, start=1)),
+        "Official images are for checking the design only. If the instructions below ask for a different outfit, "
+        "state or prop, follow the instructions. Do not paste close-ups, captions or labels into the picture.",
+    ])
+
+
+def _load_edit_images(paths: list[str], iterate_source: Path | None) -> tuple[list[Any], list[dict[str, str]]]:
+    """images.edit へ渡す画像と、その並びどおりの記録 ({path, role}) を返す。読めない画像は両方から外す。
+
+    修正対象が読めないときは ValueError にする (公式画を修正対象と取り違えて編集させない)。
+    """
+    from io import BytesIO
+
+    from src.utils.image_io import MIME_TO_EXTENSION, load_reference_bytes
+
+    limit = min(MAX_EDIT_IMAGES, 4 + sum(is_detail_reference(p) for p in paths))  # 部位図に専用枠
+    files: list[Any] = []
+    attached: list[dict[str, str]] = []
+    for path in paths:
+        target = iterate_source is not None and path == str(iterate_source)
+        # 2026-08-29: 巨大画像 (catalog 等) は共有ガードで縮小してから投入する。
+        loaded = load_reference_bytes(path, strict=True)
+        if loaded is None:  # 壊れ画像はスキップ
+            if target:
+                raise ValueError(f"修正対象の画像を読めません: {path}")
+            continue
+        data, mime = loaded
+        buffer = BytesIO(data)
+        buffer.name = Path(path).stem + MIME_TO_EXTENSION.get(mime, ".png")
+        files.append(buffer)
+        attached.append({"path": path, "role": _edit_reference_role(path, target=target)})
+        if len(files) >= limit:
+            break
+    return files, attached
 
 
 def generate_image_dalle(
@@ -195,6 +258,21 @@ def generate_image_dalle(
         local_list.insert(0, iterate_path_str)
         references["local_paths"] = local_list
 
+    # gpt-image 系はローカル参照画像があれば images.edit で投入する。読み込みはログより先に済ませ、
+    # 実際に添付した並びの番号と役割を prompt.txt / run_meta.json にもそのまま残す。
+    open_files: list[Any] = []
+    attached: list[dict[str, str]] = []
+    load_error: Exception | None = None
+    if model.startswith("gpt-image") and references["local_paths"]:
+        try:
+            open_files, attached = _load_edit_images(references["local_paths"], iterate_source_path)
+            if not attached and any(Path(p).is_file() for p in references["local_paths"]):
+                raise ValueError("参照ローカル画像が全て読めませんでした (壊れ画像)")
+        except (OSError, ValueError) as err:
+            load_error = err
+    if attached:
+        prompt_text = _edit_reference_block(attached) + "\n\n" + prompt_text
+
     print(f"[INFO] キャラクター: {record['data'].get('Name_JP') or record['data'].get('Name') or num} / 形態: {form}")
     print(f"[INFO] モデル: {model} / サイズ: {size}")
     print(
@@ -216,6 +294,7 @@ def generate_image_dalle(
             "quality_requested": requested_quality,
             "reference_urls": references["urls"],
             "reference_local_paths": references["local_paths"],
+            "attached_references": attached,
             "character_name": record["data"].get("Name_JP") or record["data"].get("Name") or str(num),
             "scene": scene or "",
             "style": style or "",
@@ -248,50 +327,19 @@ def generate_image_dalle(
 
     out_path = output_dir / f"num{format_num(num)}_{form}_dalle.png"
 
-    # gpt-image-1 はマルチモーダル参照画像入力 (images.edit) に対応している。
-    # ローカル参照画像が1枚以上あり、かつモデルが gpt-image 系なら edit 経由を優先する。
-    use_image_edit = (
-        model.startswith("gpt-image")
-        and bool(references["local_paths"])
-    )
+    use_image_edit = bool(attached) or load_error is not None
     api_mode = "images.edit" if use_image_edit else "images.generate"
     print(f"[INFO] OpenAI API: {api_mode}")
 
-    open_files: list[Any] = []
     try:
         try:
+            if load_error is not None:
+                raise load_error
             if use_image_edit:
-                image_paths = [
-                    Path(p)
-                    for p in references["local_paths"]
-                    if Path(p).exists() and Path(p).is_file()
-                ][:4 + sum(is_detail_reference(p) for p in references["local_paths"])]  # 部位図に専用枠
-                if not image_paths:
-                    use_image_edit = False
-                    api_mode = "images.generate"
-                    print("[INFO] 参照ローカル画像が無いため images.generate にフォールバック")
-
-            if use_image_edit:
-                # 2026-08-29: 巨大画像 (catalog 等) は共有ガードで縮小してから投入する。
-                from io import BytesIO
-
-                from src.utils.image_io import MIME_TO_EXTENSION, load_reference_bytes
-
-                open_files = []
-                for p in image_paths:
-                    loaded = load_reference_bytes(p)
-                    if loaded is None:  # 壊れ画像はスキップ
-                        continue
-                    data, mime = loaded
-                    buf = BytesIO(data)
-                    buf.name = p.stem + MIME_TO_EXTENSION.get(mime, ".png")
-                    open_files.append(buf)
-                if not open_files:
-                    raise ValueError("参照ローカル画像が全て読めませんでした (壊れ画像)")
                 image_arg = open_files[0] if len(open_files) == 1 else open_files
                 print(
                     f"[INFO] images.edit に参照画像 {len(open_files)} 件を投入: "
-                    + ", ".join(p.name for p in image_paths)
+                    + ", ".join(Path(item["path"]).name for item in attached)
                 )
                 response = client.images.edit(
                     model=model,

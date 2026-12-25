@@ -116,7 +116,8 @@ NumberTales 以外の作品は `num{NNN}` の位置に作品内の識別子が�
 | `use_reference_input`   | 参照画像経路を通ったかどうか                                                           |
 | `iteration`             | i2i 時のチェーン情報 (詳細は [`usage-iterate.md`](usage-iterate.md))                   |
 | `reference_urls`        | プロンプトに含めた参照画像 URL リスト                                                  |
-| `reference_local_paths` | 実バイトを添付したローカル画像パスリスト (Gemini Part.from_bytes / OpenAI images.edit) |
+| `reference_local_paths` | 添付候補のローカル画像パスリスト (Gemini Part.from_bytes / OpenAI images.edit)。枚数の上限や壊れ画像で外れることがある |
+| `attached_references`   | OpenAI の `images.edit` に実際に添付した画像の並び (`path` / `role`)。読めずに外した画像は入らない。プロンプト先頭の `Image N: 役割` と同じ番号・順序 |
 | `record_capabilities`   | キャラ/形態の AI ヒント有無、衣装語フィルタ前後件数、DB 画像存在チェック等             |
 | `ai_training_gate`      | AI 学習/生成オプトアウト・ゲートの判定 ([`usage-generation.md`](usage-generation.md) の 1-1) |
 | `content_restrictions`  | プロンプトに足した、原著作者のガイドラインの禁止事項 ([`usage-generation.md`](usage-generation.md) の 1-2)。`work_key` / `group_ja`（ガイドラインの列）/ `violations`（全作品共通の違反行為）/ `violation_details`（違反行為の説明。上流が出す版だけ）/ `restricted[]`（`label_ja` / `label_en` / `raw` / `kind`: `prohibited` / `permit_required` / `see_notes`。上流が出す版では `detail_ja` / `note_refs` も）/ `permitted`（依頼者が `--permit` で外した項目）/ `notes`（項目・列から参照される注釈）。上流に宣言が無い版では `null`。2026-11-30 以前のログには無い |

@@ -163,7 +163,7 @@ Gemini / ChatGPT 系 API を用いた画像生成プロンプトの組み立て�
 - Stage 4 の差し戻しは再生成後の検査合格で清書候補に入る。未解決の元ラフは `needs_regen`、検査不能は `unverified` で追跡する（[出力ログ](docs/output-and-logs.md)）。
 - 各実行ディレクトリ配下に必ず次の 3 ファイルを残す（上書き禁止・追記マージのみ）。
   - `prompt.txt` — モデルに渡したプロンプト本文
-  - `run_meta.json` — provider/model/参照画像/生成結果/エラー要旨などの構造化メタ
+  - `run_meta.json` — モデル・生成結果・エラーなどの構造化メタ。OpenAI 編集の実添付は `attached_references` を確認する
   - `notes.md` — 手書きレビュー用テンプレ（成功度・気になった点・改善案）
 - 実装: [`src/utils/run_log.py`](src/utils/run_log.py) の `initialize_run_logs()` / `finalize_run_logs()`。
 - 失敗時もログは必ず残し、成功プロンプトとの差分を後から比較できるようにする。

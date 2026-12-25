@@ -11,6 +11,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
@@ -78,6 +80,13 @@ def test_no_labels_when_none(tmp_path, monkeypatch):
     monkeypatch.setattr(image_io, "load_reference_bytes", lambda p: (_PNG, "image/png"))
     parts = _build_reference_parts(_Types, [], [_write(tmp_path, "a.png")], labels=None)
     assert [p.kind for p in parts] == ["image"]
+
+
+def test_gemini_edit_fails_before_attaching_official_images_when_the_rough_is_corrupt(tmp_path):
+    rough = _write(tmp_path, "rough.png")
+    official = _write(tmp_path, "official.png")
+    with pytest.raises(ValueError, match="修正対象の画像を読めません"):
+        _build_reference_parts(_Types, [], [rough, official], required_local=Path(rough))
 
 
 def test_stage4_missing_reaches_correction_prompt(tmp_path, monkeypatch):
