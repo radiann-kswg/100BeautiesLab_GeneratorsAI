@@ -223,3 +223,58 @@ def test_appearance_details_spell_out_the_characters_own_side():
     block = build_appearance_detail_block(find_character(25), "corefolder")
     assert LATERALITY_RULE in block and "本人の左側は画面の右側" in block
     assert "- Chest / character's Left / NumberMark:" in block
+
+
+def _edit_run(tmp_path, monkeypatch, refs, **kwargs):
+    import openai
+    from src.openai import generate as og
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-real-key")
+    monkeypatch.setattr(og, "collect_reference_images", lambda *a, **kw: {"urls": [], "local_paths": list(refs)})
+    calls = []
+
+    def edit(**kw):
+        calls.append(kw)
+        return NS(data=[NS(b64_json=base64.b64encode(Path(refs[0]).read_bytes()).decode("ascii"))])
+    monkeypatch.setattr(openai, "OpenAI", lambda **kw: NS(images=NS(edit=edit)))
+    result = og.generate_image_dalle(28, out_dir=str(tmp_path / "out"), model="gpt-image-1",
+                                     prompt_override="fix", **kwargs)
+    meta = json.loads(next((tmp_path / "out").rglob("run_meta.json")).read_text(encoding="utf-8"))
+    return result, calls, meta
+
+
+def test_openai_edit_numbers_images_as_actually_attached(tmp_path, monkeypatch):
+    refs = collect_reference_images(find_character(28))["local_paths"]
+    rough = tmp_path / "rough.png"
+    rough.write_bytes(Path(refs[0]).read_bytes())
+    broken = tmp_path / "broken.png"
+    broken.write_bytes(b"not an image")
+    result, (call,), meta = _edit_run(tmp_path, monkeypatch, [refs[0], str(broken), *refs[1:]],
+                                      iterate_from=str(rough))
+    attached = meta["attached_references"]
+    images = call["image"]
+    assert result and len(images) == len(attached)
+    assert "Image 1: EDIT TARGET" in call["prompt"] and call["prompt"].count("EDIT TARGET") == 1
+    assert "Image 2: official character design" in call["prompt"]
+    for number, (image, item) in enumerate(zip(images, attached), start=1):
+        assert Path(image.name).stem == Path(item["path"]).stem      # 壊れ画像で番号がずれない
+        assert f"Image {number}: {item['role']}" in call["prompt"]
+        if "/attr/numberMark/" in item["path"].replace("\\", "/"):
+            assert "number mark" in item["role"]
+    assert str(broken) not in [item["path"] for item in attached]
+    logged = next((tmp_path / "out").rglob("prompt.txt")).read_text(encoding="utf-8")
+    assert "Image 1: EDIT TARGET" in logged
+
+
+def test_openai_edit_never_edits_an_official_image_when_the_rough_is_broken(tmp_path, monkeypatch):
+    refs = collect_reference_images(find_character(28))["local_paths"]
+    rough = tmp_path / "rough.png"
+    rough.write_bytes(b"not an image")
+    result, calls, meta = _edit_run(tmp_path, monkeypatch, refs, iterate_from=str(rough))
+    assert result is None and calls == [] and meta["status"] == "failed"
+
+
+def test_edit_reference_roles():
+    from src.openai.generate import _edit_reference_role
+    assert "from behind" in _edit_reference_role("x/attr/tailsUnit/a.png")
+    assert "number mark" in _edit_reference_role("x/attr/numberMark/a.png")
+    assert "design part" in _edit_reference_role("x/attr/emblem/a.png")
