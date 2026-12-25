@@ -130,9 +130,10 @@ def _build_reference_parts(
     ref_local_paths: list[str],
     limit: int = 4,
     labels: dict[str, str] | None = None,
+    required_local: Path | None = None,
 ) -> list[Any]:
     """参照画像を Part 列にする。labels があれば各画像の直前に役割ラベルのテキストを挟む。
-    limit は画像枚数の上限 (ラベルは数えない)。"""
+    limit は画像枚数の上限 (ラベルは数えない)。改稿の起点は先頭に添付し、読めなければ失敗する。"""
     parts: list[Any] = []
     n_images = 0
     attached_locals: set[Path] = set()
@@ -150,8 +151,19 @@ def _build_reference_parts(
             parts.append(types_module.Part.from_text(text=f"[参照{n_images}｜{label}]"))
         parts.append(types_module.Part.from_bytes(data=data, mime_type=mime))
 
+    if required_local is not None:
+        loaded = load_reference_bytes(required_local, strict=True)
+        if loaded is None:
+            raise ValueError(f"修正対象の画像を読めません: {required_local}")
+        _push(*loaded, str(required_local))
+        attached_locals.add(required_local.resolve())
+        if n_images >= limit:
+            return parts
+
     for path in ref_local_paths:
         p = Path(path)
+        if p == required_local:
+            continue
         if not p.exists() or not p.is_file():
             continue
         loaded = load_reference_bytes(p)
@@ -467,10 +479,15 @@ def generate_image(
     )
     print(f"[INFO] ログ: {log_paths['meta']}")
 
+    try:
+        ref_parts = _build_reference_parts(
+            types, ref_urls, ref_locals, limit=ref_limit, labels=ref_labels, required_local=iterate_source_path
+        )
+    except ValueError as err:
+        print(f"[ERROR] {err}")
+        finalize_run_logs(output_dir, status="failed", results=[], errors=[{"messages": [str(err)]}])
+        return []
     client = genai.Client(api_key=api_key, http_options={"timeout": _api_timeout})
-    ref_parts = _build_reference_parts(
-        types, ref_urls, ref_locals, limit=ref_limit, labels=ref_labels
-    )
     use_reference_input = bool(ref_parts)
     multimodal_model = model
     if use_reference_input:

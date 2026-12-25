@@ -32,7 +32,9 @@ MIME_TO_EXTENSION: dict[str, str] = {
 }
 
 
-def load_reference_bytes(path: Path | str, max_side: int = 2048) -> tuple[bytes, str] | None:
+def load_reference_bytes(
+    path: Path | str, max_side: int = 2048, *, strict: bool = False
+) -> tuple[bytes, str] | None:
     """参照画像のバイト列と MIME を返す。長辺が max_side を超える場合は縮小する。
 
     2026-08-29: catalog (キャラデザ表 9000×6000 級) を参照許可したため、
@@ -44,9 +46,15 @@ def load_reference_bytes(path: Path | str, max_side: int = 2048) -> tuple[bytes,
       (宣言 MIME と実体の不一致は API 側で 400 になるため)。
     - 画像として読めないファイルは **None を返す** (呼び出し側はスキップする)。
     PIL 不在時は既知シグネチャの画像のみ原本バイトで返す。
+    strict では読み取りや画素のデコードに失敗した画像を除外し、PNG・JPEG・WebP 以外を PNG にする。
     """
     p = Path(path)
-    raw = p.read_bytes()
+    try:
+        raw = p.read_bytes()
+    except OSError:
+        if strict:
+            return None
+        raise
     fmt = detect_image_format(raw[:16])
     mime = fmt[1] if fmt else None
     try:
@@ -55,20 +63,23 @@ def load_reference_bytes(path: Path | str, max_side: int = 2048) -> tuple[bytes,
         from PIL import Image
 
         with Image.open(BytesIO(raw)) as im:
-            if mime and max(im.size) <= max_side:
+            native_format = mime and (not strict or mime in {"image/png", "image/jpeg", "image/webp"})
+            if native_format and max(im.size) <= max_side:
+                if strict:
+                    im.load()
                 return raw, mime
             if max(im.size) > max_side:
                 im.thumbnail((max_side, max_side), Image.LANCZOS)
                 print(f"[INFO] 参照画像を縮小して添付: {p.name} -> 長辺 {max(im.size)}px")
             else:
-                print(f"[WARN] 画像シグネチャ不一致のため PNG へ正規化: {p.name}")
+                print(f"[INFO] 参照画像を PNG へ正規化: {p.name}")
             buf = BytesIO()
             im.convert("RGBA").save(buf, format="PNG")
             return buf.getvalue(), "image/png"
     except ImportError:
-        return (raw, mime) if mime else None
+        return (raw, mime) if mime and not strict else None
     except Exception:  # noqa: BLE001
-        if mime:
+        if mime and not strict:
             # シグネチャは正常だが PIL で開けない → 原本のまま返す (縮小なし)
             return raw, mime
         print(f"[WARN] 参照画像として読めないためスキップ: {p.name}")

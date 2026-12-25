@@ -83,8 +83,7 @@ python -m src.openai.generate --badge 57 --form corefolder --mode dalle `
   --revisions "番号位置を頭部寄りに; マーキングを少し大きく"
 ```
 
-> OpenAI で i2i を効かせるには、`.env` の `DALLE_MODEL=gpt-image-1` が必須。
-> `dall-e-3` は `images.edit` で複数画像入力に未対応のため、純テキスト生成にフォールバックしてしまう。
+> 単体 CLI の OpenAI i2i では、`.env` の `DALLE_MODEL` に画像編集対応モデル（例 `gpt-image-2.6-sunburst`）を指定する。
 
 ### 修正指示の文法
 
@@ -273,7 +272,7 @@ i2i は「直前の結果を見ながら 1 件ずつ調整する」用途のた�
 | 症状                                   | 対処                                                                                                                                                 |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[ERROR] --iterate-from の解決に失敗`  | パスが存在するか、画像拡張子が `.png/.jpg/.jpeg/.webp` のどれかを確認                                                                                |
-| 改稿後の画像が前回とまったく別物になる | プロバイダが i2i を効かせていない可能性。`gpt-image-1` 利用中か、Gemini 側で参照画像が空でないかを `run_meta.json` の `reference_local_paths` で確認 |
+| 改稿後の画像が前回とまったく別物になる | OpenAI は `run_meta.json` の `attached_references` で先頭に改稿元があるかを確認する。Gemini は `iteration` と `use_reference_input` で改稿元と参照入力の使用を確認する |
 | 修正指示が反映されない                 | `--revisions` の `;` 区切りが正しく分割されているか `prompt.txt` 先頭で確認。複数行 here-string は PowerShell 構文に注意                             |
 | `iter` ラベルが毎回 `iter1` のまま     | 起点ファイル名・親ディレクトリ名のどちらにも `iterN` パターンが無い。生成済みフォルダ名を直接渡す (例: `output/.../..._num057_iter1`)                |
 
