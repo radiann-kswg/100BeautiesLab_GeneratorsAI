@@ -236,7 +236,7 @@ def _edit_run(tmp_path, monkeypatch, refs, **kwargs):
         calls.append(kw)
         return NS(data=[NS(b64_json=base64.b64encode(Path(refs[0]).read_bytes()).decode("ascii"))])
     monkeypatch.setattr(openai, "OpenAI", lambda **kw: NS(images=NS(edit=edit)))
-    result = og.generate_image_dalle(28, out_dir=str(tmp_path / "out"), model="gpt-image-1",
+    result = og.generate_image_dalle(28, out_dir=str(tmp_path / "out"), model="gpt-image-2.6-sunburst",
                                      prompt_override="fix", **kwargs)
     meta = json.loads(next((tmp_path / "out").rglob("run_meta.json")).read_text(encoding="utf-8"))
     return result, calls, meta
@@ -265,12 +265,40 @@ def test_openai_edit_numbers_images_as_actually_attached(tmp_path, monkeypatch):
     assert "Image 1: EDIT TARGET" in logged
 
 
-def test_openai_edit_never_edits_an_official_image_when_the_rough_is_broken(tmp_path, monkeypatch):
+@pytest.mark.parametrize("broken", [b"not an image", b"\x89PNG\r\n\x1a\n"])
+def test_openai_edit_never_edits_an_official_image_when_the_rough_is_broken(tmp_path, monkeypatch, broken):
     refs = collect_reference_images(find_character(28))["local_paths"]
     rough = tmp_path / "rough.png"
-    rough.write_bytes(b"not an image")
+    rough.write_bytes(broken)
     result, calls, meta = _edit_run(tmp_path, monkeypatch, refs, iterate_from=str(rough))
     assert result is None and calls == [] and meta["status"] == "failed"
+
+
+def test_openai_edit_fails_when_the_resolved_rough_disappears(tmp_path, monkeypatch):
+    from src.openai import generate as og
+
+    refs = collect_reference_images(find_character(28))["local_paths"]
+    rough = tmp_path / "disappeared.png"
+    monkeypatch.setattr(og, "resolve_iterate_source", lambda _: (rough, tmp_path))
+    result, calls, meta = _edit_run(tmp_path, monkeypatch, refs, iterate_from=str(rough))
+    assert result is None and calls == [] and meta["status"] == "failed"
+
+
+def test_openai_edit_caps_actual_attachments_and_replaces_unreadable_candidates(tmp_path, monkeypatch):
+    from PIL import Image
+
+    detail_dir = tmp_path / "attr" / "numberMark"
+    detail_dir.mkdir(parents=True)
+    broken = detail_dir / "broken.png"
+    broken.write_bytes(b"not an image")
+    references = []
+    for index in range(17):
+        path = detail_dir / f"part-{index}.png"
+        Image.new("RGB", (8, 8)).save(path)
+        references.append(str(path))
+    result, (call,), meta = _edit_run(tmp_path, monkeypatch, [references[0], str(broken), *references[1:]])
+    assert result and len(call["image"]) == 16
+    assert [item["path"] for item in meta["attached_references"]] == references[:16]
 
 
 def test_edit_reference_roles():

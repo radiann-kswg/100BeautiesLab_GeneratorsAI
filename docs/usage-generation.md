@@ -367,14 +367,13 @@ python -m src.openai.generate --badge 57 --form corefolder [オプション]
 
 #### モデル選択ロジック
 
-- `.env` の `DALLE_MODEL` で指定 (`dall-e-3` or `gpt-image-1` 推奨)。
+- 単体 CLI では `.env` の `DALLE_MODEL` に対応するモデル（例 `gpt-image-2.6-sunburst`）を指定する。
 - モデルが `gpt-image-` 系で **ローカル参照画像が 1 枚以上ある** 場合、自動的に `images.edit` 経由 (i2i) で投入される。
   - 添付した画像ごとに `Image N: 役割`（修正対象・公式の設定画・番号や尾などの部位図）をプロンプトの先頭へ付ける。番号は実際に添付した並びで振り、読めずに外した画像は数えない。Stage 4 の部分修正も同じ。
-  - 修正対象の画像が読めないときは、公式画を代わりに編集せず失敗として記録する（Stage 4 は Gemini の部分修正に切り替わる）。
+  - 修正対象の画像が読めないときは失敗として記録し、どちらのプロバイダーでも部分修正を実行しない。OpenAI の API エラーに対する Stage 4 の Gemini フォールバックは、有効な起点画像があるときに使う。
   - 起点画像が無ければ `images.generate` (純テキスト→画像) にフォールバック。
 - `OPENAI_IMAGE_QUALITY`:
-  - `dall-e-3` は `standard` / `hd`。
-  - `gpt-image-1` は `medium` / `high` を使う (`standard` 指定時は `medium` に自動補正)。
+  - GPT Image 2.6 は `auto` / `low` / `medium` / `high` / `xhigh` / `max` に対応する。`standard` は単体 CLI で `medium` に読み替える。
 
 #### 使用例
 

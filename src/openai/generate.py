@@ -123,10 +123,10 @@ def _load_edit_images(paths: list[str], iterate_source: Path | None) -> tuple[li
     limit = min(MAX_EDIT_IMAGES, 4 + sum(is_detail_reference(p) for p in paths))  # 部位図に専用枠
     files: list[Any] = []
     attached: list[dict[str, str]] = []
-    for path in [p for p in paths if Path(p).is_file()][:limit]:
+    for path in paths:
         target = iterate_source is not None and path == str(iterate_source)
         # 2026-08-29: 巨大画像 (catalog 等) は共有ガードで縮小してから投入する。
-        loaded = load_reference_bytes(path)
+        loaded = load_reference_bytes(path, strict=True)
         if loaded is None:  # 壊れ画像はスキップ
             if target:
                 raise ValueError(f"修正対象の画像を読めません: {path}")
@@ -136,6 +136,8 @@ def _load_edit_images(paths: list[str], iterate_source: Path | None) -> tuple[li
         buffer.name = Path(path).stem + MIME_TO_EXTENSION.get(mime, ".png")
         files.append(buffer)
         attached.append({"path": path, "role": _edit_reference_role(path, target=target)})
+        if len(files) >= limit:
+            break
     return files, attached
 
 
