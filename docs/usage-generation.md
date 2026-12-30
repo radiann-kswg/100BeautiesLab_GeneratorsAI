@@ -199,7 +199,7 @@ python -m src.pipeline.text_pipeline --badge 57 --mode caption \
 | `CANVA_ACCESS_TOKEN` | Canva フィニッシング (Stage 5、`--skip-canva` で不要) |
 | `GEMINI_TEXT_MODEL` | Gemini テキストモデル (デフォルト: `gemini-2.5-flash-lite`) |
 | `GPT_MODEL` | OpenAI テキストモデル (デフォルト: `gpt-4o`、Stage 1/4 で使用) |
-| `OPENAI_CORRECTION_MODEL` | Stage 4 の部分修正に使う画像編集モデル。利用するアカウントの `images.edit` で受理されるモデルを指定する。空欄なら `gpt-image-2.6-sunburst`。`gemini` など gpt-image 以外の値なら Gemini で部分修正する。OpenAI の画像編集が失敗した場合も Gemini に切り替える |
+| `OPENAI_CORRECTION_MODEL` | Stage 4 の部分修正に使う画像編集モデル。利用するアカウントの `images.edit` で受理されるモデルを指定する。空欄なら `gpt-image-2.6-sunburst`。`gemini` など gpt-image 以外の値なら Gemini で部分修正する。OpenAI の画像編集が失敗した場合と重い違反の描き直しは、画像の送り先（`GENERATORS_IMAGE_PROVIDER`）で行う |
 
 > **Adobe 非 Firefly について**: `ADOBE_STORAGE_TYPE=local`（デフォルト）の場合、
 > Lightroom/Photoshop API の代わりに Pillow でローカル処理する (Stage 3 構図ガイド)。

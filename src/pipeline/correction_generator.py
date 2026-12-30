@@ -11,7 +11,7 @@ Stage 3 のラフ5案を入力に、以下の2ステップで修正を行う:
 
   2. 修正:
      - 軽度違反 (< _SEVERE_VIOLATION_THRESHOLD): gpt-image-1 images.edit で外科的 i2i 修正。
-       OPENAI_CORRECTION_MODEL が gpt-image 以外か、失敗時は Gemini i2i にフォールバック（未設定は gpt-image）。
+       OPENAI_CORRECTION_MODEL が gpt-image 以外なら Gemini i2i、失敗時は generate_image の既定の送り先で直す。
      - 重度違反 (≥ _SEVERE_VIOLATION_THRESHOLD): Gemini T2I でフル再生成 (形態リセット)。
      - 違反なし: pass-through。
 
@@ -764,7 +764,7 @@ def _apply_correction_gemini(
             iterate_from=iterate_path,
             prompt_override=correction_prompt,
             # OPENAI_CORRECTION_MODEL に gpt-image 以外を指定したときは、部分修正を Gemini に送る
-            **({} if correction_model().startswith("gpt-image") else {"backend": "gemini"}),
+            **({} if use_t2i or correction_model().startswith("gpt-image") else {"backend": "gemini"}),
             # i2i 修正でも DB 原典を添付する。以前は「原典に引っ張られて要素を足す」ため外して
             # いたが、原因は参照画像が無名で役割不明だったこと。generate_image が起点画像/原典の
             # 役割ラベルを各画像に付けるようになったので、原典なしで欠落特徴を直す方が害が大きい。
@@ -803,7 +803,7 @@ def _apply_correction_openai(
 
     OPENAI_CORRECTION_MODEL が gpt-image-* 系、かつ OPENAI_API_KEY が設定されている
     場合のみ動作する。修正は英語の最小化プロンプトで行い、元画像の作風・構図を最大限維持する。
-    失敗時は空リストを返し、呼び出し元が Gemini i2i にフォールバックする。
+    失敗時は空リストを返し、呼び出し元が generate_image の i2i にフォールバックする。
     """
     model = correction_model()
     if not model.startswith("gpt-image"):
@@ -995,11 +995,11 @@ def correct_rough_images(
                     and bool(os.environ.get("OPENAI_API_KEY"))
                 )
                 if use_t2i:
-                    mode_label = "T2I/Gemini (形態リセット)"
+                    mode_label = "T2I (形態リセット)"
                 elif openai_correction_ready:
-                    mode_label = "i2i/OpenAI (外科的修正) → Gemini fallback"
+                    mode_label = "i2i/OpenAI (外科的修正) → generate_image fallback"
                 else:
-                    mode_label = "i2i/Gemini (部分修正)"
+                    mode_label = "i2i (部分修正)"
                 print(
                     f"[Stage4] rough_{i:02d}: 違反 {len(violations)}件・欠落 {len(missing)}件"
                     f"・構図問題 {len(comp_issues)}件 → {mode_label}"
@@ -1019,7 +1019,7 @@ def correct_rough_images(
                         stage_dir=stage_dir, work_key=work_key, index=i,
                     )
                     if not corrected_paths:
-                        print(f"[INFO] Stage4 rough_{i:02d}: OpenAI 修正なし → Gemini i2i にフォールバック")
+                        print(f"[INFO] Stage4 rough_{i:02d}: OpenAI 修正なし → generate_image の i2i にフォールバック")
                         corrected_paths = _apply_correction_gemini(
                             record, form, rough_path=rough_path, analysis=analysis,
                             prompts=prompts, stage_dir=stage_dir, work_key=work_key,
