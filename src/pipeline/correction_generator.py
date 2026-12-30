@@ -12,7 +12,7 @@ Stage 3 のラフ5案を入力に、以下の2ステップで修正を行う:
   2. 修正:
      - 軽度違反 (< _SEVERE_VIOLATION_THRESHOLD): gpt-image-1 images.edit で外科的 i2i 修正。
        OPENAI_CORRECTION_MODEL が gpt-image 以外なら Gemini i2i、失敗時は generate_image の既定の送り先で直す。
-     - 重度違反 (≥ _SEVERE_VIOLATION_THRESHOLD): Gemini T2I でフル再生成 (形態リセット)。
+     - 重度違反 (≥ _SEVERE_VIOLATION_THRESHOLD): 既定の送り先でフル再生成 (形態リセット)。
      - 違反なし: pass-through。
 
 出力: stage4_correct/ に修正済み画像を保存。
@@ -42,7 +42,7 @@ from beauty_review import laterality
 from beauty_review.measure import measure
 from beauty_review.mixing import mixed_issues, mixing_prompt
 from src.utils import content_policy
-from src.utils import reference_allowlist
+from src.utils import gemini_usage, reference_allowlist
 from src.utils.image_io import load_reference_bytes
 from src.utils.dataset import (  # noqa: E402
     detail_view_note,
@@ -764,7 +764,7 @@ def _apply_correction_gemini(
             iterate_from=iterate_path,
             prompt_override=correction_prompt,
             # OPENAI_CORRECTION_MODEL に gpt-image 以外を指定したときは、部分修正を Gemini に送る
-            **({} if use_t2i or correction_model().startswith("gpt-image") else {"backend": "gemini"}),
+            backend=correction_image_backend(redraw=use_t2i),
             # i2i 修正でも DB 原典を添付する。以前は「原典に引っ張られて要素を足す」ため外して
             # いたが、原因は参照画像が無名で役割不明だったこと。generate_image が起点画像/原典の
             # 役割ラベルを各画像に付けるようになったので、原典なしで欠落特徴を直す方が害が大きい。
@@ -778,13 +778,22 @@ def _apply_correction_gemini(
 
 
 # ──────────────────────────────────────────
-#: Stage 4 の部分修正の既定モデル。未設定・空欄でも GPT Image で直し、Gemini の呼び出しを清書に回す（2026-12-03）。
-#: Gemini で直すときは OPENAI_CORRECTION_MODEL に gpt-image 以外の値（例: gemini）を入れる
+#: OpenAI へ送るときの Stage 4 部分修正の既定モデル。Gemini に切り戻した場合は使わない。
 DEFAULT_CORRECTION_MODEL = "gpt-image-2.6-sunburst"
 
 
 def correction_model() -> str:
     return os.environ.get("OPENAI_CORRECTION_MODEL", "").strip() or DEFAULT_CORRECTION_MODEL
+
+
+def correction_image_backend(*, redraw: bool = False) -> str:
+    """部分修正の明示的な Gemini 指定を守り、全体の切り戻しを優先する。"""
+    from src.gemini.generate import image_backend
+
+    backend = image_backend()
+    if not redraw and not correction_model().startswith("gpt-image"):
+        return "gemini"
+    return backend
 
 
 # gpt-image-1 images.edit による外科的修正
@@ -806,7 +815,7 @@ def _apply_correction_openai(
     失敗時は空リストを返し、呼び出し元が generate_image の i2i にフォールバックする。
     """
     model = correction_model()
-    if not model.startswith("gpt-image"):
+    if correction_image_backend() != "openai":
         return []
     if not os.environ.get("OPENAI_API_KEY"):
         return []
@@ -990,9 +999,10 @@ def correct_rough_images(
                 )
                 regenerated.extend(corrected_paths)
             else:
+                image_usage = gemini_usage.current()
                 openai_correction_ready = (
-                    correction_model().startswith("gpt-image")
-                    and bool(os.environ.get("OPENAI_API_KEY"))
+                    correction_image_backend() == "openai"
+                    and (image_usage is None or not image_usage.image_budget_exhausted())
                 )
                 if use_t2i:
                     mode_label = "T2I (形態リセット)"
@@ -1017,9 +1027,10 @@ def correct_rough_images(
                     corrected_paths = _apply_correction_openai(
                         record, form, rough_path=rough_path, analysis=analysis,
                         stage_dir=stage_dir, work_key=work_key, index=i,
-                    )
+                    ) if openai_correction_ready else []
                     if not corrected_paths:
-                        print(f"[INFO] Stage4 rough_{i:02d}: OpenAI 修正なし → generate_image の i2i にフォールバック")
+                        if openai_correction_ready:
+                            print(f"[INFO] Stage4 rough_{i:02d}: OpenAI 修正なし → generate_image の i2i にフォールバック")
                         corrected_paths = _apply_correction_gemini(
                             record, form, rough_path=rough_path, analysis=analysis,
                             prompts=prompts, stage_dir=stage_dir, work_key=work_key,

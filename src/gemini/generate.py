@@ -53,7 +53,6 @@ from src.utils import (  # noqa: E402
     parse_revisions,
     resolve_iterate_source,
     save_image_bytes,
-    write_run_meta,
 )
 
 
@@ -132,6 +131,7 @@ def _build_reference_parts(
     limit: int = 4,
     labels: dict[str, str] | None = None,
     required_local: Path | None = None,
+    attached: list[dict[str, str]] | None = None,
 ) -> list[Any]:
     """参照画像を Part 列にする。labels があれば各画像の直前に役割ラベルのテキストを挟む。
     limit は画像枚数の上限 (ラベルは数えない)。改稿の起点は先頭に添付し、読めなければ失敗する。"""
@@ -151,6 +151,8 @@ def _build_reference_parts(
         if label:
             parts.append(types_module.Part.from_text(text=f"[参照{n_images}｜{label}]"))
         parts.append(types_module.Part.from_bytes(data=data, mime_type=mime))
+        if attached is not None:
+            attached.append({"path": key, "role": label})
 
     if required_local is not None:
         loaded = load_reference_bytes(required_local, strict=True)
@@ -177,6 +179,8 @@ def _build_reference_parts(
             return parts
 
     for url in ref_urls:
+        if not reference_allowlist.allowed_url(url):
+            continue
         # 同じ公式画像の URL で参照枠を二重消費しない。未添付でもローカルがあれば再利用。
         local = _try_resolve_url_to_local_path(url, str(_creations_db_repo_root()))
         if local:
@@ -189,13 +193,13 @@ def _build_reference_parts(
                 if n_images >= limit:
                     break
                 continue
-        if not reference_allowlist.allowed(url):
-            continue
         # Gemini API (非 Vertex) では Part.from_uri(file_uri=任意の公開URL) は
         # サーバー側フェッチに失敗し 400 INVALID_ARGUMENT になる。
         # ここで実バイトを取得して from_bytes で渡す。取得失敗した URL はスキップ。
         try:
-            resp = requests.get(url, timeout=20)
+            resp = requests.get(url, timeout=20, allow_redirects=False)
+            if resp.is_redirect:
+                continue
             resp.raise_for_status()
             data = resp.content
             if not data:
@@ -247,7 +251,7 @@ def _normalize_generate_content_model_name(model_name: str) -> str:
 def image_backend(explicit: str | None = None) -> str:
     value = (explicit or os.environ.get("GENERATORS_IMAGE_PROVIDER", "")).strip().lower() or "openai"
     if value not in ("openai", "gemini"):
-        sys.exit(f"[ERROR] GENERATORS_IMAGE_PROVIDER は openai か gemini です: {value}")
+        raise ValueError(f"GENERATORS_IMAGE_PROVIDER は openai か gemini です: {value}")
     return value
 
 
@@ -401,6 +405,7 @@ def generate_image(
             subjects = "、".join(restriction.get("subjects") or [])
             prompt_text += ("\n対象作品: " + restriction["work_key"] + (f"（{subjects}）" if subjects else "")
                             + "\n" + joint_block)
+    prompt_text = reference_allowlist.filter_prompt(prompt_text)
     ref_url = data["reference_image_url"]
     ref_urls = data.get("reference_image_urls") or []
     ref_locals = data.get("reference_local_paths") or []
@@ -460,10 +465,28 @@ def generate_image(
     print(f"[INFO] 参照画像候補: URL {len(ref_urls)}件 / ローカル {len(ref_locals)}件")
     print(f"[INFO] モデル: {model} / 生成枚数: {count}")
 
-    # ラフ・起点画像の尾は公式と形が違うことがある。尾の部位図があるときはそちらを正にする（333 の所見）
-    has_guide = bool(extra_ref_locals) or iterate_source_path is not None
-    if has_guide and any(is_tails_unit_reference(p) for p in ref_locals) and TAILS_PRIORITY not in prompt_text:
+    attached: list[dict[str, str]] = []
+    ref_parts, images = [], []
+    ref_error = None
+    if backend == "openai":
+        ref_limit = min(ref_limit, reference_images.MAX_IMAGES)
+    try:
+        ref_parts = _build_reference_parts(
+            types, ref_urls, ref_locals, limit=ref_limit, labels=ref_labels,
+            required_local=iterate_source_path, attached=attached,
+        )
+    except ValueError as err:
+        ref_error = err
+
+    guide_paths = {str(path) for path in extra_ref_locals or [] if not is_detail_reference(path)}
+    if iterate_source_path is not None:
+        guide_paths.add(str(iterate_source_path))
+    # ラフを公式画の後ろに回す白黒の構図ガイドも含め、実際の添付で判定する。
+    has_guide = any(item["path"] in guide_paths or "（白黒）" in item["role"] for item in attached)
+    if has_guide and any(is_tails_unit_reference(item["path"]) for item in attached) and TAILS_PRIORITY not in prompt_text:
         prompt_text += "\n" + TAILS_PRIORITY
+    if backend == "openai" and ref_error is None:
+        prompt_text, images, _ = reference_images.build_request(prompt_text, ref_parts, has_guide=has_guide)
 
     log_paths = initialize_run_logs(
         output_dir,
@@ -497,6 +520,11 @@ def generate_image(
             "record_capabilities": collect_record_capabilities(record, form=form),
             "ai_training_gate": ai_gate,
             "content_restrictions": primary_restriction,
+            "image_backend": backend,
+            "multimodal_model": model,
+            "use_reference_input": bool(ref_parts),
+            "attached_references": attached,
+            **({"quality": reference_images.quality()} if backend == "openai" else {}),
             **({"joint_content_restrictions": joint_content_restrictions} if joint_content_restrictions else {}),
             # この呼び出しは画像の内容を検査しない（パイプラインは Stage 4/5 で検査する）。未検査であることを残す
             "content_review": content_policy.verdict([], [primary_restriction, *(joint_content_restrictions or [])]),
@@ -504,39 +532,18 @@ def generate_image(
     )
     print(f"[INFO] ログ: {log_paths['meta']}")
 
-    try:
-        ref_parts = _build_reference_parts(
-            types, ref_urls, ref_locals, limit=ref_limit, labels=ref_labels, required_local=iterate_source_path
-        )
-    except ValueError as err:
-        print(f"[ERROR] {err}")
-        finalize_run_logs(output_dir, status="failed", results=[], errors=[{"messages": [str(err)]}])
+    if ref_error is not None:
+        print(f"[ERROR] {ref_error}")
+        finalize_run_logs(output_dir, status="failed", results=[], errors=[{"messages": [str(ref_error)]}])
         return []
-    use_reference_input = bool(ref_parts)
     multimodal_model = model
-    meta_extra: dict[str, object] = {}
     if backend == "openai":
-        prompt_text, images, attached = reference_images.build_request(prompt_text, ref_parts, has_guide=has_guide)
         client = reference_images.ImageClient(api_key=api_key, images=images,
                                               timeout=max(300.0, _api_timeout / 1000))  # GPT Image は時間がかかる
-        ref_parts = []
-        meta_extra = {"attached_references": attached, "quality": reference_images.quality()}
-        # 実際に送る指示（添付の番号と役割つき）を prompt.txt に残す
-        log_paths["prompt"].write_text(prompt_text, encoding="utf-8")
     else:
         client = genai.Client(api_key=api_key, http_options={"timeout": _api_timeout})
-    if use_reference_input:
+    if ref_parts:
         print(f"[INFO] 参照入力モード: {multimodal_model} を使用")
-
-    write_run_meta(
-        output_dir,
-        {
-            "image_backend": backend,
-            "multimodal_model": multimodal_model,
-            "use_reference_input": use_reference_input,
-            **meta_extra,
-        },
-    )
 
     saved: list[Path] = []
     results: list[dict[str, object]] = []

@@ -1712,7 +1712,7 @@ def generation_permitted(
       - ``"refuse"`` … 生成しない（権利軸オプトアウト）
 
     用途別ゲート原則 (``usage``):
-      - ``"image"``    権利軸=refuse / 充填軸=warn+allow（例: 10-alt を過剰ブロックしない）
+      - ``"image"``    明示許可のみ通す。権利軸・充填軸・判定値の欠落は refuse
       - ``"text"``     権利軸=refuse / 充填軸=warn+allow（慎重）
       - ``"roleplay"`` 権利軸=refuse / 充填軸=refuse（最厳格。生成済みロールプレイ本文の漏洩防止）
 
@@ -1761,11 +1761,14 @@ def apply_generation_gate(
     run_meta へ載せるだけでよい。判定は WS2 の ``generation_permitted`` に委譲（policy 再実装なし）。
     """
     decision, reason = generation_permitted(record, usage=usage)
+    axis = ai_training_axis(record)
+    if usage == "image" and decision == "refuse" and axis == "allowed":
+        axis = "unknown"
     gate_meta = {
         "enforce": usage == "image" or _ai_optout_enforced(),
         "usage": usage,
-        "axis": ai_training_axis(record),
-        "allowed": ai_training_allowed(record),
+        "axis": axis,
+        "allowed": decision == "allow" if usage == "image" else axis == "allowed",
         "reason": reason,
         "decision": decision,
         "skipped": decision == "refuse",
@@ -3888,7 +3891,9 @@ def build_dalle_prompt(
         *extra_negative_items,
     ]
     negative_visuals = ", ".join(negative_parts)
-    ref_urls = ", ".join(references["urls"])
+    from src.utils import reference_allowlist
+
+    ref_urls = ", ".join(url for url in references["urls"] if reference_allowlist.allowed_url(url))
     if form == "corefolder" and not form_data.get("ai_tags"):
         current_form_description = _sanitize_corefolder_form_description(
             form_data.get("natural_language_description", "")
@@ -4080,7 +4085,10 @@ def build_gemini_prompt(
             *extra_negative_items,
         ]
     )
-    ref_urls = "\n".join(f"- {u}" for u in references["urls"])
+    from src.utils import reference_allowlist
+
+    approved_urls = [url for url in references["urls"] if reference_allowlist.allowed_url(url)]
+    ref_urls = "\n".join(f"- {url}" for url in approved_urls)
     if form == "corefolder" and not form_data.get("ai_tags"):
         current_form_description = _sanitize_corefolder_form_description(
             form_data.get("natural_language_description", "")
@@ -4217,8 +4225,8 @@ def build_gemini_prompt(
 
     return {
         "prompt": prompt,
-        "reference_image_url": (references["urls"][0] if references["urls"] else ""),
-        "reference_image_urls": references["urls"],
+        "reference_image_url": approved_urls[0] if approved_urls else "",
+        "reference_image_urls": approved_urls,
         "reference_local_paths": references["local_paths"],
     }
 

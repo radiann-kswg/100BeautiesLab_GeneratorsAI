@@ -302,6 +302,18 @@ def test_openai_edit_caps_actual_attachments_and_replaces_unreadable_candidates(
     assert [item["path"] for item in meta["attached_references"]] == references[:16]
 
 
+def test_openai_edit_respects_the_shared_pipeline_limit(tmp_path, monkeypatch):
+    from src.utils import gemini_usage
+
+    refs = collect_reference_images(find_character(28))["local_paths"]
+    monkeypatch.setenv("GEMINI_MAX_IMAGE_CALLS_PER_RUN", "1")
+    with gemini_usage.run_scope() as usage:
+        assert usage.reserve_image_call()
+        result, calls, meta = _edit_run(tmp_path, monkeypatch, refs)
+    assert result is None and calls == []
+    assert meta["results"][0]["status"] == "skipped_limit"
+
+
 def test_edit_reference_roles():
     from src.openai.generate import _edit_reference_role
     assert "from behind" in _edit_reference_role("x/attr/tailsUnit/a.png")

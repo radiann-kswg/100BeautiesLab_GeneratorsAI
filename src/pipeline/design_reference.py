@@ -64,7 +64,7 @@ def _observe(prompt: str, references: dict) -> dict:
     # ローカルが無い環境でも DB が解決した公式 URL のみを利用する。
     if not sources:
         urls = references.get("urls", [])
-        for url in [u for u in urls if reference_allowlist.allowed(u)][:3 + sum(is_detail_reference(u) for u in urls)]:
+        for url in [u for u in urls if reference_allowlist.allowed_url(u)][:3 + sum(is_detail_reference(u) for u in urls)]:
             content.append({"type": "text", "text": (
                 "公式部位図 (全身ではない): " if is_detail_reference(url) else "公式全体図: "
             ) + Path(url).name + detail_view_note(url)})

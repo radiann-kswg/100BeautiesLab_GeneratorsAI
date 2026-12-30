@@ -3,7 +3,8 @@ import json
 
 from PIL import Image
 
-from src.utils import reference_allowlist
+from src.adobe import image_ops
+from src.utils import dataset, reference_allowlist
 from src.utils.image_io import load_reference_bytes
 
 
@@ -42,3 +43,29 @@ def test_nothing_from_the_db_is_sent_without_the_index(tmp_path, monkeypatch):
     root = _db(tmp_path, monkeypatch, "ok.png")
     monkeypatch.setenv("IMAGE_INDEX_PATH", str(tmp_path / "missing.json"))
     assert load_reference_bytes(root / "data" / "ok.png") is None
+
+
+def test_unapproved_urls_are_removed_from_prompts(tmp_path, monkeypatch):
+    _db(tmp_path, monkeypatch, "ok.png")
+    ok = "https://database.numbertales-radiann.net/data/ok.png"
+    ng = "https://database.numbertales-radiann.net/data/ng.png"
+    record = dataset.find_character(333)
+    monkeypatch.setattr(dataset, "collect_reference_images", lambda *a, **kw: {"urls": [ok, ng], "local_paths": []})
+
+    assert ok in dataset.build_dalle_prompt(record, "humanoid")
+    assert ng not in dataset.build_dalle_prompt(record, "humanoid")
+    gemini = dataset.build_gemini_prompt(record, "humanoid")
+    assert gemini["reference_image_urls"] == [ok]
+    assert ok in gemini["prompt"] and ng not in gemini["prompt"]
+    assert reference_allowlist.filter_prompt(f"{ok}, {ng}") == f"{ok}, "
+
+
+def test_composition_guide_filters_official_sources_before_processing(tmp_path, monkeypatch):
+    root = _db(tmp_path, monkeypatch, "ok.png")
+    ok = str(root / "data" / "ok.png")
+    ng = str(root / "data" / "ng.png")
+    monkeypatch.setenv("ADOBE_STORAGE_TYPE", "local")
+    monkeypatch.setattr(image_ops, "collect_reference_images", lambda *a, **kw: {"local_paths": [ng, ok]})
+    monkeypatch.setattr(image_ops, "_create_composition_guide_pil", lambda refs, *a: refs)
+
+    assert image_ops.create_composition_guide({"data": {"Num": 333}}, "humanoid", tmp_path / "guide") == [ok]

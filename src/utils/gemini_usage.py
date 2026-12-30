@@ -5,7 +5,7 @@
 :func:`summary` は記録と集計を返し、パイプラインは ``pipeline_summary.json`` の ``gemini_usage`` に、
 ``generate_image`` は自分の ``run_meta.json`` の ``gemini_usage`` に書く。
 
-画像の呼び出しは、``GEMINI_MAX_IMAGE_CALLS_PER_RUN`` を上限に数える（未設定・0 は上限なし）。
+Gemini と OpenAI の画像生成は、共通の枠 ``GEMINI_MAX_IMAGE_CALLS_PER_RUN`` で数える（未設定・0 は上限なし）。
 数えるのは課金される呼び出しだけで、429 の再試行は数えない（1 枚につき 1 回だけ枠を取る）。
 上限に達したあとの画像は呼ばずに省き、省いた枚数を記録する。
 
@@ -67,13 +67,18 @@ class RunUsage:
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def reserve_image_call(self) -> bool:
-        """画像の呼び出しを 1 回分取る。上限に達していたら取らずに、省いた枚数を数えて False を返す。"""
+        """送り先にかかわらず画像の枠を 1 回分取る。上限なら省いた枚数を数えて False を返す。"""
         with self._lock:
             if self.image_call_limit and self.image_calls >= self.image_call_limit:
                 self.skipped_images += 1
                 return False
             self.image_calls += 1
             return True
+
+    def image_budget_exhausted(self) -> bool:
+        """枠を消費せず、画像の共通上限に達したか確認する。"""
+        with self._lock:
+            return bool(self.image_call_limit and self.image_calls >= self.image_call_limit)
 
     def record(self, *, kind: str, model: str, stage: str, ok: bool,
                usage_metadata: Any = None, attempts: int = 1, error: str = "") -> None:
@@ -91,7 +96,7 @@ class RunUsage:
     def summary(self) -> dict[str, Any]:
         with self._lock:
             calls = list(self.calls)
-            image_calls, skipped = self.image_calls, self.skipped_images
+            reserved, skipped = self.image_calls, self.skipped_images
         totals: dict[str, int] = {}
         by_model: dict[str, dict[str, int]] = {}
         for call in calls:
@@ -106,13 +111,14 @@ class RunUsage:
             "totals": {
                 "calls": len(calls),
                 "failed": sum(1 for c in calls if not c["ok"]),
-                "image_calls": image_calls,
+                "image_calls": sum(1 for c in calls if c["kind"] == "image"),
                 "text_calls": sum(1 for c in calls if c["kind"] == "text"),
                 **totals,
             },
             "by_model": by_model,
+            "image_calls_reserved": reserved,
             "image_call_limit": self.image_call_limit,
-            "image_limit_reached": bool(self.image_call_limit and image_calls >= self.image_call_limit
+            "image_limit_reached": bool(self.image_call_limit and reserved >= self.image_call_limit
                                         and skipped),
             "skipped_images": skipped,
         }

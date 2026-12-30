@@ -9,6 +9,8 @@ from PIL import Image
 
 from src.gemini import generate as gg
 from src.openai import reference_images
+from src.pipeline import correction_generator, image_pipeline, three_stage
+from src.utils import gemini_usage
 
 
 def _png() -> bytes:
@@ -45,6 +47,8 @@ def test_default_backend_edits_with_numbered_roles_and_keeps_pose(tmp_path, monk
     meta = json.loads((paths[0].parent / "run_meta.json").read_text(encoding="utf-8"))
     assert meta["image_backend"] == "openai"
     assert len(meta["attached_references"]) == len(captured["image"])
+    assert meta["attached_references"][0]["path"] == str(rough)
+    assert meta["attached_references"][0]["role"].startswith("下絵・ラフ")
     assert (paths[0].parent / "prompt.txt").read_text(encoding="utf-8").startswith("[Input images")
 
 
@@ -65,3 +69,41 @@ def test_more_than_sixteen_images_are_cut(tmp_path):
     parts = [reference_images.PartTypes.Part.from_bytes(data=_png(), mime_type="image/png")] * 18
     _, images, roles = reference_images.build_request("p", parts, has_guide=False)
     assert len(images) == len(roles) == reference_images.MAX_IMAGES
+
+
+def test_dry_run_uses_the_configured_providers(monkeypatch):
+    monkeypatch.setenv("GENERATORS_IMAGE_PROVIDER", "openai")
+    monkeypatch.delenv("OPENAI_CORRECTION_MODEL", raising=False)
+    plan = image_pipeline.plan_pipeline([333], ["humanoid"], rough_provider="gemini")
+    assert plan["image_backends"] == {
+        "rough": "gemini", "partial_correction": "openai", "redraw": "openai", "final": "openai",
+    }
+    assert "openai_images" in three_stage.plan(2)["expected_calls"]
+
+    monkeypatch.setenv("GENERATORS_IMAGE_PROVIDER", "gemini")
+    plan = image_pipeline.plan_pipeline([333], ["humanoid"])
+    assert set(plan["image_backends"].values()) == {"gemini"}
+    assert "gemini_images" in three_stage.plan(2)["expected_calls"]
+
+
+def test_gemini_rollback_skips_the_surgical_openai_path(tmp_path, monkeypatch):
+    monkeypatch.setenv("GENERATORS_IMAGE_PROVIDER", "gemini")
+    monkeypatch.setenv("OPENAI_CORRECTION_MODEL", "gpt-image-2.6-sunburst")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-real-key")
+
+    assert correction_generator.correction_image_backend() == "gemini"
+    assert correction_generator._apply_correction_openai(
+        {}, "humanoid", tmp_path / "rough.png", {}, tmp_path, "#Works_NumberTales", 1,
+    ) == []
+
+
+def test_openai_uses_a_shared_slot_without_recording_a_gemini_call(tmp_path):
+    usage = gemini_usage.RunUsage(image_call_limit=1)
+    saved, results, errors = [], [], []
+    client = SimpleNamespace(generate=lambda *a, **kw: (_png(), None))
+    gg._generate_loop(usage, "stage3_rough", 2, 333, "humanoid", tmp_path, client, None, "gpt-image",
+                      "prompt", [], 0, saved, results, errors, backend="openai")
+    summary = usage.summary()
+    assert summary["image_calls_reserved"] == 1
+    assert summary["totals"]["image_calls"] == 0
+    assert [result["status"] for result in results] == ["ok", "skipped_limit"]
