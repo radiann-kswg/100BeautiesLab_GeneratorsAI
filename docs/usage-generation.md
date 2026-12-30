@@ -191,8 +191,9 @@ python -m src.pipeline.text_pipeline --badge 57 --mode caption \
 
 | 変数 | 用途 |
 |---|---|
-| `GEMINI_API_KEY` | Gemini 画像生成 + Gemini テキスト + 自然文パーサー + シーン自動生成 (Stage 1) |
-| `OPENAI_API_KEY` | GPT-4o (Stage 1 プロンプト加工・自然文パーサー・Stage 4 違反分析) |
+| `GEMINI_API_KEY` | Gemini 画像生成（送り先を `gemini` にしたとき） + Gemini テキスト + 自然文パーサー + シーン自動生成 (Stage 1) |
+| `GENERATORS_IMAGE_PROVIDER` | ラフ・清書・修正の画像の送り先。`openai`（既定）か `gemini`。下の「画像の送り先」を参照 |
+| `OPENAI_API_KEY` | 画像生成（既定の送り先） + GPT-4o (Stage 1 プロンプト加工・自然文パーサー・Stage 4 違反分析) |
 | `FIREFLY_CLIENT_ID` / `FIREFLY_CLIENT_SECRET` | Adobe IMS 認証 (Lightroom/Photoshop API 共通、Stage 3 構図ガイド用) |
 | `ADOBE_STORAGE_TYPE` | Adobe 非Firefly ストレージ: `local` (PIL fallback, デフォルト) / `dropbox` / `s3` |
 | `CANVA_ACCESS_TOKEN` | Canva フィニッシング (Stage 5、`--skip-canva` で不要) |
@@ -211,6 +212,26 @@ python -m src.pipeline.text_pipeline --badge 57 --mode caption \
 > `--correction-mode stage3` では形状の重い誤りがあるラフを再生成し、再検査に合格した代替画像を清書候補にします。左右だけの誤りは部分修正し、構図が保たれたか比較します。修正に失敗したラフは差し戻し、候補は検査済みで指摘の少ない順に選びます。分割 CLI は差し戻しが残った人物の `stage4` を再実行できます。
 >
 > Stage 5 は、公式設定画と Stage 4 の残存指摘を利用します。清書の作風と配色は公式画像から取ります。清書はラフの線と塗りを写すため（2026-12-02 に本番を GPT で見比べた結果）、Stage 4 のラフ候補を人物ごとにまとめて公式画像と比べ、作風を採点します（VisionReview の `beauty_review.style`。点は人物の描き方だけ）。3 点以上のラフ（合同は単体レンダー）は色付きのまま描き込みも渡し、2 点以下は色を抜いた白黒にして形・構図・ポーズだけを渡します。採点できなければ色付きで渡します。構図ガイドは採点せず白黒です。採点は `stage5_final/synth/style_gate.json`（合同は `stage5_final/style_gate.json`）と、`pipeline_summary.json`・コネクタの結果・`numbertales_get_run_logs` の `style_gate` に残します。ラフの選択は Stage 4 の並びのままで、作風の点では並べ替えません。単体は白黒のラフを公式参照の後ろに、合同は各キャラクターの公式の全体図をレンダーの後ろに添付します。合同では人物ごとの検査に加えて識別要素の取り違えと配色を見ます。配色は検査を通った単体レンダーを使い、人物別に不足する場合は該当形態の公式設定画を使います。描き直しは検査が完了し、全体の指摘が減り、人物ごとに各種類の指摘が増えた箇所がない場合に採用します。描き直しが 1 回採用されなかったら、同じ実行の残りの清書は描き直さず、指摘を記録に残します（左右の部分修正は続けます。2026-12-02〜03 の本番 8 実行では描き直し 18 回がすべて不採用で、Gemini の呼び出しと所要時間だけが増えていました）。尾の本数の指摘は記録に残しますが、それだけでは描き直しません（ほかの指摘で描き直すときは、尾の本数の指摘も一緒に渡します。2026-12-03 の 58 の本番実行では、検査・目隠しの数え上げ・Tripo が 9 本で一致し、描き直しても 9 本のままでした。尾の色・形・配置の指摘、区分が体数・番号などの指摘、本数と一緒に色・形や尾以外の部位・小物（耳・髪・手指・翼・首輪・番号など）を述べた指摘は本数の指摘に数えず、描き直しの対象に残します。本数の指摘に数えるのは、どの句も、尾・本数・束構成・正典や検査対象・上中下段・数（「9 本」「2 束」）に過不足の言い回し（「しかない」「足りない」「多い」「一致しない」など）がこの順で続く決まった形で書かれた指摘だけです。「ベルトが 1 本余分」「ひもが 1 本多い」「1 本だけたれている」「9 本とも上段ではなく下段に描かれている」「上段の 1 本が下段にある」のように、この形に合わない句が 1 つでもあれば描き直しの対象に残します）。指摘が左右の反転だけなら部分修正だけを、ほかの指摘もあれば描き直しのあとに、採用中の清書に残った左右の反転を部分修正します。部分修正は、位置と文字の向きが正しく構図も保たれたものを採用します。清書の参照にする Stage 4 のラフは、左右の反転が残るものを後ろへ回し、そのうえで指摘の少ない順に選びます（左右の反転はラフから清書へ写り、描き直しで直りにくいため）。[出力とログ](output-and-logs.md#6-パイプライン固有のディレクトリ構造)
+
+---
+
+## 画像の送り先
+
+パイプライン（ラフ・清書・修正・軽い加筆・3段）の画像は、既定で OpenAI の `images.edit` に送る
+（`OPENAI_REFERENCE_MODEL`、品質 `OPENAI_REFERENCE_QUALITY`、1024x1024。参照が無いときは `images.generate`）。
+`GENERATORS_IMAGE_PROVIDER=gemini` で Gemini に戻る。
+
+- 参照の集め方と役割ラベルは送り先によらず同じ。OpenAI には `Image N（参照N）: 役割` の一覧を指示の先頭に足して送り、入力画像は 16 枚まで。
+- OpenAI には描き足しを禁じる指示を足し、ラフ・起点画像があるときはポーズと表情を保つ指示も足す。
+- ラフ・起点画像と尾の部位図を一緒に添付するときは、送り先によらず尾の形の基準を部位図にする指示を足す。
+- 明示的に Gemini を選ぶ経路は変わらない: `python -m src.gemini.generate`、`batch_generate --provider gemini`、`OPENAI_CORRECTION_MODEL` が gpt-image 以外のときの部分修正。
+- `GEMINI_MAX_IMAGE_CALLS_PER_RUN` の上限は OpenAI に送る画像にも効く。呼び出しの記録は `openai_usage` に残る。
+
+### 送る画像の照合
+
+公式 DB（creations-db）の画像と公開 URL は、送る直前に CreationsAI の許可済み索引（`ai-dataset/image-index.json`）と照合し、
+載っていないものは送らない（`src/utils/reference_allowlist.py`）。索引が読めなければ DB の画像は 1 枚も送らない。
+生成したラフ、依頼者の入力画像、`NT_ORIGIN_REFS_DIR` / `NT_VRM_STYLE_REFS_DIR` の指定画像は DB の外なので照合しない。
 
 ---
 
@@ -241,12 +262,12 @@ i2i 用フラグ (`--iterate-from` / `--revisions`) は [`usage-iterate.md`](usa
 | 軸 | 該当フラグ (上流) | 画像 / テキスト生成 | ロールプレイ (`src.roleplay`) |
 | --- | --- | --- | --- |
 | **権利軸** | `AI_Optout` / `DB_Hidden` / `Works_Hidden` / `isPrivate` / `_Secondaries` カテゴリ別 `AI_Optout` | **拒否** (skip) | **拒否** |
-| **充填軸** | `AI_Unready` (= 制作途中。例: `10-alt`) | **警告のうえ許可** | **拒否** (最厳格) |
+| **充填軸** | `AI_Unready` (= 制作途中。例: `10-alt`) | 画像は**拒否**、テキストは警告のうえ許可 | **拒否** (最厳格) |
 | 許可 | 上記いずれも非該当 | 生成 | 生成 |
 
 - 未知の理由文は保守的に権利軸 (拒否) 扱い。判定は `run_meta.json` の `ai_training_gate` に記録される。
-- **既定 ON**。デバッグで一時無効化するときのみ env `AI_OPTOUT_ENFORCE=0` (新 CLI フラグは追加していない)。
-- 充填軸を画像で過剰にブロックしないため、`10-alt` のような制作途中キャラは警告付きで生成継続する。
+- 画像生成は `ai_training.allowed` が true と明示されたレコードだけを通す（欠落も拒否）。
+- `AI_OPTOUT_ENFORCE=0` で一時無効化できるのはテキストとロールプレイだけ。画像生成では切れない。
 - ロールプレイプロンプト消費 (`src.roleplay.export`) は [`usage-roleplay.md`](usage-roleplay.md) を参照。
 
 ### 1-2. ガイドラインの禁止事項 (内容面の制限)

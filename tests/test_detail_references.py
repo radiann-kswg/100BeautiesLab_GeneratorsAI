@@ -130,6 +130,7 @@ def test_gemini_payload_keeps_details_after_guides(tmp_path, monkeypatch, num, m
     expected = [Path(p).read_bytes() for p in refs["local_paths"] if is_detail_reference(p)]
     captured = []
     monkeypatch.setenv("GEMINI_API_KEY", "test-not-a-real-key")
+    monkeypatch.setenv("GENERATORS_IMAGE_PROVIDER", "gemini")  # Gemini に送る内容を確かめる
     monkeypatch.setattr(genai, "Client", lambda **kw: object())
     monkeypatch.setattr(gg.requests, "get", lambda *a, **kw: pytest.fail("ローカルにある公式画像を再取得"))
     def generate(client, types, model, prompt, parts):

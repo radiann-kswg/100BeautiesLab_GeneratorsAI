@@ -127,6 +127,7 @@ jobs:
           env_vars: |
             MCP_TRANSPORT=streamable-http
             OUTPUT_SINK=drive
+            GENERATORS_IMAGE_PROVIDER=${{ vars.GENERATORS_IMAGE_PROVIDER || 'openai' }}
             MCP_ISSUER_URL=${{ secrets.MCP_ISSUER_URL }}
             GCS_BUCKET=${{ secrets.GCS_BUCKET }}
             GCS_PREFIX=numbertales

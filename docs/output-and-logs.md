@@ -19,6 +19,8 @@ output/
         └── notes.md                       # 手書きレビュー
 ```
 
+パイプラインの子生成のフォルダ名の `gemini` / `openai` は画像の送り先（`GENERATORS_IMAGE_PROVIDER`。既定は `openai`）。`run_meta.json` には `image_backend` を残し、`openai` のときは添付した画像の一覧 `attached_references`、`quality`、`openai_usage` も残す。`prompt.txt` は実際に送った指示。
+
 NumberTales 以外の作品は `num{NNN}` の位置に作品内の識別子が入る（獣爾騎兵 `SAR-EZ1` → `…_gemini_humanoid_numMouse` / `numMouse_humanoid_01.png`）。形態は常に `humanoid`、作品キーは `run_meta.json` の `work_key` で確認する。
 
 > **旧 3 階層 (`{YYYYMMDD}/{YYYYMMDD_HH}/{run}/`) からの変更点**: 「1 回の実行ごとに

@@ -105,6 +105,7 @@ def _run_one(
                 style=style,
                 composition=composition,
                 background=background,
+                backend="gemini",  # --provider gemini は名前どおり Gemini に送る
             )
         except SystemExit as e:
             return BatchResult(num, form, provider, "failed", f"SystemExit: {e}")

@@ -42,6 +42,7 @@ from beauty_review import laterality
 from beauty_review.measure import measure
 from beauty_review.mixing import mixed_issues, mixing_prompt
 from src.utils import content_policy
+from src.utils import reference_allowlist
 from src.utils.image_io import load_reference_bytes
 from src.utils.dataset import (  # noqa: E402
     detail_view_note,
@@ -583,6 +584,8 @@ def _analyze_rough_with_openai(
     def _encode_image(path: Path) -> tuple[str, str]:
         ext = path.suffix.lstrip(".").lower()
         mime = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "webp": "image/webp"}.get(ext, "image/png")
+        if not reference_allowlist.allowed(path):
+            raise OSError("許可済み索引に無い画像です")
         return mime, base64.b64encode(path.read_bytes()).decode("utf-8")
 
     try:
@@ -760,6 +763,8 @@ def _apply_correction_gemini(
             count=1,
             iterate_from=iterate_path,
             prompt_override=correction_prompt,
+            # OPENAI_CORRECTION_MODEL に gpt-image 以外を指定したときは、部分修正を Gemini に送る
+            **({} if correction_model().startswith("gpt-image") else {"backend": "gemini"}),
             # i2i 修正でも DB 原典を添付する。以前は「原典に引っ張られて要素を足す」ため外して
             # いたが、原因は参照画像が無名で役割不明だったこと。generate_image が起点画像/原典の
             # 役割ラベルを各画像に付けるようになったので、原典なしで欠落特徴を直す方が害が大きい。

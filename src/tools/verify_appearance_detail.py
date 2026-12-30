@@ -42,6 +42,7 @@ from src.utils.dataset import (  # noqa: E402
     load_manifest,
 )
 from src.utils.image_io import detect_image_format  # noqa: E402
+from src.utils import reference_allowlist  # noqa: E402
 
 load_dotenv()
 
@@ -193,6 +194,8 @@ def format_entry(index: int, entry: dict) -> str:
 
 def _encode_image(path: Path) -> tuple[str, str]:
     """画像を (mime, base64) へ。MIME は拡張子ではなく実体マジックから決める。"""
+    if not reference_allowlist.allowed(path):
+        raise SystemExit(f"[ERROR] 許可済み索引に無い画像は照合に使いません: {path.name}")
     raw = path.read_bytes()
     fmt = detect_image_format(raw[:16])
     return (fmt[1] if fmt else "image/png"), base64.b64encode(raw).decode("utf-8")

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import unquote, urlparse
 
+from src.utils import reference_allowlist
 from src.utils.image_io import load_reference_bytes
 from src.utils.run_log import initialize_run_logs, write_run_meta
 from src.utils.dataset import (_creations_db_repo_root, _image_category, extract_char_name,
@@ -63,7 +64,7 @@ def _observe(prompt: str, references: dict) -> dict:
     # ローカルが無い環境でも DB が解決した公式 URL のみを利用する。
     if not sources:
         urls = references.get("urls", [])
-        for url in urls[:3 + sum(is_detail_reference(u) for u in urls)]:
+        for url in [u for u in urls if reference_allowlist.allowed(u)][:3 + sum(is_detail_reference(u) for u in urls)]:
             content.append({"type": "text", "text": (
                 "公式部位図 (全身ではない): " if is_detail_reference(url) else "公式全体図: "
             ) + Path(url).name + detail_view_note(url)})

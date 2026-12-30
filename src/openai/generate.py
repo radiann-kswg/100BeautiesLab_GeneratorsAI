@@ -46,7 +46,7 @@ from src.utils.dataset import (  # noqa: E402
     resolve_target,
 )
 
-from src.utils import content_policy  # noqa: E402
+from src.utils import content_policy, reference_allowlist  # noqa: E402
 from src.utils import (  # noqa: E402
     apply_generation_gate,
     build_dalle_prompt,
@@ -503,7 +503,7 @@ def assist_prompt_gpt(
     user_content: list[dict[str, object]] = [{"type": "text", "text": user_message}]
     response_input_parts: list[dict[str, object]] = [{"type": "input_text", "text": user_message}]
 
-    for url in references["urls"][:3]:
+    for url in [u for u in references["urls"] if reference_allowlist.allowed(u)][:3]:
         user_content.append({"type": "image_url", "image_url": {"url": url}})
         response_input_parts.append({"type": "input_image", "image_url": url})
 
