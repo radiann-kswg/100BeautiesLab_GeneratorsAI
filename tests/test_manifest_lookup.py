@@ -39,6 +39,7 @@ def test_unready_badge_is_resolved_locally_but_not_enumerated(tmp_path, monkeypa
 
     found = dataset.find_character("10D", manifest_path=str(manifest))
     assert found == record
-    assert dataset.generation_permitted(found)[0] == "warn"
+    assert dataset.generation_permitted(found)[0] == "refuse"
+    assert dataset.generation_permitted(found, usage="text")[0] == "warn"
     assert dataset.get_characters(str(manifest)) == []
     assert dataset.resolve_badge("10D", "#Works_Other", str(manifest)) == "10D"

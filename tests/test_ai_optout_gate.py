@@ -66,8 +66,8 @@ def test_generation_permitted_by_usage():
     # 権利軸 → 全用途 refuse
     for usage in ("image", "text", "roleplay"):
         assert generation_permitted(_RIGHTS, usage=usage)[0] == "refuse"
-    # 充填軸 → image/text は warn、roleplay は refuse (最厳格)
-    assert generation_permitted(_FILL, usage="image")[0] == "warn"
+    # 充填軸 → image は refuse、text は warn、roleplay は refuse
+    assert generation_permitted(_FILL, usage="image")[0] == "refuse"
     assert generation_permitted(_FILL, usage="text")[0] == "warn"
     assert generation_permitted(_FILL, usage="roleplay")[0] == "refuse"
 
@@ -85,12 +85,19 @@ def test_kill_switch_disables_gate():
             os.environ["AI_OPTOUT_ENFORCE"] = prev
 
 
+def test_image_needs_explicit_permission_and_ignores_kill_switch(monkeypatch):
+    monkeypatch.setenv("AI_OPTOUT_ENFORCE", "0")
+    for record in (_RIGHTS, _FILL, {}, None, {"ai_training": {}}):
+        assert generation_permitted(record, usage="image")[0] == "refuse"
+    assert generation_permitted(_ALLOWED, usage="image")[0] == "allow"
+
+
 def test_apply_generation_gate_meta():
     proceed, gate = apply_generation_gate(_RIGHTS, usage="image", num=999, printer=None)
     assert proceed is False
     assert gate["decision"] == "refuse" and gate["axis"] == "rights" and gate["skipped"] is True
     proceed, gate = apply_generation_gate(_FILL, usage="image", num=999, printer=None)
-    assert proceed is True and gate["decision"] == "warn" and gate["skipped"] is False
+    assert proceed is False and gate["decision"] == "refuse" and gate["skipped"] is True
     proceed, gate = apply_generation_gate(_ALLOWED, usage="image", num=999, printer=None)
     assert proceed is True and gate["decision"] == "allow"
 

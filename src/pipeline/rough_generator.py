@@ -28,6 +28,15 @@ if str(_PROJECT_ROOT) not in sys.path:
 from src.utils.dataset import record_num  # noqa: E402
 
 
+def rough_image_backend(rough_provider: str) -> str:
+    """ラフの明示的な Gemini 指定を優先し、ほかはパイプラインの設定を使う。"""
+    from src.gemini.generate import image_backend
+
+    if rough_provider not in ("auto", "gemini", "sdxl-guide"):
+        raise ValueError(f"未対応のラフ生成の指定です: {rough_provider}")
+    return image_backend("gemini" if rough_provider == "gemini" else None)
+
+
 def _generate_gemini_rough(
     record: dict,
     form: str,
@@ -39,6 +48,7 @@ def _generate_gemini_rough(
     iterate_from: str | None = None,
     revisions: "str | list[str] | None" = None,
     inputs: list[dict] | None = None,
+    backend: str | None = None,
 ) -> list[Path]:
     """Gemini Imagen でラフ画像を生成する。
 
@@ -100,6 +110,7 @@ def _generate_gemini_rough(
             extra_ref_locals=[str(image["path"]) for image in leading] + list(extra_ref_paths or []) or None,
             trailing_ref_locals=[str(image["path"]) for image in trailing] or None,
             ref_label_overrides=input_images.labels([*([base] if base else []), *leading, *trailing]) or None,
+            backend=backend,
         )
         return paths
     except SystemExit as err:
@@ -214,7 +225,7 @@ def generate_rough_images(
     style: str = "",
     iterate_from: str | None = None,
     revisions: "str | list[str] | None" = None,
-    rough_provider: str = "gemini",
+    rough_provider: str = "auto",
     inputs: list[dict] | None = None,
 ) -> dict[str, list[Path]]:
     """Adobe 構図ガイド + Gemini Imagen でラフ画像を生成する。
@@ -232,7 +243,7 @@ def generate_rough_images(
     style:        作風ヒント（同上）
     iterate_from: 前回生成画像のパス。指定時は i2i モードでラフを生成する。
     revisions:    修正指示（";"/改行区切り文字列 or list）。iterate_from と組み合わせて使用。
-    rough_provider: ラフ生成プロバイダ ("gemini" | "sdxl-guide")。
+    rough_provider: ラフ生成の指定 ("auto" | "gemini" | "sdxl-guide")。
                     "sdxl-guide" は SDXL でコアフォルダのアタリ(構図/作風の下敷き)を生成し、
                     Gemini ラフの追加参照(extra_ref_locals)として渡す。個体正確性は Gemini+DB が担う。
                     GCE VM 起動を伴う (課金注意・docs/usage-generation.md 参照)。
@@ -250,7 +261,7 @@ def generate_rough_images(
     """
     stage_dir = pipeline_dir / "stage3_rough"
     stage_dir.mkdir(parents=True, exist_ok=True)
-    use_gemini = rough_provider in ("gemini", "sdxl-guide")
+    backend = rough_image_backend(rough_provider)
     use_sdxl_guide = rough_provider == "sdxl-guide"
 
     # Step A: Adobe で構図ガイドを作成 (Gemini 参照に添付する下敷き)
@@ -287,31 +298,31 @@ def generate_rough_images(
     # 改変した原典の劣化コピーで、先頭参照枠 2 つを占有して色・線の誤情報を最優先で
     # 与えていた (作風乖離の一因)。生成自体は続け、成果物 (人間レビュー用) として残す。
     guide_refs = [str(p) for p in sdxl_guide_paths][:1]
-    gemini_paths: list[Path] = []
-    if use_gemini:
-        from src.pipeline import input_images
-        staged_inputs = input_images.for_stage(inputs, 3)
-        mode_label = "i2i" if iterate_from or any(image["kind"] == "base" for image in staged_inputs) else "T2I"
-        print(
-            f"[Stage3-Gemini] Imagen でラフ生成中 "
-            f"(count={count}, mode={mode_label}, guide_refs={len(guide_refs)}, 入力画像={len(staged_inputs)})..."
-        )
-        gemini_paths = _generate_gemini_rough(
-            record, form,
-            prompt_override=gemini_prompt,
-            stage_dir=stage_dir,
-            count=count,
-            work_key=work_key,
-            iterate_from=iterate_from,
-            revisions=revisions,
-            extra_ref_paths=guide_refs,
-            inputs=inputs,
-        )
+    from src.pipeline import input_images
+
+    staged_inputs = input_images.for_stage(inputs, 3)
+    mode_label = "i2i" if iterate_from or any(image["kind"] == "base" for image in staged_inputs) else "T2I"
+    print(
+        f"[Stage3-{backend}] ラフ生成中 "
+        f"(count={count}, mode={mode_label}, guide_refs={len(guide_refs)}, 入力画像={len(staged_inputs)})..."
+    )
+    gemini_paths = _generate_gemini_rough(
+        record, form,
+        prompt_override=gemini_prompt,
+        stage_dir=stage_dir,
+        count=count,
+        work_key=work_key,
+        iterate_from=iterate_from,
+        revisions=revisions,
+        extra_ref_paths=guide_refs,
+        inputs=inputs,
+        backend=backend,
+    )
 
     all_paths = list(adobe_guide_paths) + list(sdxl_guide_paths) + list(gemini_paths)
     print(
         f"[Stage3] done - 構図ガイド: {len(adobe_guide_paths)} / "
-        f"SDXL アタリ: {len(sdxl_guide_paths)} / Gemini ラフ: {len(gemini_paths)} / "
+        f"SDXL アタリ: {len(sdxl_guide_paths)} / {backend} ラフ: {len(gemini_paths)} / "
         f"total: {len(all_paths)} files"
     )
     return {

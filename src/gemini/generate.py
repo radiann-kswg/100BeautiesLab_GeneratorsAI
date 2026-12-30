@@ -38,8 +38,8 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-from src.utils import content_policy  # noqa: E402
-from src.utils import gemini_usage  # noqa: E402
+from src.utils import content_policy, reference_allowlist  # noqa: E402
+from src.utils import gemini_usage, openai_usage  # noqa: E402
 from src.utils import (  # noqa: E402
     apply_generation_gate,
     build_gemini_prompt,
@@ -53,13 +53,13 @@ from src.utils import (  # noqa: E402
     parse_revisions,
     resolve_iterate_source,
     save_image_bytes,
-    write_run_meta,
 )
 
 
 from src.utils.dataset import (  # noqa: E402
     IMAGE_TEXT_POLICY, _build_number_print_block, build_appearance_detail_block, detail_view_note, is_detail_reference,
     _creations_db_repo_root, _try_resolve_url_to_local_path, resolve_badge, resolve_target,
+    TAILS_PRIORITY, is_tails_unit_reference,
 )
 
 
@@ -131,6 +131,7 @@ def _build_reference_parts(
     limit: int = 4,
     labels: dict[str, str] | None = None,
     required_local: Path | None = None,
+    attached: list[dict[str, str]] | None = None,
 ) -> list[Any]:
     """参照画像を Part 列にする。labels があれば各画像の直前に役割ラベルのテキストを挟む。
     limit は画像枚数の上限 (ラベルは数えない)。改稿の起点は先頭に添付し、読めなければ失敗する。"""
@@ -150,6 +151,8 @@ def _build_reference_parts(
         if label:
             parts.append(types_module.Part.from_text(text=f"[参照{n_images}｜{label}]"))
         parts.append(types_module.Part.from_bytes(data=data, mime_type=mime))
+        if attached is not None:
+            attached.append({"path": key, "role": label})
 
     if required_local is not None:
         loaded = load_reference_bytes(required_local, strict=True)
@@ -176,6 +179,8 @@ def _build_reference_parts(
             return parts
 
     for url in ref_urls:
+        if not reference_allowlist.allowed_url(url):
+            continue
         # 同じ公式画像の URL で参照枠を二重消費しない。未添付でもローカルがあれば再利用。
         local = _try_resolve_url_to_local_path(url, str(_creations_db_repo_root()))
         if local:
@@ -192,7 +197,9 @@ def _build_reference_parts(
         # サーバー側フェッチに失敗し 400 INVALID_ARGUMENT になる。
         # ここで実バイトを取得して from_bytes で渡す。取得失敗した URL はスキップ。
         try:
-            resp = requests.get(url, timeout=20)
+            resp = requests.get(url, timeout=20, allow_redirects=False)
+            if resp.is_redirect:
+                continue
             resp.raise_for_status()
             data = resp.content
             if not data:
@@ -240,6 +247,14 @@ def _normalize_generate_content_model_name(model_name: str) -> str:
     return model_name if model_name.startswith("models/") else f"models/{model_name}"
 
 
+# 画像の送り先。既定は OpenAI で、GENERATORS_IMAGE_PROVIDER=gemini で Gemini に戻す（2026-12-30 User 決定）。
+def image_backend(explicit: str | None = None) -> str:
+    value = (explicit or os.environ.get("GENERATORS_IMAGE_PROVIDER", "")).strip().lower() or "openai"
+    if value not in ("openai", "gemini"):
+        raise ValueError(f"GENERATORS_IMAGE_PROVIDER は openai か gemini です: {value}")
+    return value
+
+
 def generate_image(
     num: int,
     form: str = "corefolder",
@@ -261,8 +276,9 @@ def generate_image(
     ref_label_overrides: dict[str, str] | None = None,
     joint_content_restrictions: list[dict] | None = None,
     content_subjects: list[str] | None = None,
+    backend: str | None = None,
 ) -> list[Path]:
-    """Gemini でキャラクター画像を生成して保存する。
+    """キャラクター画像を生成して保存する。送り先は OpenAI (既定) か Gemini。
 
     Parameters
     ----------
@@ -287,22 +303,30 @@ def generate_image(
     -------
     保存したファイルパスのリスト
     """
-    try:
-        from google import genai
-        from google.genai import types
-    except ImportError:
-        sys.exit(
-            "[ERROR] google-genai がインストールされていません。\n"
-            "  pip install google-genai  を実行してください。"
+    backend = image_backend(backend)
+    if backend == "openai":
+        from src.openai import reference_images
+
+        genai, types = None, reference_images.PartTypes
+        api_key = os.environ.get("OPENAI_API_KEY")
+        if not api_key:
+            sys.exit("[ERROR] OPENAI_API_KEY が設定されていません。.env を確認してください。")
+        model = reference_images.model_name()
+    else:
+        try:
+            from google import genai
+            from google.genai import types
+        except ImportError:
+            sys.exit(
+                "[ERROR] google-genai がインストールされていません。\n"
+                "  pip install google-genai  を実行してください。"
+            )
+        api_key = os.environ.get("GEMINI_API_KEY")
+        if not api_key:
+            sys.exit("[ERROR] GEMINI_API_KEY が設定されていません。.env を確認してください。")
+        model = _normalize_generate_content_model_name(
+            os.environ.get("GEMINI_REFERENCE_MODEL", "models/gemini-3.1-flash-image")
         )
-
-    api_key = os.environ.get("GEMINI_API_KEY")
-    if not api_key:
-        sys.exit("[ERROR] GEMINI_API_KEY が設定されていません。.env を確認してください。")
-
-    model = _normalize_generate_content_model_name(
-        os.environ.get("GEMINI_REFERENCE_MODEL", "models/gemini-3.1-flash-image")
-    )
     _inter_image_sleep = float(os.environ.get("GEMINI_IMAGE_SLEEP", "6"))
     _api_timeout = int(os.environ.get("GEMINI_API_TIMEOUT", "120000"))  # ミリ秒; デフォルト 120 秒
     reference_model = model
@@ -330,7 +354,7 @@ def generate_image(
     num, form, work_key = resolve_target(num, form, work_key)  # バッジ → Num / 他作品は humanoid
     # out_dir 明示時 (パイプラインの各ステージ配下) は日付フォルダを作らずフラットに置く。
     output_dir = build_run_output_dir(
-        provider="gemini",
+        provider=backend,
         num=num,
         form=form,
         base_dir=out_dir,
@@ -381,6 +405,7 @@ def generate_image(
             subjects = "、".join(restriction.get("subjects") or [])
             prompt_text += ("\n対象作品: " + restriction["work_key"] + (f"（{subjects}）" if subjects else "")
                             + "\n" + joint_block)
+    prompt_text = reference_allowlist.filter_prompt(prompt_text)
     ref_url = data["reference_image_url"]
     ref_urls = data.get("reference_image_urls") or []
     ref_locals = data.get("reference_local_paths") or []
@@ -440,9 +465,32 @@ def generate_image(
     print(f"[INFO] 参照画像候補: URL {len(ref_urls)}件 / ローカル {len(ref_locals)}件")
     print(f"[INFO] モデル: {model} / 生成枚数: {count}")
 
+    attached: list[dict[str, str]] = []
+    ref_parts, images = [], []
+    ref_error = None
+    if backend == "openai":
+        ref_limit = min(ref_limit, reference_images.MAX_IMAGES)
+    try:
+        ref_parts = _build_reference_parts(
+            types, ref_urls, ref_locals, limit=ref_limit, labels=ref_labels,
+            required_local=iterate_source_path, attached=attached,
+        )
+    except ValueError as err:
+        ref_error = err
+
+    guide_paths = {str(path) for path in extra_ref_locals or [] if not is_detail_reference(path)}
+    if iterate_source_path is not None:
+        guide_paths.add(str(iterate_source_path))
+    # ラフを公式画の後ろに回す白黒の構図ガイドも含め、実際の添付で判定する。
+    has_guide = any(item["path"] in guide_paths or "（白黒）" in item["role"] for item in attached)
+    if has_guide and any(is_tails_unit_reference(item["path"]) for item in attached) and TAILS_PRIORITY not in prompt_text:
+        prompt_text += "\n" + TAILS_PRIORITY
+    if backend == "openai" and ref_error is None:
+        prompt_text, images, _ = reference_images.build_request(prompt_text, ref_parts, has_guide=has_guide)
+
     log_paths = initialize_run_logs(
         output_dir,
-        provider="gemini",
+        provider=backend,
         num=num,
         form=form,
         work_key=work_key,
@@ -472,6 +520,11 @@ def generate_image(
             "record_capabilities": collect_record_capabilities(record, form=form),
             "ai_training_gate": ai_gate,
             "content_restrictions": primary_restriction,
+            "image_backend": backend,
+            "multimodal_model": model,
+            "use_reference_input": bool(ref_parts),
+            "attached_references": attached,
+            **({"quality": reference_images.quality()} if backend == "openai" else {}),
             **({"joint_content_restrictions": joint_content_restrictions} if joint_content_restrictions else {}),
             # この呼び出しは画像の内容を検査しない（パイプラインは Stage 4/5 で検査する）。未検査であることを残す
             "content_review": content_policy.verdict([], [primary_restriction, *(joint_content_restrictions or [])]),
@@ -479,44 +532,34 @@ def generate_image(
     )
     print(f"[INFO] ログ: {log_paths['meta']}")
 
-    try:
-        ref_parts = _build_reference_parts(
-            types, ref_urls, ref_locals, limit=ref_limit, labels=ref_labels, required_local=iterate_source_path
-        )
-    except ValueError as err:
-        print(f"[ERROR] {err}")
-        finalize_run_logs(output_dir, status="failed", results=[], errors=[{"messages": [str(err)]}])
+    if ref_error is not None:
+        print(f"[ERROR] {ref_error}")
+        finalize_run_logs(output_dir, status="failed", results=[], errors=[{"messages": [str(ref_error)]}])
         return []
-    client = genai.Client(api_key=api_key, http_options={"timeout": _api_timeout})
-    use_reference_input = bool(ref_parts)
     multimodal_model = model
-    if use_reference_input:
-        multimodal_model = _normalize_generate_content_model_name(multimodal_model)
-        print(
-            f"[INFO] 参照入力モード: {multimodal_model} を使用"
-        )
-
-    write_run_meta(
-        output_dir,
-        {
-            "multimodal_model": multimodal_model,
-            "use_reference_input": use_reference_input,
-        },
-    )
+    if backend == "openai":
+        client = reference_images.ImageClient(api_key=api_key, images=images,
+                                              timeout=max(300.0, _api_timeout / 1000))  # GPT Image は時間がかかる
+    else:
+        client = genai.Client(api_key=api_key, http_options={"timeout": _api_timeout})
+    if ref_parts:
+        print(f"[INFO] 参照入力モード: {multimodal_model} を使用")
 
     saved: list[Path] = []
     results: list[dict[str, object]] = []
     errors: list[dict[str, object]] = []
     # 呼び出しの記録と 1 回の実行あたりの画像の上限（Issue #112）。パイプラインの中なら、その実行の記録に足す。
     stage_label = Path(out_dir).name if out_dir else "standalone"
-    with gemini_usage.run_scope() as usage:
+    with gemini_usage.run_scope() as usage, openai_usage.run_scope() as openai_calls:
         first_call = len(usage.calls)
+        first_openai_call = len(openai_calls.calls)
         _generate_loop(
             usage, stage_label, count, num, form, output_dir, client, types, multimodal_model,
-            prompt_text, ref_parts, _inter_image_sleep, saved, results, errors,
+            prompt_text, ref_parts, _inter_image_sleep, saved, results, errors, backend=backend,
         )
         own = usage.summary()
         own_calls = own["calls"][first_call:]
+        own_openai_calls = openai_calls.summary()["calls"][first_openai_call:]
 
     final_status = "ok" if saved and not errors else (
         "partial" if saved else "failed"
@@ -536,6 +579,7 @@ def generate_image(
                 "skipped_images": len(skipped),
                 **({"image_limit_reached": True} if skipped else {}),
             },
+            **({"openai_usage": {"calls": own_openai_calls}} if backend == "openai" else {}),
         },
     )
 
@@ -543,7 +587,7 @@ def generate_image(
 
 
 def _generate_loop(usage, stage_label, count, num, form, output_dir, client, types, multimodal_model,
-                   prompt_text, ref_parts, inter_image_sleep, saved, results, errors) -> None:
+                   prompt_text, ref_parts, inter_image_sleep, saved, results, errors, *, backend="gemini") -> None:
     """generate_image の枚数分の呼び出し。上限に達したら残りを呼ばずに省く。"""
     for i in range(count):
         out_path = output_dir / f"num{format_num(num)}_{form}_{i + 1:02d}.png"
@@ -566,18 +610,22 @@ def _generate_loop(usage, stage_label, count, num, form, output_dir, client, typ
         image_data: bytes | None = None
         attempt_errors: list[str] = []
 
-        response, err = _generate_content_with_retry(
-            client, types, multimodal_model, prompt_text, ref_parts
-        )
-        generated = _extract_generated_image_bytes(response) if err is None and response is not None else []
-        if generated:
-            image_data = generated[0]
-        usage.record(
-            kind="image", model=multimodal_model, stage=stage_label,
-            ok=image_data is not None,
-            usage_metadata=getattr(response, "usage_metadata", None),
-            error=type(err).__name__ if err is not None else ("missing_image" if image_data is None else ""),
-        )
+        if backend == "openai":
+            # 呼び出しの記録は openai_usage が SDK を包んで取る
+            image_data, err = client.generate(multimodal_model, prompt_text, max_retries=_max_retries())
+        else:
+            response, err = _generate_content_with_retry(
+                client, types, multimodal_model, prompt_text, ref_parts
+            )
+            generated = _extract_generated_image_bytes(response) if err is None and response is not None else []
+            if generated:
+                image_data = generated[0]
+            usage.record(
+                kind="image", model=multimodal_model, stage=stage_label,
+                ok=image_data is not None,
+                usage_metadata=getattr(response, "usage_metadata", None),
+                error=type(err).__name__ if err is not None else ("missing_image" if image_data is None else ""),
+            )
         if err is not None:
             attempt_errors.append(f"画像 {i + 1}: 生成に失敗しました ({err})")
         elif image_data is None:
@@ -588,7 +636,7 @@ def _generate_loop(usage, stage_label, count, num, form, output_dir, client, typ
             results.append({"index": i + 1, "file": str(out_path.name), "status": "failed"})
             errors.append({"index": i + 1, "messages": attempt_errors})
             continue
-        # 実体 MIME を判定し、拡張子を実体に合わせて保存 (Gemini は JPEG を返すことがあるため)
+        # 実体 MIME を判定し、拡張子を実体に合わせて保存 (JPEG が返ることがあるため)
         out_path = save_image_bytes(image_data, out_path)
         print(f"[OK] 保存: {out_path}")
         saved.append(out_path)
@@ -658,6 +706,7 @@ def main() -> None:
     args = parser.parse_args()
 
     paths = generate_image(
+            backend="gemini",
         num=args.num,
         form=args.form,
         work_key=args.work,

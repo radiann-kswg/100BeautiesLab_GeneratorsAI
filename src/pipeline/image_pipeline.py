@@ -363,6 +363,7 @@ def plan_pipeline(
     route: str = "five_stage",
     candidate_count: int | None = None,
     from_pack: bool = False,
+    rough_provider: str = "auto",
 ) -> dict:
     """生成せずに、実行される内容（プロンプトの土台と、役割の付いた画像の一覧）を返す。dry_run が使う。
 
@@ -370,7 +371,11 @@ def plan_pipeline(
     Stage 1 は本番で LLM がプロンプトを加工するので、ここで返すのは加工前の土台。場面が空のときは、
     本番でランダムに決まる。権利のゲートが拒否するキャラクターと、検証に通らない入力は ValueError。
     """
+    from src.gemini.generate import image_backend
     from src.pipeline import input_images
+    from src.pipeline.correction_generator import correction_image_backend
+    from src.pipeline.rough_generator import rough_image_backend
+    from src.utils import reference_allowlist
     from src.utils import apply_generation_gate, find_character
     from src.utils.dataset import (
         build_gemini_prompt, character_selection, collect_reference_images, costume_names,
@@ -379,6 +384,7 @@ def plan_pipeline(
     from src.utils.iterate import parse_revisions
 
     joint = len(nums) > 1
+    backend = image_backend()
     if rough_count is not None and joint:
         raise ValueError("ラフの枚数の指定 (rough_count) は単体生成だけで使えます。")
     if (final_count is not None or observation_cache) and joint:
@@ -437,6 +443,7 @@ def plan_pipeline(
                 record, form, inputs, revision_items, overrides,
                 _previous_base_prompt(source) if source else "", resolve_llm=False,
             )
+            prompt = reference_allowlist.filter_prompt(prompt)
             references = collect_reference_images(record, form)
             fields = describe_ambiguous_field_resolutions(
                 record, form, scene=_KEEP_SCENE, field_overrides=overrides, resolve_llm=False,
@@ -450,7 +457,8 @@ def plan_pipeline(
                 "free_costume_note": "" if costume in costume_names(num, work_key) else costume,
                 "base_prompt": prompt, "field_overrides": overrides,
                 "field_resolutions": fields,
-                "official_references": [Path(p).name for p in references.get("local_paths") or []],
+                "official_references": [Path(p).name for p in references.get("local_paths") or []
+                                        if reference_allowlist.allowed(p)],
             }
         return {
             "status": "dry_run",
@@ -463,6 +471,7 @@ def plan_pipeline(
             "characters": [character], "input_images": [input_images.describe(image) for image in inputs],
             "start_image": input_images.describe(base) if base else {"path": iterate_from},
             "quick_prompt": prompt, "generation_count": 1,
+            "image_backends": {"edit": backend},
             "notes": ["軽い加筆 (quick): 表示した起点とプロンプトを使い、画像生成を 1 回だけ実行します。",
                       "未指定の曖昧フィールドは候補を表示しています。選択が必要な場合は field_overrides で明示してください。"],
         }
@@ -502,13 +511,19 @@ def plan_pipeline(
                 "field_resolutions": describe_ambiguous_field_resolutions(
                     record, form, scene=scene, field_overrides=field_overrides, resolve_llm=False,
                 ),
-                "official_references": [Path(p).name for p in references.get("local_paths") or []],
+                "official_references": [Path(p).name for p in references.get("local_paths") or []
+                                        if reference_allowlist.allowed(p)],
             })
     joint_block = input_images.prompt_block(inputs, 5, has_revisions=bool(revision_items)) if joint else ""
     return {
         "status": "dry_run",
         "message": "生成していません。内容を利用者に示し、承認を得てから dry_run なしで呼んでください。",
         "pipeline": "joint-five-stage" if joint else "three-stage" if three else "five-stage",
+        "image_backends": (
+            {"candidate": backend, "correction": backend} if three else
+            {"rough": backend if joint else rough_image_backend(rough_provider),
+             "partial_correction": correction_image_backend(), "redraw": backend, "final": backend}
+        ),
         "canva_finishing": not skip_canva,
         "tripo_review": TRIPO_DESCRIPTION if tripo_check else None,
         "work_key": primary_work,
@@ -786,7 +801,7 @@ def _run_image_pipeline(
     correction_mode: str = "t2i",
     iterate_from: str | None = None,
     revisions: "str | list[str] | None" = None,
-    rough_provider: str = "gemini",
+    rough_provider: str = "auto",
     stage_callback: "Callable[[str, dict, str], None] | None" = None,
     reference_confirmation: "Callable[[dict], bool | None] | None" = None,
     images: "list[dict] | str | None" = None,
@@ -822,7 +837,7 @@ def _run_image_pipeline(
     iterate_from:    前回生成画像のパス (ファイルまたはrun-dir、またはGCS URL)。
                      指定時は Stage 3 が i2i モードになる。Stage 4/5 は通常通り実行。
     revisions:       修正指示 (";"/改行区切り文字列 or list)。iterate_from と組み合わせて使用。
-    rough_provider:  Stage 3 のラフ生成プロバイダ ("gemini" | "sdxl" | "both")。
+    rough_provider:  Stage 3 のラフ生成の指定 ("auto" | "gemini" | "sdxl-guide")。
                      "sdxl"/"both" は GCE VM 起動を伴う (課金注意)。既定は "gemini"。
     stage_callback:  ステージ完了時コールバック: (stage_name, stage_paths_dict, pipeline_dir_str) → None。
                      Stage3/4 完了直後に呼ばれ、GCS 中間アップロードや部分結果保存に利用される。
@@ -2161,7 +2176,7 @@ def _save_summary(
     if usage is not None:
         result.gemini_usage = usage.summary()
         skipped = result.gemini_usage["skipped_images"]
-        note = (f"Gemini の画像呼び出しが 1 回の実行の上限（{usage.image_call_limit} 回）に達したため、"
+        note = (f"画像呼び出しが 1 回の実行の共通上限（{usage.image_call_limit} 回）に達したため、"
                 f"{skipped} 枚を生成しませんでした。")
         if skipped and note not in result.errors:
             result.errors.append(note)
@@ -2441,14 +2456,15 @@ def main() -> None:
         help="生成せず、プロンプトの土台・選べる状態と衣装・役割の付いた画像の一覧を表示する (課金なし)",
     )
     parser.add_argument(
-        "--rough-provider", default="gemini", dest="rough_provider",
-        choices=["gemini", "sdxl-guide", "sdxl", "both"],
+        "--rough-provider", default="auto", dest="rough_provider",
+        choices=["auto", "gemini", "sdxl-guide", "sdxl", "both"],
         help=(
-            "Stage 3 のラフ生成プロバイダ (既定: gemini)。\n"
+            "Stage 3 のラフ生成 (既定: auto は GENERATORS_IMAGE_PROVIDER に従う)。\n"
+            "  gemini: ラフだけ Gemini を明示的に選ぶ。\n"
             "  sdxl-guide: SDXL でコアフォルダのアタリ(構図/作風の下敷き)を生成し、\n"
-            "              Gemini ラフの追加参照に渡す (個体正確性は Gemini+DB が担う・GCE VM 課金注意)\n"
+            "              既定の送り先の追加参照に渡す (GCE VM 課金注意)\n"
             "  sdxl / both: 旧・併走ピアモード (非推奨)。警告のうえ sdxl-guide に読み替える。\n"
-            "単体キャラ実行のみ対応。合同 (--nums) では gemini 固定。"
+            "単体キャラ実行のみ対応。合同は GENERATORS_IMAGE_PROVIDER に従う。"
         ),
     )
     parser.add_argument(
@@ -2634,6 +2650,7 @@ def main() -> None:
                 iterate_from=args.iterate_from, revisions=args.revisions, images=args.images, out_dir=args.out,
                 quick=args.quick, skip_canva=args.skip_canva, tripo_check=args.tripo_check, field_overrides=first.get("field_overrides") or field_override,
                 permits=args.permit, rough_count=pack.rough_count if pack else None, from_pack=pack is not None,
+                rough_provider=args.rough_provider,
                 **(pack.run_options() if pack else {}),
             )
         except ValueError as err:
@@ -2710,8 +2727,8 @@ def main() -> None:
 
     else:
         # 2 件以上の --nums → 全員を 1 枚に合同生成
-        if args.rough_provider != "gemini":
-            print("[WARN] --rough-provider (sdxl-guide) は合同生成 (--nums) では未対応です。gemini で続行します。")
+        if args.rough_provider != "auto":
+            print("[WARN] --rough-provider は合同生成では未対応です。GENERATORS_IMAGE_PROVIDER に従います。")
         combined_nums = [cp["num"] for cp in char_params]
         combined_scene = char_params[0].get("scene", "") or args.scene
         combined_forms = [cp.get("form", args.form) for cp in char_params]

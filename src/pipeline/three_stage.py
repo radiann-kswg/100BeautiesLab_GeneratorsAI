@@ -5,7 +5,7 @@
 5段へ自動で振り替えずに止める（比較の組が崩れないように）。
 
   準備:   DB から決まるプロンプト（OpenAI のプロンプト加工を省く）と、公式画の観察（キャッシュを使う）
-  候補:   Gemini で清書を candidate_count 枚（2〜3）。ラフと Stage 4 の修正を経ない
+  候補:   画像の送り先の設定に従って清書を candidate_count 枚（2〜3）。ラフと Stage 4 の修正を経ない
   選択:   候補を清書と同じ検査 (final_review._inspect) にかけ、出せる・検査済み・重い指摘が少ない・
           指摘が少ない、の順で 1 枚を選ぶ
   修正:   選んだ 1 枚に指摘があれば 1 回だけ直す（部分修正か描き直し）。指摘が残れば manual_fix/ に
@@ -88,18 +88,22 @@ def check_acceptance(*, route: str, form: str, from_pack: bool, iterate_from: st
 
 def plan(candidates: int) -> dict:
     """dry-run 用: 3段の段取りと、呼び出しの回数の目安。"""
+    from src.gemini.generate import image_backend
+
+    backend = image_backend()
     return {
         "route": THREE_STAGE,
+        "image_backend": backend,
         "candidate_count": candidates,
         "final_count": 1,
         "steps": [
             "準備: DB から決まるプロンプト（OpenAI のプロンプト加工なし）と、公式画の観察（キャッシュを使う）",
-            f"候補: Gemini で清書を {candidates} 枚",
+            f"候補: {backend} で清書を {candidates} 枚",
             "選択: 候補ごとに清書と同じ検査をして 1 枚を選ぶ",
             "修正: 指摘があれば 1 回だけ直し、残れば manual_fix/ に退避（Canva に回さない）",
         ],
         "expected_calls": {
-            "gemini_images": {"min": candidates, "max": candidates + 1},
+            f"{backend}_images": {"min": candidates, "max": candidates + 1},
             "openai_observation": "公式画の観察 0〜1 回（キャッシュに命中すれば 0）",
             "openai_inspection": f"候補 {candidates} 枚と修正後 1 枚の検査（1 枚につき観察・数え上げ・本人の検査）",
         },

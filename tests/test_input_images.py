@@ -215,6 +215,7 @@ def test_gemini_attaches_inputs_in_role_order_with_their_labels(tmp_path, monkey
     by_kind = {image["kind"]: str(image["path"]) for image in inputs}
     captured = []
     monkeypatch.setenv("GEMINI_API_KEY", "test-not-a-real-key")
+    monkeypatch.setenv("GENERATORS_IMAGE_PROVIDER", "gemini")  # Gemini に送る内容を確かめる
     monkeypatch.setattr(genai, "Client", lambda **kw: object())
     monkeypatch.setattr(gg, "_generate_content_with_retry",
                         lambda client, types, model, prompt, parts: (captured.append(parts), (object(), None))[1])

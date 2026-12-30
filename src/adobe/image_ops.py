@@ -54,6 +54,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from src.utils import collect_reference_images, find_character, record_num, resolve_badge  # noqa: E402
+from src.utils import reference_allowlist  # noqa: E402
 
 _IMS_TOKEN_URL = "https://ims-na1.adobelogin.com/ims/token/v3"
 _IMS_SCOPE = (
@@ -400,7 +401,7 @@ def create_composition_guide(
     num = record_num(record)
 
     refs = collect_reference_images(record, form=form)
-    ref_paths = refs["local_paths"]
+    ref_paths = [path for path in refs["local_paths"] if reference_allowlist.allowed(path)]
     if not ref_paths:
         print(f"[WARN] Stage2-Adobe: #{format_num(num)} の参照画像が見つかりません。構図ガイドをスキップします。")
         return []

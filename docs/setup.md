@@ -125,6 +125,9 @@ GEMINI_MAX_IMAGE_CALLS_PER_RUN=        # 1 回の実行の画像呼び出しの�
 # OpenAI
 DALLE_MODEL=dall-e-3                   # この環境で dall-e-3 が NotFound なら gpt-image-1 にする
 OPENAI_IMAGE_QUALITY=standard          # gpt-image-1 では medium / high が有効
+GENERATORS_IMAGE_PROVIDER=openai       # ラフ・清書・修正の画像の送り先。gemini で Gemini に戻す
+OPENAI_REFERENCE_MODEL=gpt-image-2.6-sunburst   # 送り先が openai のときの画像モデル
+OPENAI_REFERENCE_QUALITY=medium        # 同じく品質
 GPT_MODEL=gpt-4o                       # prompt-assist・自然文解析用
 GENERATORS_VISION_MODEL=gpt-6.2-sol    # Stage 4 / Stage 5 の画像検査・合同の取り違え検査
 
