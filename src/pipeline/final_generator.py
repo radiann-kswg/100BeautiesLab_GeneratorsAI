@@ -24,6 +24,7 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
+from src.utils import reference_allowlist  # noqa: E402
 from src.utils.dataset import extract_char_name, is_detail_reference, record_badge, record_num, work_title  # noqa: E402
 from src.utils.paths import format_num  # noqa: E402
 from src.pipeline import correction_generator, final_review  # noqa: E402
@@ -42,7 +43,7 @@ _BORDERLINE_NOTE = "作風は公式と差があるため、線と塗りは公式
 
 def official_style_refs(prompts: dict, limit: int = 2) -> list[str]:
     """清書の作風・配色の基準にする公式の全体図（部位図を除く、先頭から ``limit`` 枚）。"""
-    paths = [str(ref) for ref in prompts.get("ref_locals") or [] if Path(ref).is_file() and not is_detail_reference(str(ref))]
+    paths = [str(ref) for ref in prompts.get("ref_locals") or [] if Path(ref).is_file() and not is_detail_reference(str(ref)) and reference_allowlist.allowed(ref)]
     return list(dict.fromkeys(paths))[:limit]
 
 

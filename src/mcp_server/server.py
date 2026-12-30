@@ -105,8 +105,9 @@ class CorrectionMode(str, Enum):
 class RoughProvider(str, Enum):
     """Stage 3 のラフ生成プロバイダ。"""
 
-    GEMINI = "gemini"          # Gemini Imagen のみ (既定)
-    SDXL_GUIDE = "sdxl-guide"  # SDXL でコアフォルダのアタリを作り Gemini の構図参照に使う (GCE VM 課金)
+    AUTO = "auto"              # GENERATORS_IMAGE_PROVIDER に従う
+    GEMINI = "gemini"          # Stage 3 は Gemini に送る
+    SDXL_GUIDE = "sdxl-guide"  # SDXL のアタリを既定の送り先の構図参照に使う (GCE VM 課金)
 
 
 class _Base(BaseModel):
@@ -252,10 +253,10 @@ class GenerateCharacterInput(_GenerateInput):
     skip_canva: bool = Field(default=False, description="True で Stage 5 の Canva フィニッシングをスキップ")
     correction_mode: CorrectionMode = Field(default=CorrectionMode.T2I, description="重度違反時の対処モード")
     rough_provider: RoughProvider = Field(
-        default=RoughProvider.GEMINI,
+        default=RoughProvider.AUTO,
         description=(
-            "Stage 3 のラフ生成プロバイダ。'gemini'(既定)。'sdxl-guide' は SDXL でコアフォルダの"
-            "アタリ(構図/作風の下敷き)を生成し Gemini ラフの構図参照に使う(個体正確性は Gemini+DB が担う)。"
+            "Stage 3 のラフ生成。'auto'(既定) は設定に従う。'gemini' は Gemini を明示的に選ぶ。"
+            "'sdxl-guide' は SDXL でコアフォルダのアタリを作り、既定の送り先の構図参照に使う。"
             "GCE VM 起動を伴うため課金注意。単体キャラのみ対応。"
         ),
     )
@@ -704,7 +705,7 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
             - style/composition/background (str): 各種ヒント
             - skip_canva (bool): Stage 5 スキップ
             - correction_mode (CorrectionMode): 't2i' | 'stage3'
-            - rough_provider (RoughProvider): 'gemini'(既定) | 'sdxl-guide'(SDXLアタリをGemini構図参照に使う・GCE VM課金)
+            - rough_provider (RoughProvider): 'auto'(既定) | 'gemini' | 'sdxl-guide'(既定の送り先にSDXLアタリを添付・GCE VM課金)
             - work_key (str): 作品キー
             - design_brief (str): 作者指定の設計メモ（この実行だけ。DB に保存しない）
             - pack (str): 確定済みの構図の prompt-pack（YAML）。num などを pack から埋める
@@ -726,7 +727,8 @@ async def numbertales_generate_character(params: GenerateCharacterInput) -> str:
                 nums=[p.num], forms=[p.form.value], work_key=p.work_key, scene=p.scene, style=p.style,
                 composition=p.composition, background=p.background, costume=p.costume, states=[p.state],
                 field_overrides=p.field_overrides, images=_images(p), skip_canva=p.skip_canva, tripo_check=p.tripo_check,
-                permits=list(p.permits), rough_count=p.rough_count, from_pack=bool(p.pack), **_pack_run_options(p.pack))
+                permits=list(p.permits), rough_count=p.rough_count, from_pack=bool(p.pack),
+                rough_provider=p.rough_provider.value, **_pack_run_options(p.pack))
     _job_id = uuid.uuid4().hex[:12]
 
     def _job() -> dict[str, Any]:

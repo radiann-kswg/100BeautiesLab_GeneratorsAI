@@ -89,6 +89,7 @@ def test_joint_synthesis_preserves_and_logs_both_works_restrictions(policy, tmp_
     image = tmp_path / "fixture.png"
     Image.new("RGB", (4, 4)).save(image)
     monkeypatch.setenv("GEMINI_API_KEY", "test-not-a-real-key")
+    monkeypatch.setenv("GENERATORS_IMAGE_PROVIDER", "gemini")  # Gemini に送る内容を確かめる
     monkeypatch.setattr(genai, "Client", lambda **kwargs: object())
     monkeypatch.setattr(gemini, "_generate_content_with_retry", lambda *args: (object(), None))
     monkeypatch.setattr(gemini, "_extract_generated_image_bytes", lambda response: [image.read_bytes()])
@@ -324,6 +325,7 @@ def test_joint_synthesis_scopes_character_permits_to_that_character(tmp_path, mo
     image = tmp_path / "fixture.png"
     Image.new("RGB", (4, 4)).save(image)
     monkeypatch.setenv("GEMINI_API_KEY", "test-not-a-real-key")
+    monkeypatch.setenv("GENERATORS_IMAGE_PROVIDER", "gemini")  # Gemini に送る内容を確かめる
     monkeypatch.setattr(genai, "Client", lambda **kwargs: object())
     monkeypatch.setattr(gemini, "_generate_content_with_retry", lambda *args: (object(), None))
     monkeypatch.setattr(gemini, "_extract_generated_image_bytes", lambda response: [image.read_bytes()])

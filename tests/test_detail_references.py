@@ -130,6 +130,7 @@ def test_gemini_payload_keeps_details_after_guides(tmp_path, monkeypatch, num, m
     expected = [Path(p).read_bytes() for p in refs["local_paths"] if is_detail_reference(p)]
     captured = []
     monkeypatch.setenv("GEMINI_API_KEY", "test-not-a-real-key")
+    monkeypatch.setenv("GENERATORS_IMAGE_PROVIDER", "gemini")  # Gemini に送る内容を確かめる
     monkeypatch.setattr(genai, "Client", lambda **kw: object())
     monkeypatch.setattr(gg.requests, "get", lambda *a, **kw: pytest.fail("ローカルにある公式画像を再取得"))
     def generate(client, types, model, prompt, parts):
@@ -299,6 +300,18 @@ def test_openai_edit_caps_actual_attachments_and_replaces_unreadable_candidates(
     result, (call,), meta = _edit_run(tmp_path, monkeypatch, [references[0], str(broken), *references[1:]])
     assert result and len(call["image"]) == 16
     assert [item["path"] for item in meta["attached_references"]] == references[:16]
+
+
+def test_openai_edit_respects_the_shared_pipeline_limit(tmp_path, monkeypatch):
+    from src.utils import gemini_usage
+
+    refs = collect_reference_images(find_character(28))["local_paths"]
+    monkeypatch.setenv("GEMINI_MAX_IMAGE_CALLS_PER_RUN", "1")
+    with gemini_usage.run_scope() as usage:
+        assert usage.reserve_image_call()
+        result, calls, meta = _edit_run(tmp_path, monkeypatch, refs)
+    assert result is None and calls == []
+    assert meta["results"][0]["status"] == "skipped_limit"
 
 
 def test_edit_reference_roles():

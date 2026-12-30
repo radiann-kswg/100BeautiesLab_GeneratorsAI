@@ -46,9 +46,14 @@ def load_reference_bytes(
       (宣言 MIME と実体の不一致は API 側で 400 になるため)。
     - 画像として読めないファイルは **None を返す** (呼び出し側はスキップする)。
     PIL 不在時は既知シグネチャの画像のみ原本バイトで返す。
+    CreationsAI の許可済み索引に無い公式 DB の画像も None を返す (reference_allowlist)。
     strict では読み取りや画素のデコードに失敗した画像を除外し、PNG・JPEG・WebP 以外を PNG にする。
     """
+    from src.utils import reference_allowlist  # 循環 import を避ける
+
     p = Path(path)
+    if not reference_allowlist.allowed(p):
+        return None
     try:
         raw = p.read_bytes()
     except OSError:

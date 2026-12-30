@@ -46,7 +46,7 @@ from src.utils.dataset import (  # noqa: E402
     resolve_target,
 )
 
-from src.utils import content_policy  # noqa: E402
+from src.utils import content_policy, gemini_usage, reference_allowlist  # noqa: E402
 from src.utils import (  # noqa: E402
     apply_generation_gate,
     build_dalle_prompt,
@@ -247,6 +247,7 @@ def generate_image_dalle(
     content_block = content_policy.prompt_block(content_policy.restriction_for(record))
     if content_block and content_block not in prompt_text:
         prompt_text += "\n" + content_block
+    prompt_text = reference_allowlist.filter_prompt(prompt_text)
     references = collect_reference_images(record, form=form)
 
     # iterate-from の起点画像を参照ローカルの先頭に差し込む。
@@ -335,6 +336,16 @@ def generate_image_dalle(
         try:
             if load_error is not None:
                 raise load_error
+            usage = gemini_usage.current()
+            if usage is not None and not usage.reserve_image_call():
+                finalize_run_logs(
+                    output_dir,
+                    status="failed",
+                    results=[{"file": str(out_path.name), "status": "skipped_limit"}],
+                    errors=[{"messages": ["画像呼び出しの上限に達したため生成しませんでした。"]}],
+                    extra={"quality": quality, "api_mode": api_mode},
+                )
+                return None
             if use_image_edit:
                 image_arg = open_files[0] if len(open_files) == 1 else open_files
                 print(
@@ -503,7 +514,7 @@ def assist_prompt_gpt(
     user_content: list[dict[str, object]] = [{"type": "text", "text": user_message}]
     response_input_parts: list[dict[str, object]] = [{"type": "input_text", "text": user_message}]
 
-    for url in references["urls"][:3]:
+    for url in [u for u in references["urls"] if reference_allowlist.allowed_url(u)][:3]:
         user_content.append({"type": "image_url", "image_url": {"url": url}})
         response_input_parts.append({"type": "input_image", "image_url": url})
 

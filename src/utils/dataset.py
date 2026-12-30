@@ -40,6 +40,15 @@ def is_detail_reference(path: str) -> bool:
 TAILS_UNIT_VIEW_NOTE = "尾の部位図は、キャラクターを背面から見た向きの図（画面の右が本人の右）。"
 
 
+#: ラフや起点画像を添付する生成で、尾の形の基準を公式の部位図にする指示（2026-12-30 の 333 の描き比べの所見）。
+TAILS_PRIORITY = (
+    "[尾の形の基準]\n"
+    "尾の形・本数・束ね方・各節の大きさと向きは、公式の尾の部位図と属性の記載を正とする。"
+    "ラフ・レンダー・起点画像の尾の形がこれと違うときは写さず、部位図に合わせて描き直す。"
+    "短くまとまった尾を、細長い三つ編みや髪の房のようにほどいて伸ばさない。\n"
+)
+
+
 def is_tails_unit_reference(path: str) -> bool:
     """尾の部位図（attr/tailsUnit）。"""
     return "/attr/tailsunit/" in str(path).replace("\\", "/").lower()
@@ -1703,12 +1712,22 @@ def generation_permitted(
       - ``"refuse"`` … 生成しない（権利軸オプトアウト）
 
     用途別ゲート原則 (``usage``):
-      - ``"image"``    権利軸=refuse / 充填軸=warn+allow（例: 10-alt を過剰ブロックしない）
+      - ``"image"``    明示許可のみ通す。権利軸・充填軸・判定値の欠落は refuse
       - ``"text"``     権利軸=refuse / 充填軸=warn+allow（慎重）
       - ``"roleplay"`` 権利軸=refuse / 充填軸=refuse（最厳格。生成済みロールプレイ本文の漏洩防止）
 
-    ``AI_OPTOUT_ENFORCE=0`` のときは常に ``("allow", ...)``。ai_training を読むだけで policy 再実装しない。
+    画像を作る ``"image"`` は画像を外部の API へ送るので、``ai_training.allowed`` が true と明示された
+    レコードだけを通す（欠落と充填軸も refuse。``AI_OPTOUT_ENFORCE`` では切れない）。
+
+    ``AI_OPTOUT_ENFORCE=0`` のときは ``"text"`` / ``"roleplay"`` を ``("allow", ...)`` にする。
+    ai_training を読むだけで policy 再実装しない。
     """
+    if usage == "image":
+        training = (record or {}).get("ai_training") or {}
+        reason = str(training.get("reason", "")) or "ai_training.allowed が true ではありません"
+        if training.get("allowed") is True:
+            return "allow", "ai_training.allowed=true"
+        return "refuse", reason
     if not _ai_optout_enforced():
         return "allow", "ai-optout-enforcement-disabled"
 
@@ -1718,7 +1737,7 @@ def generation_permitted(
         return "allow", "ai_training.allowed=true"
     if axis == "rights":
         return "refuse", reason
-    # axis == "fill": 充填軸（制作途中）。ロールプレイのみ最厳格に refuse。
+    # axis == "fill": 充填軸（制作途中）。テキストは警告のみ、ロールプレイは最厳格に refuse。
     if usage == "roleplay":
         return "refuse", reason
     return "warn", reason
@@ -1742,11 +1761,14 @@ def apply_generation_gate(
     run_meta へ載せるだけでよい。判定は WS2 の ``generation_permitted`` に委譲（policy 再実装なし）。
     """
     decision, reason = generation_permitted(record, usage=usage)
+    axis = ai_training_axis(record)
+    if usage == "image" and decision == "refuse" and axis == "allowed":
+        axis = "unknown"
     gate_meta = {
-        "enforce": _ai_optout_enforced(),
+        "enforce": usage == "image" or _ai_optout_enforced(),
         "usage": usage,
-        "axis": ai_training_axis(record),
-        "allowed": ai_training_allowed(record),
+        "axis": axis,
+        "allowed": decision == "allow" if usage == "image" else axis == "allowed",
         "reason": reason,
         "decision": decision,
         "skipped": decision == "refuse",
@@ -1754,7 +1776,7 @@ def apply_generation_gate(
     label = f"num={num} " if num is not None else ""
     if decision == "refuse":
         if printer:
-            printer(f"[ai-optout] {label}生成をスキップ（権利軸オプトアウト）: {reason}")
+            printer(f"[ai-optout] {label}生成をスキップ（AI 利用の許可がありません）: {reason}")
         return False, gate_meta
     if decision == "warn" and printer:
         printer(f"[ai-optout] {label}充填軸（制作途中）につき警告のうえ続行: {reason}")
@@ -3869,7 +3891,9 @@ def build_dalle_prompt(
         *extra_negative_items,
     ]
     negative_visuals = ", ".join(negative_parts)
-    ref_urls = ", ".join(references["urls"])
+    from src.utils import reference_allowlist
+
+    ref_urls = ", ".join(url for url in references["urls"] if reference_allowlist.allowed_url(url))
     if form == "corefolder" and not form_data.get("ai_tags"):
         current_form_description = _sanitize_corefolder_form_description(
             form_data.get("natural_language_description", "")
@@ -4061,7 +4085,10 @@ def build_gemini_prompt(
             *extra_negative_items,
         ]
     )
-    ref_urls = "\n".join(f"- {u}" for u in references["urls"])
+    from src.utils import reference_allowlist
+
+    approved_urls = [url for url in references["urls"] if reference_allowlist.allowed_url(url)]
+    ref_urls = "\n".join(f"- {url}" for url in approved_urls)
     if form == "corefolder" and not form_data.get("ai_tags"):
         current_form_description = _sanitize_corefolder_form_description(
             form_data.get("natural_language_description", "")
@@ -4198,8 +4225,8 @@ def build_gemini_prompt(
 
     return {
         "prompt": prompt,
-        "reference_image_url": (references["urls"][0] if references["urls"] else ""),
-        "reference_image_urls": references["urls"],
+        "reference_image_url": approved_urls[0] if approved_urls else "",
+        "reference_image_urls": approved_urls,
         "reference_local_paths": references["local_paths"],
     }
 

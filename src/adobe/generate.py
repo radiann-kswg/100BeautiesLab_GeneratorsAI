@@ -222,6 +222,9 @@ def generate_image_firefly(
         background=background,
         revisions=revision_items or None,
     )
+    from src.utils import reference_allowlist
+
+    prompt_text = reference_allowlist.filter_prompt(prompt_text)
     references = collect_reference_images(record, form=form)
 
     print(f"[INFO] キャラクター: {record['data'].get('Name_JP') or record['data'].get('Name') or num} / 形態: {form}")
