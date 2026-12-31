@@ -77,7 +77,7 @@ python -m src.pipeline.image_pipeline --badge 57 --form corefolder --skip-canva
 **バッジでの指定と NumberTales 以外の作品 (2026-11-19):**
 
 `--badge` / `--nums` は創作 DB のインデックスバッジ（公式画像のファイル名に載る識別子）を受け付ける。
-バッジ本体は作品別 `db_type.json` の `$IndexDef.$badge` 宣言から組み立てる（上流 `lib/graph/graph-badge.js` と同じ規則。実装は `src/utils/dataset.py` の `record_badge()` / `resolve_target()`）。
+バッジ本体は作品別 `db_type.json` の `$IndexDef.$badge` 宣言から組み立てる（上流 `lib/graph/graph-badge.js` と同じ規則。DB ごとの宣言は、DB 名の完全一致 `$IndexDef_<Db>` → 末尾 `*` の接頭辞のうち最長のもの `$IndexDef_<接頭辞>*` → 作品既定 `$IndexDef` の順で選ぶ。実装は `src/utils/dataset.py` の `record_badge()` / `resolve_target()`）。
 
 | 作品 | バッジ | 作品コード付き | 内部で使う値 (出力名など) |
 |---|---|---|---|
